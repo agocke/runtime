@@ -12,6 +12,80 @@ namespace WKS
 #endif // SERVER_GC
 
 #ifdef FEATURE_NATIVEAOT
+struct gc_generation_to_condemn_input
+{
+    int32_t n_initial;
+    int32_t heap_index;
+    int32_t max_generation;
+    int32_t uoh_start_generation;
+    int32_t total_generation_count;
+    int32_t time_tuning_generation;
+    int32_t pause_mode;
+    int32_t reason;
+
+    uint32_t check_only;
+    uint32_t check_max_gen_alloc;
+    uint32_t low_memory_detected;
+    uint32_t provisional_mode_triggered;
+    uint32_t gc_can_use_concurrent;
+    uint32_t last_gc_before_oom;
+    uint32_t should_expand_in_full_gc;
+    uint32_t stress_induced;
+
+    int32_t generation_skip_ratio;
+    int32_t generation_skip_ratio_threshold;
+    uint32_t low_ephemeral_condemned_fit;
+    uint32_t low_ephemeral_full_fit;
+    uint32_t high_frag_elevated;
+    uint32_t high_frag[5];
+
+    uint32_t memory_load;
+    uint32_t high_memory_load_th;
+    uint32_t v_high_memory_load_th;
+    uint64_t available_physical;
+    uint64_t available_page_file;
+    uint64_t entry_available_physical;
+    uint32_t entry_memory_load;
+    uint64_t mem_one_percent;
+    uint32_t num_heaps;
+    uint32_t bgc_heap_too_small;
+    uint32_t background_gc;
+    uint32_t host_64bit;
+    uint32_t promotion;
+    uint32_t bgc_fl_tuning_enabled;
+
+    size_t max_generation_size;
+    size_t max_generation_free_list_space;
+    uint8_t* dynamic_data;
+    size_t dynamic_data_size;
+    size_t new_allocation_offset;
+    size_t desired_allocation_offset;
+    size_t current_size_offset;
+    size_t surv_offset;
+    size_t fragmentation_offset;
+};
+
+struct gc_generation_to_condemn_output
+{
+    int32_t generation;
+    uint32_t blocking_collection;
+    uint32_t elevation_requested;
+    uint32_t promotion;
+    uint32_t check_memory;
+    uint32_t entry_memory_load;
+    uint64_t entry_available_physical;
+    uint32_t reasons_gen;
+    uint32_t reasons_condition;
+};
+
+static_assert(total_generation_count <= 5);
+static_assert(sizeof(((gc_generation_to_condemn_input*)nullptr)->high_frag) ==
+              5 * sizeof(uint32_t));
+
+extern "C" void F_CALL_CONV RhpGCHeapGenerationToCondemn(
+    gc_generation_to_condemn_input* input,
+    gc_generation_to_condemn_output* output);
+
 extern "C" size_t F_CALL_CONV RhpGCHeapGetTotalSurvivedSize(
     uint8_t** heap_source,
     int32_t heap_count,
@@ -1267,6 +1341,318 @@ int gc_heap::generation_to_condemn (int n_initial,
                                     BOOL* elevation_requested_p,
                                     BOOL check_only_p)
 {
+#ifdef FEATURE_NATIVEAOT
+    gc_mechanisms temp_settings = settings;
+    gen_to_condemn_tuning temp_condemn_reasons;
+    gc_mechanisms* local_settings = check_only_p ? &temp_settings : &settings;
+    gen_to_condemn_tuning* local_condemn_reasons =
+        check_only_p ? &temp_condemn_reasons : &gen_to_condemn_reasons;
+
+    if (!check_only_p)
+    {
+        if ((local_settings->reason == reason_oos_soh) ||
+            (local_settings->reason == reason_oos_loh))
+        {
+            assert(n_initial >= 1);
+        }
+
+        assert(settings.reason != reason_empty);
+    }
+
+    local_condemn_reasons->init();
+
+    BOOL check_max_gen_alloc = TRUE;
+    if (!check_only_p)
+    {
+        dd_fragmentation(dynamic_data_of(0)) =
+            generation_free_list_space(youngest_generation) +
+            generation_free_obj_space(youngest_generation);
+        for (int i = uoh_start_generation; i < total_generation_count; i++)
+        {
+            dd_fragmentation(dynamic_data_of(i)) =
+                generation_free_list_space(generation_of(i)) +
+                generation_free_obj_space(generation_of(i));
+        }
+
+        for (int i = 0; i < total_generation_count; i++)
+        {
+            dd_gc_new_allocation(dynamic_data_of(i)) = dd_new_allocation(dynamic_data_of(i));
+        }
+
+#ifdef BACKGROUND_GC
+        if (gc_heap::background_running_p()
+#ifdef BGC_SERVO_TUNING
+            || bgc_tuning::fl_tuning_triggered
+            || (bgc_tuning::enable_fl_tuning && bgc_tuning::use_stepping_trigger_p)
+#endif // BGC_SERVO_TUNING
+            )
+        {
+            check_max_gen_alloc = FALSE;
+        }
+#endif // BACKGROUND_GC
+    }
+
+    uint32_t low_ephemeral_condemned_fit =
+        ephemeral_gen_fit_p(tuning_deciding_condemned_gen) ? 1U : 0U;
+    uint32_t low_ephemeral_full_fit =
+        ephemeral_gen_fit_p(tuning_deciding_full_gc) ? 1U : 0U;
+    uint32_t low_card_table_efficiency =
+        dt_low_card_table_efficiency_p(tuning_deciding_condemned_gen) ? 1U : 0U;
+
+#ifdef USE_REGIONS
+    if (!check_only_p && !try_get_new_free_region())
+    {
+        dprintf(GTC_LOG, ("can't get an empty region -> full compacting"));
+        last_gc_before_oom = TRUE;
+    }
+#endif // USE_REGIONS
+
+    uint32_t high_frag[total_generation_count] = {};
+    for (int i = 0; i <= max_generation; i++)
+    {
+        high_frag[i] = dt_high_frag_p(tuning_deciding_condemned_gen, i) ? 1U : 0U;
+    }
+    uint32_t high_frag_elevated =
+        (max_generation > 0 &&
+         dt_high_frag_p(tuning_deciding_condemned_gen, max_generation - 1, TRUE)) ? 1U : 0U;
+    uint32_t high_frag_can_elevate = 0;
+    for (int i = 1; i < max_generation; i++)
+    {
+        high_frag_can_elevate |= high_frag[i];
+    }
+
+    int memory_query_generation = n_initial;
+    if (!check_only_p)
+    {
+        if (check_max_gen_alloc)
+        {
+            for (int i = uoh_start_generation; i < total_generation_count; i++)
+            {
+                if (get_new_allocation(i) <= 0)
+                {
+                    memory_query_generation = max_generation;
+                    break;
+                }
+            }
+        }
+        for (int i = memory_query_generation + 1;
+             i <= (check_max_gen_alloc ? max_generation : max_generation - 1);
+             i++)
+        {
+            if (get_new_allocation(i) <= 0)
+            {
+                memory_query_generation = i;
+            }
+            else
+            {
+                break;
+            }
+        }
+    }
+
+    int time_tuning_generation = n_initial;
+#if defined(BACKGROUND_GC) && !defined(MULTIPLE_HEAPS)
+    int n_time_max = max_generation;
+    if (!check_only_p && !check_max_gen_alloc)
+    {
+        n_time_max = max_generation - 1;
+    }
+    if ((local_settings->pause_mode == pause_interactive) ||
+        (local_settings->pause_mode == pause_sustained_low_latency))
+    {
+        dynamic_data* dd0 = dynamic_data_of(0);
+        uint64_t now = GetHighPrecisionTimeStamp();
+        int time_generation = memory_query_generation;
+        for (int i = time_generation + 1; i <= n_time_max; i++)
+        {
+            dynamic_data* dd = dynamic_data_of(i);
+            if ((now > dd_time_clock(dd) + dd_time_clock_interval(dd)) &&
+                (dd_gc_clock(dd0) > (dd_gc_clock(dd) + dd_gc_clock_interval(dd))) &&
+                ((time_generation < max_generation) ||
+                 (dd_current_size(dd) < dd_max_size(dd0))))
+            {
+                time_generation = min(i, n_time_max);
+            }
+        }
+        time_tuning_generation = time_generation;
+    }
+#endif // BACKGROUND_GC && !MULTIPLE_HEAPS
+    memory_query_generation = max(memory_query_generation, time_tuning_generation);
+    if ((memory_query_generation < max_generation - 1) &&
+        (low_card_table_efficiency != 0))
+    {
+        memory_query_generation = max_generation - 1;
+    }
+    if (check_only_p ? !low_ephemeral_full_fit : !low_ephemeral_condemned_fit)
+    {
+        memory_query_generation = max(memory_query_generation, max_generation - 1);
+    }
+    for (int i = memory_query_generation + 1; i < max_generation; i++)
+    {
+        if (high_frag[i] != 0)
+        {
+            memory_query_generation = i;
+        }
+        else
+        {
+            break;
+        }
+    }
+
+    BOOL low_memory_detected = g_low_memory_status;
+    uint32_t memory_load = 0;
+    uint64_t available_physical = 0;
+    uint64_t available_page_file = 0;
+    uint32_t should_expand_in_full_gc_value = 0;
+#ifndef USE_REGIONS
+    should_expand_in_full_gc_value = should_expand_in_full_gc ? 1U : 0U;
+#endif // !USE_REGIONS
+    bool memory_query_needed =
+        check_only_p || (memory_query_generation >= 1) || low_memory_detected;
+    bool low_latency_exit =
+        !check_only_p &&
+        (local_settings->pause_mode == pause_low_latency) &&
+        !is_induced(local_settings->reason);
+    if (low_latency_exit)
+    {
+        memory_query_needed = false;
+    }
+    if (memory_query_needed)
+    {
+        get_memory_info(&memory_load, &available_physical, &available_page_file);
+#ifdef USE_REGIONS
+        memory_load = max(memory_load, global_region_allocator.get_va_memory_load());
+#endif // USE_REGIONS
+    }
+
+    uint32_t bgc_heap_too_small = 1;
+#ifdef BACKGROUND_GC
+    if (heap_number == 0)
+    {
+#ifdef MULTIPLE_HEAPS
+        for (int i = 0; i < n_heaps; i++)
+        {
+            if ((g_heaps[i]->current_generation_size(max_generation) > bgc_min_per_heap) ||
+                (g_heaps[i]->current_generation_size(loh_generation) > bgc_min_per_heap) ||
+                (g_heaps[i]->current_generation_size(poh_generation) > bgc_min_per_heap))
+            {
+                bgc_heap_too_small = 0;
+                break;
+            }
+        }
+#else // MULTIPLE_HEAPS
+        if ((current_generation_size(max_generation) > bgc_min_per_heap) ||
+            (current_generation_size(loh_generation) > bgc_min_per_heap) ||
+            (current_generation_size(poh_generation) > bgc_min_per_heap))
+        {
+            bgc_heap_too_small = 0;
+        }
+#endif // MULTIPLE_HEAPS
+    }
+#endif // BACKGROUND_GC
+
+    gc_generation_to_condemn_input input = {};
+    input.n_initial = n_initial;
+    input.heap_index = heap_number;
+    input.max_generation = max_generation;
+    input.uoh_start_generation = uoh_start_generation;
+    input.total_generation_count = total_generation_count;
+    input.time_tuning_generation = time_tuning_generation;
+    input.pause_mode = (int32_t)local_settings->pause_mode;
+    input.reason = (int32_t)local_settings->reason;
+    input.check_only = check_only_p ? 1U : 0U;
+    input.check_max_gen_alloc = check_max_gen_alloc ? 1U : 0U;
+    input.low_memory_detected = low_memory_detected ? 1U : 0U;
+    input.provisional_mode_triggered = provisional_mode_triggered ? 1U : 0U;
+    input.gc_can_use_concurrent = gc_can_use_concurrent ? 1U : 0U;
+    input.last_gc_before_oom = last_gc_before_oom ? 1U : 0U;
+    input.should_expand_in_full_gc = should_expand_in_full_gc_value;
+#ifdef STRESS_HEAP
+    input.stress_induced = settings.stress_induced ? 1U : 0U;
+#endif // STRESS_HEAP
+    input.generation_skip_ratio = generation_skip_ratio;
+    input.generation_skip_ratio_threshold = generation_skip_ratio_threshold;
+    input.low_ephemeral_condemned_fit = low_ephemeral_condemned_fit;
+    input.low_ephemeral_full_fit = low_ephemeral_full_fit;
+    input.high_frag_elevated = high_frag_elevated;
+    for (int i = 0; i < total_generation_count; i++)
+    {
+        input.high_frag[i] = high_frag[i];
+    }
+    input.memory_load = memory_load;
+    input.high_memory_load_th = high_memory_load_th;
+    input.v_high_memory_load_th = v_high_memory_load_th;
+    input.available_physical = available_physical;
+    input.available_page_file = available_page_file;
+    input.entry_available_physical = local_settings->entry_available_physical_mem;
+    input.entry_memory_load = local_settings->entry_memory_load;
+    input.mem_one_percent = mem_one_percent;
+#ifdef MULTIPLE_HEAPS
+    input.num_heaps = (uint32_t)n_heaps;
+#else
+    input.num_heaps = 1U;
+#endif // MULTIPLE_HEAPS
+    input.bgc_heap_too_small = bgc_heap_too_small;
+#ifdef BACKGROUND_GC
+    input.background_gc = 1U;
+#endif // BACKGROUND_GC
+#ifdef HOST_64BIT
+    input.host_64bit = 1U;
+#endif // HOST_64BIT
+    input.promotion = local_settings->promotion ? 1U : 0U;
+#ifdef BGC_SERVO_TUNING
+    input.bgc_fl_tuning_enabled = bgc_tuning::enable_fl_tuning ? 1U : 0U;
+#endif // BGC_SERVO_TUNING
+    input.max_generation_size = generation_size(max_generation);
+    input.max_generation_free_list_space = generation_free_list_space(generation_of(max_generation));
+    input.dynamic_data = reinterpret_cast<uint8_t*>(dynamic_data_of(0));
+    input.dynamic_data_size = sizeof(dynamic_data);
+    input.new_allocation_offset = offsetof(dynamic_data, new_allocation);
+    input.desired_allocation_offset = offsetof(dynamic_data, desired_allocation);
+    input.current_size_offset = offsetof(dynamic_data, current_size);
+    input.surv_offset = offsetof(dynamic_data, surv);
+    input.fragmentation_offset = offsetof(dynamic_data, fragmentation);
+
+    gc_generation_to_condemn_output output = {};
+    RhpGCHeapGenerationToCondemn(&input, &output);
+
+    *blocking_collection_p = output.blocking_collection ? TRUE : FALSE;
+    *elevation_requested_p = output.elevation_requested ? TRUE : FALSE;
+    local_settings->promotion = output.promotion ? TRUE : FALSE;
+    local_settings->entry_memory_load = output.entry_memory_load;
+    local_settings->entry_available_physical_mem = output.entry_available_physical;
+    local_condemn_reasons->set_raw(output.reasons_gen, output.reasons_condition);
+    if (!check_only_p)
+    {
+        generation_skip_ratio = 100;
+#ifdef STRESS_HEAP
+#ifdef BACKGROUND_GC
+        if (n_initial != max_generation &&
+            g_pConfig->GetGCStressLevel() && gc_can_use_concurrent)
+        {
+            *elevation_requested_p = FALSE;
+        }
+#endif // BACKGROUND_GC
+#endif // STRESS_HEAP
+        if (output.check_memory)
+        {
+            fgm_result.available_pagefile_mb = (size_t)(available_page_file / (1024 * 1024));
+        }
+
+        local_condemn_reasons->set_gen(gen_final_per_heap, output.generation);
+        get_gc_data_per_heap()->gen_to_condemn_reasons.init(local_condemn_reasons);
+#ifdef DT_LOG
+        local_condemn_reasons->print(heap_number);
+#endif // DT_LOG
+        if ((local_settings->reason == reason_oos_soh) ||
+            (local_settings->reason == reason_oos_loh))
+        {
+            assert(output.generation >= 1);
+        }
+    }
+
+    return output.generation;
+#else
     gc_mechanisms temp_settings = settings;
     gen_to_condemn_tuning temp_condemn_reasons;
     gc_mechanisms* local_settings = (check_only_p ? &temp_settings : &settings);
@@ -1846,6 +2232,7 @@ exit:
     }
 
     return n;
+#endif // FEATURE_NATIVEAOT
 }
 
 inline

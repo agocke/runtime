@@ -69,6 +69,74 @@ namespace System.Runtime
         }
 
         [StructLayout(LayoutKind.Sequential)]
+        internal unsafe struct GenerationToCondemnInput
+        {
+            internal int NInitial;
+            internal int HeapIndex;
+            internal int MaxGeneration;
+            internal int UohStartGeneration;
+            internal int TotalGenerationCount;
+            internal int TimeTuningGeneration;
+            internal int PauseMode;
+            internal int Reason;
+            internal uint CheckOnly;
+            internal uint CheckMaxGenerationAllocation;
+            internal uint LowMemoryDetected;
+            internal uint ProvisionalModeTriggered;
+            internal uint GcCanUseConcurrent;
+            internal uint LastGcBeforeOom;
+            internal uint ShouldExpandInFullGc;
+            internal uint StressInduced;
+            internal int GenerationSkipRatio;
+            internal int GenerationSkipRatioThreshold;
+            internal uint LowEphemeralCondemnedFit;
+            internal uint LowEphemeralFullFit;
+            internal uint HighFragElevated;
+            internal uint HighFrag0;
+            internal uint HighFrag1;
+            internal uint HighFrag2;
+            internal uint HighFrag3;
+            internal uint HighFrag4;
+            internal uint MemoryLoad;
+            internal uint HighMemoryLoadThreshold;
+            internal uint VeryHighMemoryLoadThreshold;
+            internal ulong AvailablePhysical;
+            internal ulong AvailablePageFile;
+            internal ulong EntryAvailablePhysical;
+            internal uint EntryMemoryLoad;
+            internal ulong MemoryOnePercent;
+            internal uint NumHeaps;
+            internal uint BgcHeapTooSmall;
+            internal uint BackgroundGc;
+            internal uint Host64Bit;
+            internal uint Promotion;
+            internal uint BgcFlTuningEnabled;
+            internal nuint MaxGenerationSize;
+            internal nuint MaxGenerationFreeListSpace;
+            internal byte* DynamicData;
+            internal nuint DynamicDataSize;
+            internal nuint NewAllocationOffset;
+            internal nuint DesiredAllocationOffset;
+            internal nuint CurrentSizeOffset;
+            internal nuint SurvOffset;
+            internal nuint FragmentationOffset;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct GenerationToCondemnOutput
+        {
+            internal int Generation;
+            internal uint BlockingCollection;
+            internal uint ElevationRequested;
+            internal uint Promotion;
+            internal uint CheckMemory;
+            internal uint EntryMemoryLoad;
+            internal ulong EntryAvailablePhysical;
+            internal uint ReasonsGen;
+            internal uint ReasonsCondition;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         internal unsafe struct HeapSegmentPrefix
         {
             internal byte* Allocated;
@@ -1302,6 +1370,441 @@ namespace System.Runtime
             double freeListFraction = allocated == 0 ? 0.0 : (double)freeListSpace / allocated;
             nint usableFreeSpace = (nint)(freeListFraction * freeListSpace);
             return newAllocation - usableFreeSpace - reservedNotInUse;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe byte* CondemnDynamicData(GenerationToCondemnInput* input, int generation)
+        {
+            return input->DynamicData + (nint)((nuint)generation * input->DynamicDataSize);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe bool CondemnNewAllocation(GenerationToCondemnInput* input, int generation)
+        {
+            return *(nint*)(CondemnDynamicData(input, generation) + (nint)input->NewAllocationOffset) <= 0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe uint CondemnHighFrag(GenerationToCondemnInput* input, int generation)
+        {
+            return generation switch
+            {
+                0 => input->HighFrag0,
+                1 => input->HighFrag1,
+                2 => input->HighFrag2,
+                3 => input->HighFrag3,
+                _ => input->HighFrag4
+            };
+        }
+
+        private const int CondemnGenInitial = 0;
+        private const int CondemnGenFinalPerHeap = 1;
+        private const int CondemnGenAllocBudget = 2;
+        private const int CondemnGenTimeTuning = 3;
+        private const int CondemnConditionInducedFullGc = 0;
+        private const int CondemnConditionExpandFullGc = 1;
+        private const int CondemnConditionLowEphemeral = 4;
+        private const int CondemnConditionLowCard = 5;
+        private const int CondemnConditionEphemeralHighFrag = 6;
+        private const int CondemnConditionMaxHighFrag = 7;
+        private const int CondemnConditionMaxHighFragEphemeral = 8;
+        private const int CondemnConditionMaxHighFragMemory = 9;
+        private const int CondemnConditionMaxHighFragVeryHighMemory = 10;
+        private const int CondemnConditionMaxGen1 = 11;
+        private const int CondemnConditionBeforeOom = 12;
+        private const int CondemnConditionGen2TooSmall = 13;
+        private const int CondemnConditionInducedNoForce = 14;
+        private const int CondemnConditionAlmostMaxAllocation = 16;
+
+        private const int CondemnPauseLowLatency = 2;
+        private const int CondemnPauseSustainedLowLatency = 3;
+        private const int CondemnReasonInduced = 1;
+        private const int CondemnReasonLowMemory = 2;
+        private const int CondemnReasonAllocLoh = 4;
+        private const int CondemnReasonOutOfSpaceLoh = 6;
+        private const int CondemnReasonInducedNoForce = 7;
+        private const int CondemnReasonLowMemoryBlocking = 9;
+        private const int CondemnReasonInducedCompacting = 10;
+        private const int CondemnReasonLowMemoryHost = 11;
+        private const int CondemnReasonLowMemoryHostBlocking = 13;
+        private const int CondemnReasonInducedAggressive = 17;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe nuint CondemnMinReclaimFragmentationThreshold(
+            GenerationToCondemnInput* input,
+            uint entryMemoryLoad)
+        {
+            uint memoryDifference = entryMemoryLoad - input->HighMemoryLoadThreshold;
+            uint availableThreshold = unchecked(
+                (500U - memoryDifference * 40U) * 1024U * 1024U / input->NumHeaps);
+            nuint tenPercentSize = (nuint)((float)input->MaxGenerationSize * 0.10);
+            ulong threePercentMemory = input->MemoryOnePercent * 3 / input->NumHeaps;
+            ulong minimumThreshold = availableThreshold < tenPercentSize ?
+                availableThreshold :
+                (ulong)tenPercentSize;
+
+            return (nuint)(minimumThreshold < threePercentMemory ?
+                minimumThreshold :
+                threePercentMemory);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe nuint CondemnMinHighFragmentationThreshold(
+            GenerationToCondemnInput* input)
+        {
+            nuint availableMemory = input->AvailablePhysical < 256 * 1024 * 1024 ?
+                (nuint)input->AvailablePhysical :
+                256 * 1024 * 1024;
+
+            return availableMemory / input->NumHeaps;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CondemnSetGeneration(ref uint reasons, int reason, int generation)
+        {
+            reasons |= unchecked((uint)generation << (reason * 2));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CondemnSetCondition(ref uint reasons, int condition)
+        {
+            reasons |= 1U << condition;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool CondemnIsInduced(int reason)
+        {
+            return reason is CondemnReasonInduced or
+                CondemnReasonLowMemory or
+                CondemnReasonInducedNoForce or
+                CondemnReasonLowMemoryBlocking or
+                CondemnReasonInducedCompacting or
+                CondemnReasonLowMemoryHost or
+                CondemnReasonLowMemoryHostBlocking or
+                CondemnReasonInducedAggressive;
+        }
+
+        [RuntimeExport("RhpGCHeapGenerationToCondemn")]
+        internal static unsafe void RhpGCHeapGenerationToCondemn(
+            GenerationToCondemnInput* input,
+            GenerationToCondemnOutput* output)
+        {
+            int n = input->NInitial;
+            int nAlloc = n;
+            int tempGeneration = n;
+            bool lowEphemeralSpace = false;
+            bool highFragmentation = false;
+            bool veryHighMemoryLoad = false;
+            bool highMemoryLoad = false;
+            bool evaluateElevation = true;
+            bool checkMemory = false;
+            uint reasonsGen = 0;
+            uint reasonsCondition = 0;
+            output->BlockingCollection = 0;
+            output->ElevationRequested = 0;
+            output->Promotion = input->Promotion;
+            output->EntryMemoryLoad = input->EntryMemoryLoad;
+            output->EntryAvailablePhysical = input->EntryAvailablePhysical;
+
+            unchecked
+            {
+                if (input->CheckOnly == 0)
+                {
+                    CondemnSetGeneration(ref reasonsGen, CondemnGenInitial, n);
+
+                    if (input->CheckMaxGenerationAllocation != 0)
+                    {
+                        for (int i = input->UohStartGeneration; i < input->TotalGenerationCount; i++)
+                        {
+                            if (CondemnNewAllocation(input, i))
+                            {
+                                n = input->MaxGeneration;
+                                CondemnSetGeneration(ref reasonsGen, CondemnGenAllocBudget, n);
+                                break;
+                            }
+                        }
+                    }
+
+                    for (int i = n + 1;
+                         i <= (input->CheckMaxGenerationAllocation != 0 ?
+                             input->MaxGeneration :
+                             input->MaxGeneration - 1);
+                         i++)
+                    {
+                        if (CondemnNewAllocation(input, i))
+                        {
+                            n = i;
+                        }
+                        else
+                        {
+                            break;
+                        }
+                    }
+                }
+
+                if (n > tempGeneration)
+                {
+                    CondemnSetGeneration(ref reasonsGen, CondemnGenAllocBudget, n);
+                }
+
+                nAlloc = n;
+                if (input->TimeTuningGeneration > n)
+                {
+                    tempGeneration = n;
+                    n = input->TimeTuningGeneration;
+                    CondemnSetGeneration(ref reasonsGen, CondemnGenTimeTuning, n);
+                }
+
+                if (n < input->MaxGeneration - 1 &&
+                    input->GenerationSkipRatio < input->GenerationSkipRatioThreshold)
+                {
+                    n = input->MaxGeneration - 1;
+                    output->Promotion = 1;
+                    CondemnSetCondition(ref reasonsCondition, CondemnConditionLowCard);
+                }
+
+                bool lowEphemeral = input->CheckOnly != 0 ?
+                    input->LowEphemeralFullFit == 0 :
+                    input->LowEphemeralCondemnedFit == 0;
+                if (lowEphemeral)
+                {
+                    lowEphemeralSpace = true;
+                    n = n > input->MaxGeneration - 1 ? n : input->MaxGeneration - 1;
+                    CondemnSetCondition(ref reasonsCondition, CondemnConditionLowEphemeral);
+                    if (input->ProvisionalModeTriggered == 0 &&
+                        (input->BackgroundGc == 0 ||
+                         input->GcCanUseConcurrent == 0 ||
+                         input->MaxGenerationFreeListSpace == 0) &&
+                        input->HighFragElevated != 0)
+                    {
+                        highFragmentation = true;
+                        CondemnSetCondition(ref reasonsCondition, CondemnConditionMaxHighFragEphemeral);
+                    }
+                }
+
+                tempGeneration = n;
+                for (int i = n + 1; i < input->MaxGeneration; i++)
+                {
+                    if (CondemnHighFrag(input, i) != 0)
+                    {
+                        n = i;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+
+                if (lowEphemeralSpace)
+                {
+                    output->Promotion = 1;
+                }
+
+                if (n > tempGeneration)
+                {
+                    CondemnSetCondition(ref reasonsCondition, CondemnConditionEphemeralHighFrag);
+                }
+
+                if (input->CheckOnly == 0 &&
+                    input->PauseMode == CondemnPauseLowLatency &&
+                    !CondemnIsInduced(input->Reason))
+                {
+                    n = n < input->MaxGeneration - 1 ? n : input->MaxGeneration - 1;
+                    evaluateElevation = false;
+                    goto exit;
+                }
+
+                checkMemory = input->CheckOnly != 0 ?
+                    n >= 0 :
+                    n >= 1 || input->LowMemoryDetected != 0;
+                if (checkMemory)
+                {
+                    output->EntryAvailablePhysical = input->AvailablePhysical;
+                    output->EntryMemoryLoad = input->MemoryLoad;
+                    if (input->MemoryLoad >= input->HighMemoryLoadThreshold ||
+                        input->LowMemoryDetected != 0)
+                    {
+                        highMemoryLoad = true;
+                        if (input->MemoryLoad >= input->VeryHighMemoryLoadThreshold ||
+                            input->LowMemoryDetected != 0)
+                        {
+                            if (!highFragmentation)
+                            {
+                                byte* dynamicData = CondemnDynamicData(input, input->MaxGeneration);
+                                nuint generationAllocated = *(nuint*)(dynamicData +
+                                    (nint)input->DesiredAllocationOffset) -
+                                    (nuint)(*(nint*)(dynamicData + (nint)input->NewAllocationOffset));
+                                nuint generationTotalSize = generationAllocated +
+                                    *(nuint*)(dynamicData + (nint)input->CurrentSizeOffset);
+                                nuint estimatedSurvived = (nuint)((float)generationTotalSize *
+                                    *(float*)(dynamicData + (nint)input->SurvOffset));
+                                nuint estimatedReclaim = generationTotalSize - estimatedSurvived +
+                                    *(nuint*)(dynamicData + (nint)input->FragmentationOffset);
+                                nuint minimumThreshold =
+                                    CondemnMinReclaimFragmentationThreshold(
+                                        input,
+                                        input->CheckOnly != 0 ?
+                                            input->EntryMemoryLoad :
+                                            output->EntryMemoryLoad);
+                                highFragmentation = estimatedReclaim >= minimumThreshold;
+                            }
+
+                            veryHighMemoryLoad = true;
+                        }
+                        else if (!highFragmentation)
+                        {
+                            byte* dynamicData = CondemnDynamicData(input, input->MaxGeneration);
+                            nuint currentSize = *(nuint*)(dynamicData + (nint)input->CurrentSizeOffset);
+                            nuint fragmentation = *(nuint*)(dynamicData + (nint)input->FragmentationOffset);
+                            float fragmentationRatio = currentSize == 0 ?
+                                1.0f :
+                                (fragmentation == 0 || fragmentation + currentSize == 0 ?
+                                    0.0f :
+                                    (float)fragmentation / (float)(fragmentation + currentSize));
+                            nuint estimatedFragmentation = fragmentation +
+                                (nuint)((*(nuint*)(dynamicData + (nint)input->DesiredAllocationOffset) -
+                                    (nuint)(*(nint*)(dynamicData + (nint)input->NewAllocationOffset))) *
+                                    fragmentationRatio);
+                            nuint minimumThreshold =
+                                CondemnMinHighFragmentationThreshold(input);
+                            highFragmentation = estimatedFragmentation >= minimumThreshold;
+                        }
+
+                        if (highFragmentation)
+                        {
+                            if (highMemoryLoad)
+                            {
+                                CondemnSetCondition(ref reasonsCondition, CondemnConditionMaxHighFragMemory);
+                            }
+                            else if (veryHighMemoryLoad)
+                            {
+                                CondemnSetCondition(ref reasonsCondition, CondemnConditionMaxHighFragVeryHighMemory);
+                            }
+                        }
+                    }
+                }
+
+                if (input->ShouldExpandInFullGc != 0)
+                {
+                    output->BlockingCollection = 1;
+                    evaluateElevation = false;
+                    n = input->MaxGeneration;
+                    CondemnSetCondition(ref reasonsCondition, CondemnConditionExpandFullGc);
+                }
+
+                if (input->LastGcBeforeOom != 0)
+                {
+                    n = input->MaxGeneration;
+                    output->BlockingCollection = 1;
+                    if (input->Reason is CondemnReasonOutOfSpaceLoh or CondemnReasonAllocLoh)
+                    {
+                        evaluateElevation = false;
+                    }
+
+                    CondemnSetCondition(ref reasonsCondition, CondemnConditionBeforeOom);
+                }
+
+                if (input->CheckOnly == 0)
+                {
+                    if (input->NInitial == input->MaxGeneration &&
+                        (input->Reason is CondemnReasonInduced or
+                            CondemnReasonLowMemoryBlocking or
+                            CondemnReasonInducedCompacting or
+                            CondemnReasonInducedAggressive or
+                            CondemnReasonLowMemoryHostBlocking) &&
+                        (input->StressInduced == 0))
+                    {
+                        output->BlockingCollection = 1;
+                        CondemnSetCondition(ref reasonsCondition, CondemnConditionInducedFullGc);
+                        evaluateElevation = false;
+                    }
+
+                    if (input->Reason == CondemnReasonInducedNoForce)
+                    {
+                        CondemnSetCondition(ref reasonsCondition, CondemnConditionInducedNoForce);
+                        evaluateElevation = false;
+                    }
+                }
+
+                if (input->ProvisionalModeTriggered == 0 &&
+                    evaluateElevation &&
+                    (lowEphemeralSpace || highMemoryLoad || veryHighMemoryLoad))
+                {
+                    output->ElevationRequested = 1;
+                    if (input->Host64Bit != 0 && (highMemoryLoad || veryHighMemoryLoad))
+                    {
+                        byte* dynamicData = CondemnDynamicData(input, input->MaxGeneration);
+                        if (((float)*(nint*)(dynamicData + (nint)input->NewAllocationOffset) /
+                            (float)*(nuint*)(dynamicData + (nint)input->DesiredAllocationOffset)) < 0.9)
+                        {
+                            n = input->MaxGeneration;
+                            CondemnSetCondition(ref reasonsCondition, CondemnConditionAlmostMaxAllocation);
+                        }
+                    }
+
+                    if (highFragmentation)
+                    {
+                        n = input->MaxGeneration;
+                        if (input->BackgroundGc != 0)
+                        {
+                            if (highMemoryLoad || veryHighMemoryLoad)
+                            {
+                                output->BlockingCollection = 1;
+                            }
+                        }
+                        else if (veryHighMemoryLoad)
+                        {
+                            output->BlockingCollection = 1;
+                        }
+                    }
+                    else
+                    {
+                        n = n > input->MaxGeneration - 1 ? n : input->MaxGeneration - 1;
+                    }
+                }
+
+                if (input->ProvisionalModeTriggered == 0 &&
+                    n == input->MaxGeneration - 1 &&
+                    nAlloc < input->MaxGeneration - 1 &&
+                    input->BgcFlTuningEnabled == 0 &&
+                    CondemnNewAllocation(input, input->MaxGeneration))
+                {
+                    CondemnSetCondition(ref reasonsCondition, CondemnConditionMaxGen1);
+                    n = input->MaxGeneration;
+                }
+
+                if (input->ProvisionalModeTriggered == 0 &&
+                    input->BgcFlTuningEnabled == 0 &&
+                    n == input->MaxGeneration &&
+                    CondemnHighFrag(input, n) != 0)
+                {
+                    CondemnSetCondition(ref reasonsCondition, CondemnConditionMaxHighFrag);
+                    if (input->PauseMode != CondemnPauseSustainedLowLatency)
+                    {
+                        output->BlockingCollection = 1;
+                    }
+                }
+
+                if (input->BackgroundGc != 0 &&
+                    n == input->MaxGeneration &&
+                    output->BlockingCollection == 0 &&
+                    input->HeapIndex == 0 &&
+                    input->BgcHeapTooSmall != 0)
+                {
+                    if (input->StressInduced == 0)
+                    {
+                        output->BlockingCollection = 1;
+                    }
+
+                    CondemnSetCondition(ref reasonsCondition, CondemnConditionGen2TooSmall);
+                }
+
+            exit:
+                output->CheckMemory = checkMemory ? 1U : 0U;
+                output->Generation = n;
+                output->ReasonsGen = reasonsGen;
+                output->ReasonsCondition = reasonsCondition;
+            }
         }
 
         [RuntimeExport("RhpGCHeapUpdatePostGCGenerationStats")]

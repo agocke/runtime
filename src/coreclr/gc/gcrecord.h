@@ -118,6 +118,13 @@ public:
         init_str();
     }
 
+    void set_raw (uint32_t reasons_gen, uint32_t reasons_condition)
+    {
+        condemn_reasons_gen = reasons_gen;
+        condemn_reasons_condition = reasons_condition;
+        init_str();
+    }
+
     void set_gen (gc_condemn_reason_gen condemn_gen_reason, uint32_t value)
     {
         assert ((value & (~generation_mask)) == 0);
