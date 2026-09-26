@@ -30,6 +30,9 @@ namespace System.Runtime
         private const int TuningDecidingFullGc = 1;
         private const int TuningDecidingCompaction = 2;
         private const int TuningDecidingExpansion = 3;
+        private const int CompactHighFrag = 1;
+        private const int CompactHighMemFrag = 8;
+        private const int CompactVeryHighMemFrag = 9;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe nuint ReadVolatile(nuint* location)
@@ -145,6 +148,51 @@ namespace System.Runtime
         }
 
         [StructLayout(LayoutKind.Sequential)]
+        internal unsafe struct CompactingDecisionInput
+        {
+            internal int CondemnedGeneration;
+            internal int MaxGeneration;
+            internal int Reason;
+            internal int PauseMode;
+            internal uint UseRegions;
+            internal uint InitialShouldCompact;
+            internal uint InitialShouldExpand;
+            internal uint BackgroundGc;
+            internal uint StressInduced;
+            internal uint Concurrent;
+            internal uint Host64Bit;
+            internal nuint Fragmentation;
+            internal nuint GenerationSizes;
+            internal nuint FragmentationLimit;
+            internal float FragmentationBurdenLimit;
+            internal uint EntryMemoryLoad;
+            internal uint HighMemoryLoadThreshold;
+            internal uint VeryHighMemoryLoadThreshold;
+            internal uint NumHeaps;
+            internal ulong EntryAvailablePhysical;
+            internal nuint GenerationSize;
+            internal nuint GenerationPlanSize;
+            internal nuint MinHighFragmentationThreshold;
+            internal nuint MinReclaimFragmentationThreshold;
+            internal byte* Generation1AllocationStart;
+            internal byte* Generation1PlanAllocationStart;
+            internal HeapSegmentPrefix* Generation1StartRegion;
+            internal HeapSegmentPrefix* Generation2TailRegion;
+            internal nuint RegionPlanGenerationNumberOffset;
+            internal nuint RegionPlanAllocatedOffset;
+            internal nuint RegionAllocatedOffset;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct CompactingDecisionOutput
+        {
+            internal uint ShouldCompact;
+            internal uint ShouldExpand;
+            internal uint HighMemory;
+            internal int MechanismReason;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         internal unsafe struct HeapSegmentPrefix
         {
             internal byte* Allocated;
@@ -208,6 +256,27 @@ namespace System.Runtime
         private static unsafe HeapSegmentPrefix* HeapSegmentNextInRange(HeapSegmentPrefix* segment)
         {
             return HeapSegmentInRange(segment->Next);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe bool IsFullCompactingGcProductive(
+            CompactingDecisionInput* input)
+        {
+            if (input->UseRegions != 0)
+            {
+                if (*(int*)((byte*)input->Generation1StartRegion +
+                    (nint)input->RegionPlanGenerationNumberOffset) == input->MaxGeneration)
+                {
+                    return false;
+                }
+
+                return *(byte**)((byte*)input->Generation2TailRegion +
+                    (nint)input->RegionPlanAllocatedOffset) <
+                    *(byte**)((byte*)input->Generation2TailRegion +
+                        (nint)input->RegionAllocatedOffset);
+            }
+
+            return input->Generation1PlanAllocationStart < input->Generation1AllocationStart;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -454,6 +523,95 @@ namespace System.Runtime
                         numHeaps) :
                     0;
             }
+        }
+
+        [RuntimeExport("RhpGCHeapIsFullCompactingGcProductive")]
+        internal static unsafe uint RhpGCHeapIsFullCompactingGcProductive(
+            uint useRegions,
+            int maxGeneration,
+            byte* generation1AllocationStart,
+            byte* generation1PlanAllocationStart,
+            HeapSegmentPrefix* generation1StartRegion,
+            HeapSegmentPrefix* generation2TailRegion,
+            nuint regionPlanGenerationNumberOffset,
+            nuint regionPlanAllocatedOffset,
+            nuint regionAllocatedOffset)
+        {
+            CompactingDecisionInput input = new()
+            {
+                UseRegions = useRegions,
+                MaxGeneration = maxGeneration,
+                Generation1AllocationStart = generation1AllocationStart,
+                Generation1PlanAllocationStart = generation1PlanAllocationStart,
+                Generation1StartRegion = generation1StartRegion,
+                Generation2TailRegion = generation2TailRegion,
+                RegionPlanGenerationNumberOffset = regionPlanGenerationNumberOffset,
+                RegionPlanAllocatedOffset = regionPlanAllocatedOffset,
+                RegionAllocatedOffset = regionAllocatedOffset
+            };
+
+            return IsFullCompactingGcProductive(&input) ? 1U : 0U;
+        }
+
+        [RuntimeExport("RhpGCHeapDecideOnCompacting")]
+        internal static unsafe void RhpGCHeapDecideOnCompacting(
+            CompactingDecisionInput* input,
+            CompactingDecisionOutput* output)
+        {
+            bool shouldCompact = input->InitialShouldCompact != 0;
+            bool shouldExpand = input->InitialShouldExpand != 0;
+            int mechanismReason = -1;
+            bool highMemory = false;
+
+            if (!shouldCompact)
+            {
+                float fragmentationBurden = (input->Fragmentation == 0 || input->GenerationSizes == 0) ?
+                    0.0f :
+                    (float)input->Fragmentation / (float)input->GenerationSizes;
+                bool fragmentationExceeded =
+                    input->Fragmentation >= input->FragmentationLimit &&
+                    fragmentationBurden >= input->FragmentationBurdenLimit;
+
+                if (fragmentationExceeded &&
+                    (input->BackgroundGc == 0 || input->StressInduced == 0))
+                {
+                    Debug.Assert(input->Concurrent == 0);
+                    shouldCompact = true;
+                    mechanismReason = CompactHighFrag;
+                }
+
+                if (input->Host64Bit != 0 && !shouldCompact)
+                {
+                    nuint reclaimSpaceUnsigned = input->GenerationSize - input->GenerationPlanSize;
+                    nint reclaimSpace = unchecked((nint)reclaimSpaceUnsigned);
+                    if (input->EntryMemoryLoad >= input->HighMemoryLoadThreshold &&
+                        input->EntryMemoryLoad < input->VeryHighMemoryLoadThreshold)
+                    {
+                        if (reclaimSpace > (nint)input->MinHighFragmentationThreshold)
+                        {
+                            shouldCompact = true;
+                            mechanismReason = CompactHighMemFrag;
+                        }
+
+                        highMemory = true;
+                    }
+                    else if (input->EntryMemoryLoad >= input->VeryHighMemoryLoadThreshold)
+                    {
+                        if (reclaimSpace > (nint)input->MinReclaimFragmentationThreshold)
+                        {
+                            shouldCompact = true;
+                            mechanismReason = CompactVeryHighMemFrag;
+                        }
+
+                        highMemory = true;
+                    }
+                }
+            }
+
+            output->ShouldCompact = shouldCompact ? 1U : 0U;
+            output->ShouldExpand = shouldExpand ? 1U : 0U;
+            output->HighMemory = highMemory ? 1U : 0U;
+            output->MechanismReason = mechanismReason;
         }
 
         [RuntimeExport("RhpGCHeapGetCurrentGenerationSize")]

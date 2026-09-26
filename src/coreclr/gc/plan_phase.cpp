@@ -78,6 +78,49 @@ struct gc_generation_to_condemn_output
     uint32_t reasons_condition;
 };
 
+struct gc_compacting_decision_input
+{
+    int32_t condemned_generation;
+    int32_t max_generation;
+    int32_t reason;
+    int32_t pause_mode;
+    uint32_t use_regions;
+    uint32_t initial_should_compact;
+    uint32_t initial_should_expand;
+    uint32_t background_gc;
+    uint32_t stress_induced;
+    uint32_t concurrent;
+    uint32_t host_64bit;
+    size_t fragmentation;
+    size_t generation_sizes;
+    size_t fragmentation_limit;
+    float fragmentation_burden_limit;
+    uint32_t entry_memory_load;
+    uint32_t high_memory_load_threshold;
+    uint32_t very_high_memory_load_threshold;
+    uint32_t num_heaps;
+    uint64_t entry_available_physical;
+    size_t generation_size;
+    size_t generation_plan_size;
+    size_t min_high_fragmentation_threshold;
+    size_t min_reclaim_fragmentation_threshold;
+    uint8_t* generation1_allocation_start;
+    uint8_t* generation1_plan_allocation_start;
+    heap_segment* generation1_start_region;
+    heap_segment* generation2_tail_region;
+    size_t region_plan_generation_number_offset;
+    size_t region_plan_allocated_offset;
+    size_t region_allocated_offset;
+};
+
+struct gc_compacting_decision_output
+{
+    uint32_t should_compact;
+    uint32_t should_expand;
+    uint32_t high_memory;
+    int32_t mechanism_reason;
+};
+
 static_assert(total_generation_count <= 5);
 static_assert(sizeof(((gc_generation_to_condemn_input*)nullptr)->high_frag) ==
               5 * sizeof(uint32_t));
@@ -85,6 +128,19 @@ static_assert(sizeof(((gc_generation_to_condemn_input*)nullptr)->high_frag) ==
 extern "C" void F_CALL_CONV RhpGCHeapGenerationToCondemn(
     gc_generation_to_condemn_input* input,
     gc_generation_to_condemn_output* output);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapIsFullCompactingGcProductive(
+    uint32_t use_regions,
+    int32_t max_generation,
+    uint8_t* generation1_allocation_start,
+    uint8_t* generation1_plan_allocation_start,
+    heap_segment* generation1_start_region,
+    heap_segment* generation2_tail_region,
+    size_t region_plan_generation_number_offset,
+    size_t region_plan_allocated_offset,
+    size_t region_allocated_offset);
+extern "C" void F_CALL_CONV RhpGCHeapDecideOnCompacting(
+    gc_compacting_decision_input* input,
+    gc_compacting_decision_output* output);
 
 extern "C" size_t F_CALL_CONV RhpGCHeapGetTotalSurvivedSize(
     uint8_t** heap_source,
@@ -267,6 +323,10 @@ static_assert(sizeof(size_t) == sizeof(void*));
 static_assert(alignof(size_t) == alignof(void*));
 static_assert(sizeof(ptrdiff_t) == sizeof(size_t));
 static_assert(alignof(ptrdiff_t) == alignof(void*));
+static_assert(sizeof(int32_t) == 4);
+static_assert(sizeof(uint32_t) == 4);
+static_assert(sizeof(uint64_t) == 8);
+static_assert(sizeof(float) == 4);
 static_assert(sizeof(uint8_t*) == sizeof(void*));
 static_assert(alignof(uint8_t*) == alignof(void*));
 static_assert(sizeof(decltype(((dynamic_data*)nullptr)->desired_allocation)) == sizeof(size_t));
@@ -327,6 +387,9 @@ static_assert(sizeof(decltype(((heap_segment*)nullptr)->reserved)) == sizeof(uin
 static_assert(sizeof(decltype(((heap_segment*)nullptr)->mem)) == sizeof(uint8_t*));
 static_assert(sizeof(decltype(((heap_segment*)nullptr)->plan_allocated)) == sizeof(uint8_t*));
 static_assert(sizeof(decltype(((heap_segment*)nullptr)->saved_allocated)) == sizeof(uint8_t*));
+static_assert(sizeof(decltype(((heap_segment*)nullptr)->plan_gen_num)) == sizeof(int32_t));
+static_assert(offsetof(heap_segment, plan_gen_num) % alignof(int32_t) == 0);
+static_assert(offsetof(heap_segment, plan_gen_num) + sizeof(int32_t) <= sizeof(heap_segment));
 static_assert(offsetof(heap_segment, allocated) % alignof(uint8_t*) == 0);
 static_assert(offsetof(heap_segment, committed) % alignof(uint8_t*) == 0);
 static_assert(offsetof(heap_segment, reserved) % alignof(uint8_t*) == 0);
@@ -352,6 +415,68 @@ static_assert(tuning_deciding_condemned_gen == 0);
 static_assert(tuning_deciding_full_gc == 1);
 static_assert(tuning_deciding_compaction == 2);
 static_assert(tuning_deciding_expansion == 3);
+static_assert(compact_high_frag == 1);
+static_assert(compact_high_mem_frag == 8);
+static_assert(compact_vhigh_mem_frag == 9);
+static_assert(offsetof(gc_compacting_decision_input, fragmentation) ==
+              ((11 * sizeof(uint32_t) + alignof(size_t) - 1) / alignof(size_t)) * alignof(size_t));
+static_assert(offsetof(gc_compacting_decision_input, condemned_generation) == 0);
+static_assert(offsetof(gc_compacting_decision_input, max_generation) == 4);
+static_assert(offsetof(gc_compacting_decision_input, reason) == 8);
+static_assert(offsetof(gc_compacting_decision_input, pause_mode) == 12);
+static_assert(offsetof(gc_compacting_decision_input, use_regions) == 16);
+static_assert(offsetof(gc_compacting_decision_input, initial_should_compact) == 20);
+static_assert(offsetof(gc_compacting_decision_input, initial_should_expand) == 24);
+static_assert(offsetof(gc_compacting_decision_input, background_gc) == 28);
+static_assert(offsetof(gc_compacting_decision_input, stress_induced) == 32);
+static_assert(offsetof(gc_compacting_decision_input, concurrent) == 36);
+static_assert(offsetof(gc_compacting_decision_input, host_64bit) == 40);
+static_assert(offsetof(gc_compacting_decision_input, generation_sizes) ==
+              offsetof(gc_compacting_decision_input, fragmentation) + sizeof(size_t));
+static_assert(offsetof(gc_compacting_decision_input, fragmentation_limit) ==
+              offsetof(gc_compacting_decision_input, generation_sizes) + sizeof(size_t));
+static_assert(offsetof(gc_compacting_decision_input, fragmentation_burden_limit) ==
+              offsetof(gc_compacting_decision_input, fragmentation_limit) + sizeof(size_t));
+static_assert(offsetof(gc_compacting_decision_input, entry_memory_load) ==
+              offsetof(gc_compacting_decision_input, fragmentation_burden_limit) + sizeof(float));
+static_assert(offsetof(gc_compacting_decision_input, high_memory_load_threshold) ==
+              offsetof(gc_compacting_decision_input, entry_memory_load) + sizeof(uint32_t));
+static_assert(offsetof(gc_compacting_decision_input, very_high_memory_load_threshold) ==
+              offsetof(gc_compacting_decision_input, high_memory_load_threshold) + sizeof(uint32_t));
+static_assert(offsetof(gc_compacting_decision_input, num_heaps) ==
+              offsetof(gc_compacting_decision_input, very_high_memory_load_threshold) + sizeof(uint32_t));
+static_assert(offsetof(gc_compacting_decision_input, entry_available_physical) ==
+              ((offsetof(gc_compacting_decision_input, num_heaps) + sizeof(uint32_t) +
+                alignof(uint64_t) - 1) / alignof(uint64_t)) * alignof(uint64_t));
+static_assert(offsetof(gc_compacting_decision_input, generation_size) ==
+              offsetof(gc_compacting_decision_input, entry_available_physical) + sizeof(uint64_t));
+static_assert(offsetof(gc_compacting_decision_input, generation_plan_size) ==
+              offsetof(gc_compacting_decision_input, generation_size) + sizeof(size_t));
+static_assert(offsetof(gc_compacting_decision_input, min_high_fragmentation_threshold) ==
+              offsetof(gc_compacting_decision_input, generation_plan_size) + sizeof(size_t));
+static_assert(offsetof(gc_compacting_decision_input, min_reclaim_fragmentation_threshold) ==
+              offsetof(gc_compacting_decision_input, min_high_fragmentation_threshold) + sizeof(size_t));
+static_assert(offsetof(gc_compacting_decision_input, generation1_allocation_start) ==
+              offsetof(gc_compacting_decision_input, min_reclaim_fragmentation_threshold) + sizeof(size_t));
+static_assert(offsetof(gc_compacting_decision_input, generation1_plan_allocation_start) ==
+              offsetof(gc_compacting_decision_input, generation1_allocation_start) + sizeof(uint8_t*));
+static_assert(offsetof(gc_compacting_decision_input, generation1_start_region) ==
+              offsetof(gc_compacting_decision_input, generation1_plan_allocation_start) + sizeof(uint8_t*));
+static_assert(offsetof(gc_compacting_decision_input, generation2_tail_region) ==
+              offsetof(gc_compacting_decision_input, generation1_start_region) + sizeof(heap_segment*));
+static_assert(offsetof(gc_compacting_decision_input, region_plan_generation_number_offset) ==
+              offsetof(gc_compacting_decision_input, generation2_tail_region) + sizeof(heap_segment*));
+static_assert(offsetof(gc_compacting_decision_input, region_plan_allocated_offset) ==
+              offsetof(gc_compacting_decision_input, region_plan_generation_number_offset) + sizeof(size_t));
+static_assert(offsetof(gc_compacting_decision_input, region_allocated_offset) ==
+              offsetof(gc_compacting_decision_input, region_plan_allocated_offset) + sizeof(size_t));
+static_assert(sizeof(gc_compacting_decision_input) ==
+              offsetof(gc_compacting_decision_input, region_allocated_offset) + sizeof(size_t));
+static_assert(sizeof(gc_compacting_decision_output) == 16);
+static_assert(offsetof(gc_compacting_decision_output, should_compact) == 0);
+static_assert(offsetof(gc_compacting_decision_output, should_expand) == 4);
+static_assert(offsetof(gc_compacting_decision_output, high_memory) == 8);
+static_assert(offsetof(gc_compacting_decision_output, mechanism_reason) == 12);
 #endif // FEATURE_NATIVEAOT
 
 // If every heap's gen2 or gen3 size is less than this threshold we will do a blocking GC.
@@ -8878,6 +9003,34 @@ size_t gc_heap::estimated_reclaim (int gen_number)
 
 bool gc_heap::is_full_compacting_gc_productive()
 {
+#ifdef FEATURE_NATIVEAOT
+#ifdef USE_REGIONS
+    heap_segment* gen1_start_region = generation_start_segment (generation_of (max_generation - 1));
+    heap_segment* gen2_tail_region = generation_tail_region (generation_of (max_generation));
+    return RhpGCHeapIsFullCompactingGcProductive(
+        1U,
+        max_generation,
+        nullptr,
+        nullptr,
+        gen1_start_region,
+        gen2_tail_region,
+        offsetof(heap_segment, plan_gen_num),
+        offsetof(heap_segment, plan_allocated),
+        offsetof(heap_segment, allocated)) != 0;
+#else //USE_REGIONS
+    generation* gen1 = generation_of (max_generation - 1);
+    return RhpGCHeapIsFullCompactingGcProductive(
+        0U,
+        max_generation,
+        generation_allocation_start (gen1),
+        generation_plan_allocation_start (gen1),
+        nullptr,
+        nullptr,
+        0,
+        0,
+        0) != 0;
+#endif //USE_REGIONS
+#else
 #ifdef USE_REGIONS
     // If we needed to grow gen2 by extending either the end of its tail region
     // or having to acquire more regions for gen2, then we view this as unproductive.
@@ -8918,6 +9071,7 @@ bool gc_heap::is_full_compacting_gc_productive()
     else
         return true;
 #endif //USE_REGIONS
+#endif // FEATURE_NATIVEAOT
 }
 
 BOOL gc_heap::decide_on_compacting (int condemned_gen_number,
@@ -9030,6 +9184,79 @@ BOOL gc_heap::decide_on_compacting (int condemned_gen_number,
 
     if (!should_compact)
     {
+#ifdef FEATURE_NATIVEAOT
+        gc_compacting_decision_input input = {};
+        input.condemned_generation = condemned_gen_number;
+        input.max_generation = max_generation;
+#ifdef USE_REGIONS
+        input.use_regions = 1;
+#endif // USE_REGIONS
+#ifdef BACKGROUND_GC
+        input.background_gc = 1;
+#endif // BACKGROUND_GC
+        input.initial_should_compact = should_compact ? 1U : 0U;
+        input.initial_should_expand = should_expand ? 1U : 0U;
+#ifdef STRESS_HEAP
+        input.stress_induced = settings.stress_induced ? 1U : 0U;
+#endif // STRESS_HEAP
+        input.concurrent = settings.concurrent ? 1U : 0U;
+        input.fragmentation = fragmentation;
+        input.generation_sizes = gen_sizes;
+        input.fragmentation_limit = dd_fragmentation_limit (dd);
+        input.fragmentation_burden_limit = dd_fragmentation_burden_limit (dd);
+        input.entry_memory_load = settings.entry_memory_load;
+        input.high_memory_load_threshold = high_memory_load_th;
+        input.very_high_memory_load_threshold = v_high_memory_load_th;
+#ifdef MULTIPLE_HEAPS
+        input.num_heaps = gc_heap::n_heaps;
+#else
+        input.num_heaps = 1;
+#endif // MULTIPLE_HEAPS
+        input.entry_available_physical = entry_available_physical_mem;
+
+        gc_compacting_decision_output output = {};
+        RhpGCHeapDecideOnCompacting (&input, &output);
+        should_compact = output.should_compact ? TRUE : FALSE;
+        should_expand = output.should_expand ? TRUE : FALSE;
+#ifdef HOST_64BIT
+        high_memory = output.high_memory ? TRUE : FALSE;
+#endif // HOST_64BIT
+        if (output.mechanism_reason >= 0)
+        {
+            get_gc_data_per_heap()->set_mechanism (
+                gc_heap_compact, (gc_heap_compact_reason)output.mechanism_reason);
+        }
+
+#ifdef HOST_64BIT
+        if (!should_compact)
+        {
+            input.host_64bit = 1;
+            input.generation_size = generation_size (max_generation);
+            input.generation_plan_size = generation_plan_size (max_generation);
+            if ((settings.entry_memory_load >= high_memory_load_th) &&
+                (settings.entry_memory_load < v_high_memory_load_th))
+            {
+                input.min_high_fragmentation_threshold =
+                    min_high_fragmentation_threshold (entry_available_physical_mem, input.num_heaps);
+            }
+            else if (settings.entry_memory_load >= v_high_memory_load_th)
+            {
+                input.min_reclaim_fragmentation_threshold =
+                    min_reclaim_fragmentation_threshold (input.num_heaps);
+            }
+
+            output = {};
+            RhpGCHeapDecideOnCompacting (&input, &output);
+            should_compact = output.should_compact ? TRUE : FALSE;
+            high_memory = output.high_memory ? TRUE : FALSE;
+            if (output.mechanism_reason >= 0)
+            {
+                get_gc_data_per_heap()->set_mechanism (
+                    gc_heap_compact, (gc_heap_compact_reason)output.mechanism_reason);
+            }
+        }
+#endif // HOST_64BIT
+#else
         // We are not putting this in dt_high_frag_p because it's not exactly
         // high fragmentation - it's just enough planned fragmentation for us to
         // want to compact. Also the "fragmentation" we are talking about here
@@ -9087,6 +9314,7 @@ BOOL gc_heap::decide_on_compacting (int condemned_gen_number,
             }
         }
 #endif // HOST_64BIT
+#endif // FEATURE_NATIVEAOT
     }
 
     // The purpose of calling ensure_gap_allocation here is to make sure
