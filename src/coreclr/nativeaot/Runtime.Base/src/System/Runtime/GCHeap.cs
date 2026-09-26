@@ -280,6 +280,108 @@ namespace System.Runtime
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe nuint AlignObjectSize(nuint size, nuint alignment)
+        {
+            return unchecked((size + alignment) & ~alignment);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void SetFreeObject(
+            byte* objectAddress,
+            nuint size,
+            nuint freeObjectMethodTable,
+            nuint numComponentsOffset,
+            nuint freeObjectBaseSize,
+            nuint arrayBaseSize,
+            nuint minFreeList,
+            nuint freeListSlotOffset,
+            nuint freeListPrevOffset,
+            nuint freeListPrevEmpty,
+            uint heapVerifyGc,
+            uint doublyLinkedFreeList)
+        {
+            *(nuint*)objectAddress = freeObjectMethodTable;
+            nuint numComponents = unchecked(size - freeObjectBaseSize);
+            *(nuint*)(objectAddress + (nint)numComponentsOffset) = numComponents;
+
+            if (heapVerifyGc != 0)
+            {
+                FillBytes(objectAddress + (nint)arrayBaseSize, numComponents, 0xcc);
+                if (doublyLinkedFreeList != 0 && numComponents > 0)
+                {
+                    *(nuint*)(objectAddress + (nint)freeListSlotOffset) = 0;
+                }
+            }
+
+            if (doublyLinkedFreeList != 0 && size >= minFreeList)
+            {
+                *(nuint*)(objectAddress + (nint)freeListPrevOffset) = freeListPrevEmpty;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void FillBytes(byte* address, nuint size, byte value)
+        {
+            nuint pattern = value;
+            pattern |= pattern << 8;
+            pattern |= pattern << 16;
+            if (sizeof(nuint) == sizeof(ulong))
+            {
+                pattern |= pattern << 32;
+            }
+
+            while (size >= (nuint)sizeof(nuint))
+            {
+                *(nuint*)address = pattern;
+                address += sizeof(nuint);
+                size -= (nuint)sizeof(nuint);
+            }
+
+            while (size != 0)
+            {
+                *address++ = value;
+                size--;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void UnsetFreeObject(
+            byte* objectAddress,
+            nuint plugSkew,
+            nuint freeObjectBaseSize,
+            uint clearSyncBlock)
+        {
+            if (clearSyncBlock != 0)
+            {
+                *(nuint*)(objectAddress - (nint)plugSkew) = 0;
+            }
+
+            nuint clearSize = unchecked(freeObjectBaseSize - plugSkew);
+            for (nuint offset = 0; offset < clearSize; offset += (nuint)sizeof(nuint))
+            {
+                *(nuint*)(objectAddress + (nint)offset) = 0;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe nuint RawObjectSize(
+            byte* objectAddress,
+            nuint specialHeaderBits,
+            nuint numComponentsOffset)
+        {
+            nuint rawMethodTable = *(nuint*)objectAddress & ~specialHeaderBits;
+            Internal.Runtime.MethodTable* methodTable = (Internal.Runtime.MethodTable*)rawMethodTable;
+            nuint objectSize = methodTable->BaseSize;
+            if (methodTable->HasComponentSize)
+            {
+                objectSize += (nuint)(*(uint*)(objectAddress + (nint)numComponentsOffset)) *
+                    methodTable->ComponentSize;
+            }
+
+            return objectSize;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe bool InRangeForSegment(byte* address, HeapSegmentPrefix* segment)
         {
             return (address >= segment->Mem) && (address < segment->Reserved);
@@ -1156,6 +1258,246 @@ namespace System.Runtime
             }
 
             return totalCommitted;
+        }
+
+        [RuntimeExport("RhpGCHeapGetThreadGapAction")]
+        internal static uint RhpGCHeapGetThreadGapAction(
+            nuint size,
+            int generationNumber,
+            int maxGeneration,
+            uint concurrent,
+            uint youngestGeneration)
+        {
+            if (size == 0)
+            {
+                return 0;
+            }
+
+            uint action = 0;
+            if (concurrent == 0 && youngestGeneration == 0)
+            {
+                action |= 1;
+            }
+
+            if (generationNumber == maxGeneration)
+            {
+                action |= 2;
+            }
+
+            return action;
+        }
+
+        [RuntimeExport("RhpGCHeapShouldThreadUohGapFront")]
+        internal static uint RhpGCHeapShouldThreadUohGapFront(nuint size, nuint minFreeList)
+        {
+            return size >= minFreeList ? 1U : 0U;
+        }
+
+        [RuntimeExport("RhpGCHeapMakeUnusedArray")]
+        internal static unsafe void RhpGCHeapMakeUnusedArray(
+            byte* objectAddress,
+            nuint size,
+            nuint freeObjectMethodTable,
+            nuint numComponentsOffset,
+            nuint freeObjectBaseSize,
+            nuint arrayBaseSize,
+            nuint minFreeList,
+            nuint freeListSlotOffset,
+            nuint freeListPrevOffset,
+            nuint freeListPrevEmpty,
+            nuint alignmentConstant,
+            nuint alignedMinObjectSize,
+            uint heapVerifyGc,
+            uint doublyLinkedFreeList,
+            uint host64Bit)
+        {
+            SetFreeObject(
+                objectAddress,
+                size,
+                freeObjectMethodTable,
+                numComponentsOffset,
+                freeObjectBaseSize,
+                arrayBaseSize,
+                minFreeList,
+                freeListSlotOffset,
+                freeListPrevOffset,
+                freeListPrevEmpty,
+                heapVerifyGc,
+                doublyLinkedFreeList);
+
+            if (host64Bit == 0)
+            {
+                return;
+            }
+
+            nuint sizeAsObject = unchecked((nuint)(uint)(size - freeObjectBaseSize) + freeObjectBaseSize);
+            if (sizeAsObject < size)
+            {
+                byte* currentObject = objectAddress + (nint)sizeAsObject;
+                nuint remainingSize = unchecked(size - sizeAsObject);
+
+                while (remainingSize > uint.MaxValue)
+                {
+                    nuint currentSize = unchecked(
+                        uint.MaxValue -
+                        alignmentConstant -
+                        AlignObjectSize(alignedMinObjectSize, alignmentConstant));
+                    SetFreeObject(
+                        currentObject,
+                        currentSize,
+                        freeObjectMethodTable,
+                        numComponentsOffset,
+                        freeObjectBaseSize,
+                        arrayBaseSize,
+                        minFreeList,
+                        freeListSlotOffset,
+                        freeListPrevOffset,
+                        freeListPrevEmpty,
+                        heapVerifyGc,
+                        doublyLinkedFreeList);
+                    remainingSize = unchecked(remainingSize - currentSize);
+                    currentObject += (nint)currentSize;
+                }
+
+                SetFreeObject(
+                    currentObject,
+                    remainingSize,
+                    freeObjectMethodTable,
+                    numComponentsOffset,
+                    freeObjectBaseSize,
+                    arrayBaseSize,
+                    minFreeList,
+                    freeListSlotOffset,
+                    freeListPrevOffset,
+                    freeListPrevEmpty,
+                    heapVerifyGc,
+                    doublyLinkedFreeList);
+            }
+        }
+
+        [RuntimeExport("RhpGCHeapClearUnusedArray")]
+        internal static unsafe void RhpGCHeapClearUnusedArray(
+            byte* objectAddress,
+            nuint size,
+            nuint plugSkew,
+            nuint freeObjectBaseSize,
+            nuint alignmentConstant,
+            nuint alignedMinObjectSize,
+            uint host64Bit)
+        {
+            UnsetFreeObject(objectAddress, plugSkew, freeObjectBaseSize, 1);
+
+            if (host64Bit == 0)
+            {
+                return;
+            }
+
+            nuint sizeAsObject = unchecked((nuint)(uint)(size - freeObjectBaseSize) + freeObjectBaseSize);
+            if (sizeAsObject < size)
+            {
+                byte* currentObject = objectAddress + (nint)sizeAsObject;
+                nuint remainingSize = unchecked(size - sizeAsObject);
+
+                while (remainingSize > uint.MaxValue)
+                {
+                    nuint currentSize = unchecked(
+                        uint.MaxValue -
+                        alignmentConstant -
+                        AlignObjectSize(alignedMinObjectSize, alignmentConstant));
+                    UnsetFreeObject(currentObject, plugSkew, freeObjectBaseSize, 0);
+                    remainingSize = unchecked(remainingSize - currentSize);
+                    currentObject += (nint)currentSize;
+                }
+
+                UnsetFreeObject(currentObject, plugSkew, freeObjectBaseSize, 0);
+            }
+        }
+
+        [RuntimeExport("RhpGCHeapGetResetMemoryRange")]
+        internal static unsafe uint RhpGCHeapGetResetMemoryRange(
+            byte* objectAddress,
+            nuint size,
+            nuint minFreeList,
+            nuint plugSkew,
+            nuint pageSize,
+            nuint* pageStart,
+            nuint* resetSize)
+        {
+            if (size <= 128 * 1024)
+            {
+                *pageStart = 0;
+                *resetSize = 0;
+                return 0;
+            }
+
+            unchecked
+            {
+                nuint sizeToSkip = minFreeList - plugSkew;
+                nuint start = (nuint)objectAddress + sizeToSkip;
+                *pageStart = (start + pageSize - 1) & ~(pageSize - 1);
+                nuint end = ((nuint)objectAddress + size - sizeToSkip - plugSkew) &
+                    ~(pageSize - 1);
+                *resetSize = end - *pageStart;
+            }
+
+            return 1;
+        }
+
+        [RuntimeExport("RhpGCHeapUohObjectMarked")]
+        internal static unsafe uint RhpGCHeapUohObjectMarked(
+            byte* objectAddress,
+            uint clear,
+            byte* lowestAddress,
+            byte* highestAddress,
+            nuint objectHeaderSize,
+            nuint syncBlockValueOffset,
+            nuint markBit,
+            nuint clearMarkedMask,
+            uint pinnedBit)
+        {
+            if (objectAddress < lowestAddress || objectAddress >= highestAddress)
+            {
+                return 1;
+            }
+
+            nuint rawMethodTable = *(nuint*)objectAddress;
+            if ((rawMethodTable & markBit) == 0)
+            {
+                return 0;
+            }
+
+            if (clear != 0)
+            {
+                *(nuint*)objectAddress = rawMethodTable & ~clearMarkedMask;
+                uint* syncBlockValue = (uint*)(objectAddress - (nint)objectHeaderSize +
+                    (nint)syncBlockValueOffset);
+                *syncBlockValue &= ~pinnedBit;
+            }
+
+            return 1;
+        }
+
+        [RuntimeExport("RhpGCHeapSegClearMarkBits")]
+        internal static unsafe void RhpGCHeapSegClearMarkBits(
+            byte* start,
+            byte* allocated,
+            nuint methodTableMask,
+            nuint clearMarkedMask,
+            nuint numComponentsOffset,
+            nuint alignmentConstant)
+        {
+            while (start < allocated)
+            {
+                nuint rawMethodTable = *(nuint*)start;
+                if ((rawMethodTable & 1) != 0)
+                {
+                    *(nuint*)start = rawMethodTable & ~clearMarkedMask;
+                }
+
+                start += (nint)AlignObjectSize(
+                    RawObjectSize(start, methodTableMask, numComponentsOffset),
+                    alignmentConstant);
+            }
         }
 
         [RuntimeExport("RhpGCHeapGetAndResetUohAllocInfo")]

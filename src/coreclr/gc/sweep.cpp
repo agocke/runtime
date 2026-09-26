@@ -3,6 +3,81 @@
 
 #include "gcinternal.h"
 
+#ifdef FEATURE_NATIVEAOT
+extern "C" uint32_t F_CALL_CONV RhpGCHeapGetThreadGapAction(
+    size_t size,
+    int32_t generation_number,
+    int32_t max_generation,
+    uint32_t concurrent,
+    uint32_t youngest_generation_value);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapShouldThreadUohGapFront(
+    size_t size,
+    size_t min_free_list_value);
+extern "C" void F_CALL_CONV RhpGCHeapMakeUnusedArray(
+    uint8_t* object_address,
+    size_t size,
+    size_t free_object_method_table,
+    size_t num_components_offset,
+    size_t free_object_base_size_value,
+    size_t array_base_size,
+    size_t min_free_list_value,
+    size_t free_list_slot_offset,
+    size_t free_list_prev_offset,
+    size_t free_list_prev_empty,
+    size_t alignment_constant,
+    size_t aligned_min_object_size,
+    uint32_t heap_verify_gc,
+    uint32_t doubly_linked_free_list,
+    uint32_t host_64bit);
+extern "C" void F_CALL_CONV RhpGCHeapClearUnusedArray(
+    uint8_t* object_address,
+    size_t size,
+    size_t plug_skew_value,
+    size_t free_object_base_size_value,
+    size_t alignment_constant,
+    size_t aligned_min_object_size,
+    uint32_t host_64bit);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapGetResetMemoryRange(
+    uint8_t* object_address,
+    size_t size,
+    size_t min_free_list_value,
+    size_t plug_skew_value,
+    size_t page_size,
+    size_t* page_start,
+    size_t* reset_size);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapUohObjectMarked(
+    uint8_t* object_address,
+    uint32_t clear,
+    uint8_t* lowest_address,
+    uint8_t* highest_address,
+    size_t object_header_size,
+    size_t sync_block_value_offset,
+    size_t mark_bit,
+    size_t clear_marked_mask,
+    uint32_t pinned_bit);
+extern "C" void F_CALL_CONV RhpGCHeapSegClearMarkBits(
+    uint8_t* start,
+    uint8_t* allocated,
+    size_t method_table_mask,
+    size_t clear_marked_mask,
+    size_t num_components_offset,
+    size_t alignment_constant);
+
+static_assert(sizeof(uint8_t) == 1);
+static_assert(sizeof(uint32_t) == 4);
+static_assert(sizeof(uint64_t) == 8);
+static_assert(sizeof(size_t) == sizeof(uintptr_t));
+static_assert(sizeof(ObjHeader) == sizeof(uintptr_t));
+static_assert(sizeof(ArrayBase) == 2 * sizeof(uintptr_t));
+static_assert(sizeof(MethodTable*) == sizeof(uintptr_t));
+static_assert(sizeof(((MethodTable*)nullptr)->GetBaseSize()) == sizeof(uint32_t));
+static_assert(GC_MARKED == 1);
+static_assert(SPECIAL_HEADER_BITS == (sizeof(uintptr_t) == 8 ? 0x7 : 0x3));
+static_assert(BIT_SBLK_GC_RESERVE == 0x20000000);
+static_assert(ALIGNCONST_LARGE == 7);
+static_assert(free_object_base_size == sizeof(ObjHeader) + sizeof(ArrayBase));
+#endif // FEATURE_NATIVEAOT
+
 #ifdef SERVER_GC
 namespace SVR
 {
@@ -15,6 +90,19 @@ namespace WKS
 inline
 void gc_heap::seg_clear_mark_bits (heap_segment* seg)
 {
+#ifdef FEATURE_NATIVEAOT
+    RhpGCHeapSegClearMarkBits(
+        heap_segment_mem(seg),
+        heap_segment_allocated(seg),
+        SPECIAL_HEADER_BITS,
+#ifdef DOUBLY_LINKED_FL
+        GC_MARKED,
+#else
+        SPECIAL_HEADER_BITS,
+#endif // DOUBLY_LINKED_FL
+        ArrayBase::GetOffsetOfNumComponents(),
+        ALIGNCONST);
+#else
     uint8_t* o = heap_segment_mem (seg);
     while (o < heap_segment_allocated (seg))
     {
@@ -24,6 +112,7 @@ void gc_heap::seg_clear_mark_bits (heap_segment* seg)
         }
         o = o + Align (size (o));
     }
+#endif // FEATURE_NATIVEAOT
 }
 
 void gc_heap::sweep_ro_segments()
@@ -310,13 +399,44 @@ void gc_heap::thread_gap (uint8_t* gap_start, size_t size, generation*  gen)
 
     if ((size > 0))
     {
+#ifdef FEATURE_NATIVEAOT
+#ifndef USE_REGIONS
+        assert ((heap_segment_rw (generation_start_segment (gen)) != ephemeral_heap_segment) ||
+                (gap_start > generation_allocation_start (gen)));
+#endif //USE_REGIONS
+        // The beginning of a segment gap is not aligned
+        assert (size >= Align (min_obj_size));
+        uint32_t action = RhpGCHeapGetThreadGapAction(
+            size,
+            gen->gen_num,
+            max_generation,
+#ifdef BACKGROUND_GC
+            settings.concurrent ? 1U : 0U,
+#else
+            0,
+#endif // BACKGROUND_GC
+            gen == youngest_generation ? 1U : 0U);
+        make_unused_array(
+            gap_start,
+            size,
+            (action & 1) != 0,
+            (action & 2) != 0);
+
+        if (size >= min_free_list)
+        {
+            generation_free_list_space(gen) += size;
+            generation_allocator(gen)->thread_item(gap_start, size);
+        }
+        else
+        {
+            generation_free_obj_space(gen) += size;
+        }
+#else
 #ifndef USE_REGIONS
         assert ((heap_segment_rw (generation_start_segment (gen)) != ephemeral_heap_segment) ||
                 (gap_start > generation_allocation_start (gen)));
 #endif //USE_REGIONS
 
-        // The beginning of a segment gap is not aligned
-        assert (size >= Align (min_obj_size));
         make_unused_array (gap_start, size,
                           (!settings.concurrent && (gen != youngest_generation)),
                           (gen->gen_num == max_generation));
@@ -331,6 +451,7 @@ void gc_heap::thread_gap (uint8_t* gap_start, size_t size, generation*  gen)
         {
             generation_free_obj_space (gen) += size;
         }
+#endif // FEATURE_NATIVEAOT
     }
 }
 
@@ -340,11 +461,19 @@ void gc_heap::uoh_thread_gap_front (uint8_t* gap_start, size_t size, generation*
     assert (generation_allocation_start (gen));
 #endif
 
+#ifdef FEATURE_NATIVEAOT
+    if (RhpGCHeapShouldThreadUohGapFront(size, min_free_list) != 0)
+    {
+        generation_free_list_space(gen) += size;
+        generation_allocator(gen)->thread_item_front(gap_start, size);
+    }
+#else
     if (size >= min_free_list)
     {
         generation_free_list_space (gen) += size;
         generation_allocator (gen)->thread_item_front (gap_start, size);
     }
+#endif // FEATURE_NATIVEAOT
 }
 
 void gc_heap::make_unused_array (uint8_t* x, size_t size, BOOL clearp, BOOL resetp)
@@ -353,6 +482,55 @@ void gc_heap::make_unused_array (uint8_t* x, size_t size, BOOL clearp, BOOL rese
         (size_t)x, (size_t)(x+size)));
     assert (size >= Align (min_obj_size));
 
+#ifdef FEATURE_NATIVEAOT
+#ifdef BGC_SERVO_TUNING
+    if (resetp && !(bgc_tuning::enable_fl_tuning && bgc_tuning::fl_tuning_triggered))
+#else
+    if (resetp)
+#endif // BGC_SERVO_TUNING
+    {
+        reset_memory(x, size);
+    }
+
+    RhpGCHeapMakeUnusedArray(
+        x,
+        size,
+        (size_t)g_gc_pFreeObjectMethodTable,
+        ArrayBase::GetOffsetOfNumComponents(),
+        free_object_base_size,
+        sizeof(ArrayBase),
+        min_free_list,
+        2 * sizeof(uint8_t*),
+        3 * sizeof(uint8_t*),
+#ifdef DOUBLY_LINKED_FL
+        (size_t)PREV_EMPTY,
+#else
+        0,
+#endif // DOUBLY_LINKED_FL
+        get_alignment_constant(FALSE),
+        Align(min_obj_size),
+#ifdef VERIFY_HEAP
+        (GCConfig::GetHeapVerifyLevel() & GCConfig::HEAPVERIFY_GC) != 0 ? 1U : 0U,
+#else
+        0,
+#endif // VERIFY_HEAP
+#ifdef DOUBLY_LINKED_FL
+        1,
+#else
+        0,
+#endif // DOUBLY_LINKED_FL
+#ifdef HOST_64BIT
+        1
+#else
+        0
+#endif // HOST_64BIT
+    );
+
+    if (clearp)
+    {
+        clear_card_for_addresses(x, x + Align(size));
+    }
+#else
 //#if defined (VERIFY_HEAP) && defined (BACKGROUND_GC)
 //    check_batch_mark_array_bits (x, x+size);
 //#endif //VERIFY_HEAP && BACKGROUND_GC
@@ -405,11 +583,27 @@ void gc_heap::make_unused_array (uint8_t* x, size_t size, BOOL clearp, BOOL rese
 
     if (clearp)
         clear_card_for_addresses (x, x + Align(size));
+#endif // FEATURE_NATIVEAOT
 }
 
 // Clear memory set by make_unused_array.
 void gc_heap::clear_unused_array (uint8_t* x, size_t size)
 {
+#ifdef FEATURE_NATIVEAOT
+    RhpGCHeapClearUnusedArray(
+        x,
+        size,
+        plug_skew,
+        free_object_base_size,
+        get_alignment_constant(FALSE),
+        Align(min_obj_size),
+#ifdef HOST_64BIT
+        1
+#else
+        0
+#endif // HOST_64BIT
+    );
+#else
     // Also clear the sync block
     *(((PTR_PTR)x)-1) = 0;
 
@@ -446,10 +640,37 @@ void gc_heap::clear_unused_array (uint8_t* x, size_t size)
 #else
     UNREFERENCED_PARAMETER(size);
 #endif
+#endif // FEATURE_NATIVEAOT
 }
 
 void gc_heap::reset_memory (uint8_t* o, size_t sizeo)
 {
+#ifdef FEATURE_NATIVEAOT
+    if (never_decommit_p)
+        return;
+
+    if (sizeo > 128 * 1024 && reset_mm_p && dt_high_memory_load_p())
+    {
+        size_t page_start;
+        size_t size;
+        if (RhpGCHeapGetResetMemoryRange(
+                o,
+                sizeo,
+                min_free_list,
+                plug_skew,
+                OS_PAGE_SIZE,
+                &page_start,
+                &size) != 0)
+        {
+#ifdef MULTIPLE_HEAPS
+            bool unlock_p = true;
+#else
+            bool unlock_p = false;
+#endif // MULTIPLE_HEAPS
+            reset_mm_p = GCToOSInterface::VirtualReset((void*)page_start, size, unlock_p);
+        }
+    }
+#else
     if (gc_heap::never_decommit_p)
         return;
 
@@ -475,10 +696,27 @@ void gc_heap::reset_memory (uint8_t* o, size_t sizeo)
             reset_mm_p = GCToOSInterface::VirtualReset((void*)page_start, size, unlock_p);
         }
     }
+#endif // FEATURE_NATIVEAOT
 }
 
 BOOL gc_heap::uoh_object_marked (uint8_t* o, BOOL clearp)
 {
+#ifdef FEATURE_NATIVEAOT
+    return RhpGCHeapUohObjectMarked(
+        o,
+        clearp ? 1U : 0U,
+        lowest_address,
+        highest_address,
+        sizeof(ObjHeader),
+        sizeof(ObjHeader) - sizeof(uint32_t),
+        GC_MARKED,
+#ifdef DOUBLY_LINKED_FL
+        GC_MARKED,
+#else
+        SPECIAL_HEADER_BITS,
+#endif // DOUBLY_LINKED_FL
+        BIT_SBLK_GC_RESERVE) != 0;
+#else
     BOOL m = FALSE;
     // It shouldn't be necessary to do these comparisons because this is only used for blocking
     // GCs and LOH segments cannot be out of range.
@@ -500,6 +738,7 @@ BOOL gc_heap::uoh_object_marked (uint8_t* o, BOOL clearp)
     else
         m = TRUE;
     return m;
+#endif // FEATURE_NATIVEAOT
 }
 
 void gc_heap::sweep_uoh_objects (int gen_num)
@@ -611,4 +850,3 @@ void gc_heap::sweep_uoh_objects (int gen_num)
 }
 
 } // namespace WKS/SVR
-
