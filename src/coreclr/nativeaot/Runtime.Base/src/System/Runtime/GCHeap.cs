@@ -33,6 +33,11 @@ namespace System.Runtime
         private const int CompactHighFrag = 1;
         private const int CompactHighMemFrag = 8;
         private const int CompactVeryHighMemFrag = 9;
+        private const uint MakeFreeListThreadGap = 1;
+        private const uint MakeFreeListResetAllocationPointers = 2;
+        private const uint MakeFreeListMakeUnusedArray = 3;
+        private const uint ThreadGapClear = 1;
+        private const uint ThreadGapReset = 2;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe nuint ReadVolatile(nuint* location)
@@ -204,6 +209,16 @@ namespace System.Runtime
             internal HeapSegmentPrefix* Next;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        internal unsafe struct MakeFreeListAction
+        {
+            internal byte* Address;
+            internal nuint Size;
+            internal int GenerationNumber;
+            internal uint Kind;
+            internal uint Flags;
+        }
+
         private const nuint HeapSegmentFlagsReadOnly = 1;
         private const nuint HeapSegmentFlagsInRange = 2;
         private const nuint HeapSegmentFlagsLoh = 8;
@@ -342,6 +357,316 @@ namespace System.Runtime
                 *address++ = value;
                 size--;
             }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe int MakeFreeListChild(
+            byte* nodeHeader,
+            nuint childOffset,
+            uint childDivisor,
+            int childMask)
+        {
+            short value = *(short*)(nodeHeader + (nint)childOffset);
+            if (childDivisor == 1)
+            {
+                return value;
+            }
+
+            return (value / (int)childDivisor) & childMask;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe byte* MakeFreeListGenerationLimit(
+            byte* generationData,
+            nuint generationSize,
+            int generationNumber,
+            nuint generationAllocationStartOffset,
+            byte* ephemeralReserved,
+            uint promotion)
+        {
+            if (promotion != 0)
+            {
+                if (generationNumber <= 1)
+                {
+                    return ephemeralReserved;
+                }
+
+                generationNumber -= 2;
+            }
+            else
+            {
+                if (generationNumber <= 0)
+                {
+                    return ephemeralReserved;
+                }
+
+                generationNumber--;
+            }
+
+            byte* generation = GenerationAddress(generationData, generationSize, generationNumber);
+            return *(byte**)(generation + (nint)generationAllocationStartOffset);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe bool AppendMakeFreeListAction(
+            MakeFreeListAction* actions,
+            uint* actionCount,
+            uint actionCapacity,
+            byte* address,
+            nuint size,
+            int generationNumber,
+            uint kind,
+            uint flags)
+        {
+            if (*actionCount >= actionCapacity)
+            {
+                *actionCount = uint.MaxValue;
+                return false;
+            }
+
+            MakeFreeListAction* action = actions + *actionCount;
+            action->Address = address;
+            action->Size = size;
+            action->GenerationNumber = generationNumber;
+            action->Kind = kind;
+            action->Flags = flags;
+            *actionCount = *actionCount + 1;
+            return true;
+        }
+
+        private static unsafe bool EmitMakeFreeListNode(
+            byte* tree,
+            int* freeListGenNumber,
+            byte** currentGenLimit,
+            byte* generationData,
+            nuint generationSize,
+            nuint generationAllocationStartOffset,
+            byte* ephemeralReserved,
+            byte* ephemeralLow,
+            byte* ephemeralHigh,
+            int maxGeneration,
+            uint promotion,
+            uint useRegions,
+            uint concurrent,
+            nuint alignedMinObjectSize,
+            nuint pairHeaderSize,
+            nuint gapHeaderSize,
+            nuint nodeLeftOffset,
+            nuint nodeRightOffset,
+            nuint nodeGapOffset,
+            uint childDivisor,
+            int childMask,
+            uint shortPlugs,
+            nuint shortPlugClearMask,
+            uint doublyLinkedFreeList,
+            nuint bgcMarkBit,
+            nuint freeObjInCompactBit,
+            MakeFreeListAction* actions,
+            uint* actionCount,
+            uint actionCapacity,
+            byte** highestPlug)
+        {
+            *highestPlug = null;
+            if (tree is null)
+            {
+                return true;
+            }
+
+            byte* pairHeader = tree - (nint)pairHeaderSize;
+            byte* gapHeader = tree - (nint)gapHeaderSize;
+            int leftNode = MakeFreeListChild(pairHeader, nodeLeftOffset, childDivisor, childMask);
+            int rightNode = MakeFreeListChild(pairHeader, nodeRightOffset, childDivisor, childMask);
+
+            if (leftNode != 0 &&
+                !EmitMakeFreeListNode(
+                    tree + leftNode,
+                    freeListGenNumber,
+                    currentGenLimit,
+                    generationData,
+                    generationSize,
+                    generationAllocationStartOffset,
+                    ephemeralReserved,
+                    ephemeralLow,
+                    ephemeralHigh,
+                    maxGeneration,
+                    promotion,
+                    useRegions,
+                    concurrent,
+                    alignedMinObjectSize,
+                    pairHeaderSize,
+                    gapHeaderSize,
+                    nodeLeftOffset,
+                    nodeRightOffset,
+                    nodeGapOffset,
+                    childDivisor,
+                    childMask,
+                    shortPlugs,
+                    shortPlugClearMask,
+                    doublyLinkedFreeList,
+                    bgcMarkBit,
+                    freeObjInCompactBit,
+                    actions,
+                    actionCount,
+                    actionCapacity,
+                    highestPlug))
+            {
+                return false;
+            }
+
+            nuint gapSize = *(nuint*)(gapHeader + (nint)nodeGapOffset);
+            byte* gap = tree - (nint)gapSize;
+            *highestPlug = tree;
+
+            if (shortPlugs != 0)
+            {
+                nuint header = *(nuint*)tree;
+                if ((header & shortPlugClearMask) != 0)
+                {
+                    *(nuint*)tree = header & ~shortPlugClearMask;
+                }
+            }
+
+            if (doublyLinkedFreeList != 0)
+            {
+                nuint header = *(nuint*)tree;
+                if ((header & bgcMarkBit) != 0)
+                {
+                    *(nuint*)tree = header & ~bgcMarkBit;
+                    header &= ~bgcMarkBit;
+                }
+
+                if ((header & freeObjInCompactBit) != 0)
+                {
+                    *(nuint*)tree = header & ~freeObjInCompactBit;
+                }
+            }
+
+            byte* maxPointer = (byte*)unchecked((nuint)(-1));
+            while (useRegions == 0 &&
+                (*currentGenLimit == maxPointer ||
+                (tree >= *currentGenLimit &&
+                    tree >= ephemeralLow &&
+                    tree < ephemeralHigh)))
+            {
+                if (*currentGenLimit != maxPointer)
+                {
+                    *freeListGenNumber = *freeListGenNumber - 1;
+                }
+
+                if (!AppendMakeFreeListAction(
+                    actions,
+                    actionCount,
+                    actionCapacity,
+                    gap,
+                    0,
+                    *freeListGenNumber,
+                    MakeFreeListResetAllocationPointers,
+                    0))
+                {
+                    return false;
+                }
+
+                *currentGenLimit = MakeFreeListGenerationLimit(
+                    generationData,
+                    generationSize,
+                    *freeListGenNumber,
+                    generationAllocationStartOffset,
+                    ephemeralReserved,
+                    promotion);
+
+                if (gapSize >= 2 * alignedMinObjectSize)
+                {
+                    if (!AppendMakeFreeListAction(
+                        actions,
+                        actionCount,
+                        actionCapacity,
+                        gap,
+                        alignedMinObjectSize,
+                        *freeListGenNumber,
+                        MakeFreeListMakeUnusedArray,
+                        0))
+                    {
+                        return false;
+                    }
+
+                    gapSize -= alignedMinObjectSize;
+                    gap += (nint)alignedMinObjectSize;
+                }
+                else
+                {
+                    if (!AppendMakeFreeListAction(
+                        actions,
+                        actionCount,
+                        actionCapacity,
+                        gap,
+                        gapSize,
+                        *freeListGenNumber,
+                        MakeFreeListMakeUnusedArray,
+                        0))
+                    {
+                        return false;
+                    }
+
+                    gapSize = 0;
+                }
+            }
+
+            if (gapSize != 0 &&
+                !AppendMakeFreeListAction(
+                    actions,
+                    actionCount,
+                    actionCapacity,
+                    gap,
+                    gapSize,
+                    *freeListGenNumber,
+                    MakeFreeListThreadGap,
+                    ThreadGapAction(
+                        gapSize,
+                        *freeListGenNumber,
+                        maxGeneration,
+                        concurrent,
+                        *freeListGenNumber == 0 ? 1U : 0U)))
+            {
+                return false;
+            }
+
+            if (rightNode != 0 &&
+                !EmitMakeFreeListNode(
+                    tree + rightNode,
+                    freeListGenNumber,
+                    currentGenLimit,
+                    generationData,
+                    generationSize,
+                    generationAllocationStartOffset,
+                    ephemeralReserved,
+                    ephemeralLow,
+                    ephemeralHigh,
+                    maxGeneration,
+                    promotion,
+                    useRegions,
+                    concurrent,
+                    alignedMinObjectSize,
+                    pairHeaderSize,
+                    gapHeaderSize,
+                    nodeLeftOffset,
+                    nodeRightOffset,
+                    nodeGapOffset,
+                    childDivisor,
+                    childMask,
+                    shortPlugs,
+                    shortPlugClearMask,
+                    doublyLinkedFreeList,
+                    bgcMarkBit,
+                    freeObjInCompactBit,
+                    actions,
+                    actionCount,
+                    actionCapacity,
+                    highestPlug))
+            {
+                return false;
+            }
+
+            return true;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1268,6 +1593,17 @@ namespace System.Runtime
             uint concurrent,
             uint youngestGeneration)
         {
+            return ThreadGapAction(size, generationNumber, maxGeneration, concurrent, youngestGeneration);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static uint ThreadGapAction(
+            nuint size,
+            int generationNumber,
+            int maxGeneration,
+            uint concurrent,
+            uint youngestGeneration)
+        {
             if (size == 0)
             {
                 return 0;
@@ -1276,15 +1612,87 @@ namespace System.Runtime
             uint action = 0;
             if (concurrent == 0 && youngestGeneration == 0)
             {
-                action |= 1;
+                action |= ThreadGapClear;
             }
 
             if (generationNumber == maxGeneration)
             {
-                action |= 2;
+                action |= ThreadGapReset;
             }
 
             return action;
+        }
+
+        [RuntimeExport("RhpGCHeapMakeFreeListInBrick")]
+        internal static unsafe uint RhpGCHeapMakeFreeListInBrick(
+            byte* tree,
+            int freeListGenNumber,
+            byte* currentGenLimit,
+            byte* generationData,
+            nuint generationSize,
+            nuint generationAllocationStartOffset,
+            byte* ephemeralReserved,
+            byte* ephemeralLow,
+            byte* ephemeralHigh,
+            int maxGeneration,
+            uint promotion,
+            uint useRegions,
+            uint concurrent,
+            nuint alignedMinObjectSize,
+            nuint pairHeaderSize,
+            nuint gapHeaderSize,
+            nuint nodeLeftOffset,
+            nuint nodeRightOffset,
+            nuint nodeGapOffset,
+            uint childDivisor,
+            int childMask,
+            uint shortPlugs,
+            nuint shortPlugClearMask,
+            uint doublyLinkedFreeList,
+            nuint bgcMarkBit,
+            nuint freeObjInCompactBit,
+            MakeFreeListAction* actions,
+            uint actionCapacity,
+            int* finalFreeListGenNumber,
+            byte** finalCurrentGenLimit,
+            byte** highestPlug)
+        {
+            uint actionCount = 0;
+            bool success = EmitMakeFreeListNode(
+                tree,
+                &freeListGenNumber,
+                &currentGenLimit,
+                generationData,
+                generationSize,
+                generationAllocationStartOffset,
+                ephemeralReserved,
+                ephemeralLow,
+                ephemeralHigh,
+                maxGeneration,
+                promotion,
+                useRegions,
+                concurrent,
+                alignedMinObjectSize,
+                pairHeaderSize,
+                gapHeaderSize,
+                nodeLeftOffset,
+                nodeRightOffset,
+                nodeGapOffset,
+                childDivisor,
+                childMask,
+                shortPlugs,
+                shortPlugClearMask,
+                doublyLinkedFreeList,
+                bgcMarkBit,
+                freeObjInCompactBit,
+                actions,
+                &actionCount,
+                actionCapacity,
+                highestPlug);
+
+            *finalFreeListGenNumber = freeListGenNumber;
+            *finalCurrentGenLimit = currentGenLimit;
+            return success ? actionCount : uint.MaxValue;
         }
 
         [RuntimeExport("RhpGCHeapShouldThreadUohGapFront")]

@@ -81,6 +81,46 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapSweepUohSegment(
     size_t* gap_size,
     uint8_t** next_object_address,
     uint8_t** next_plug_end);
+struct make_free_list_action
+{
+    uint8_t* address;
+    size_t size;
+    int32_t generation_number;
+    uint32_t kind;
+    uint32_t flags;
+};
+extern "C" uint32_t F_CALL_CONV RhpGCHeapMakeFreeListInBrick(
+    uint8_t* tree,
+    int32_t free_list_gen_number,
+    uint8_t* current_gen_limit,
+    uint8_t* generation_data,
+    size_t generation_size,
+    size_t generation_allocation_start_offset,
+    uint8_t* ephemeral_reserved,
+    uint8_t* ephemeral_low,
+    uint8_t* ephemeral_high,
+    int32_t max_generation,
+    uint32_t promotion,
+    uint32_t use_regions,
+    uint32_t concurrent,
+    size_t aligned_min_object_size,
+    size_t pair_header_size,
+    size_t gap_header_size,
+    size_t node_left_offset,
+    size_t node_right_offset,
+    size_t node_gap_offset,
+    uint32_t child_divisor,
+    int32_t child_mask,
+    uint32_t short_plugs,
+    size_t short_plug_clear_mask,
+    uint32_t doubly_linked_free_list,
+    size_t bgc_mark_bit,
+    size_t free_obj_in_compact_bit,
+    make_free_list_action* actions,
+    uint32_t action_capacity,
+    int32_t* final_free_list_gen_number,
+    uint8_t** final_current_gen_limit,
+    uint8_t** highest_plug);
 
 static_assert(sizeof(uint8_t) == 1);
 static_assert(sizeof(uint32_t) == 4);
@@ -95,6 +135,25 @@ static_assert(SPECIAL_HEADER_BITS == (sizeof(uintptr_t) == 8 ? 0x7 : 0x3));
 static_assert(BIT_SBLK_GC_RESERVE == 0x20000000);
 static_assert(ALIGNCONST_LARGE == 7);
 static_assert(free_object_base_size == sizeof(ObjHeader) + sizeof(ArrayBase));
+static_assert(sizeof(short) == 2);
+static_assert(sizeof(make_free_list_action::address) == sizeof(size_t));
+static_assert(sizeof(make_free_list_action::size) == sizeof(size_t));
+static_assert(sizeof(make_free_list_action::generation_number) == sizeof(int32_t));
+static_assert(sizeof(make_free_list_action::kind) == sizeof(uint32_t));
+static_assert(sizeof(make_free_list_action::flags) == sizeof(uint32_t));
+static_assert(offsetof(make_free_list_action, address) == 0);
+static_assert(offsetof(make_free_list_action, size) == sizeof(size_t));
+static_assert(offsetof(make_free_list_action, generation_number) == sizeof(size_t) * 2);
+static_assert(offsetof(make_free_list_action, kind) == sizeof(size_t) * 2 + sizeof(int32_t));
+static_assert(offsetof(make_free_list_action, flags) == sizeof(size_t) * 2 + sizeof(int32_t) + sizeof(uint32_t));
+static_assert(sizeof(make_free_list_action) ==
+              ((sizeof(size_t) * 2 + sizeof(int32_t) + sizeof(uint32_t) * 2 + sizeof(size_t) - 1) /
+               sizeof(size_t)) * sizeof(size_t));
+static_assert(GC_MARKED == 0x1);
+#ifdef DOUBLY_LINKED_FL
+static_assert(BGC_MARKED_BY_FGC == 0x2);
+static_assert(MAKE_FREE_OBJ_IN_COMPACT == 0x4);
+#endif // DOUBLY_LINKED_FL
 #endif // FEATURE_NATIVEAOT
 
 #ifdef SERVER_GC
@@ -321,6 +380,187 @@ void gc_heap::make_free_lists (int condemned_gen_number)
 
 void gc_heap::make_free_list_in_brick (uint8_t* tree, make_free_args* args)
 {
+#ifdef FEATURE_NATIVEAOT
+    constexpr uint32_t make_free_list_thread_gap = 1;
+    constexpr uint32_t make_free_list_reset_allocation_pointers = 2;
+    constexpr uint32_t make_free_list_make_unused_array = 3;
+    constexpr uint32_t make_free_list_action_capacity =
+        static_cast<uint32_t>(brick_size / sizeof(uintptr_t) + 8);
+    constexpr uint32_t make_free_list_clear_action = 1;
+    constexpr uint32_t make_free_list_reset_action = 2;
+    constexpr uint32_t make_free_list_generation_crossing_actions = 6;
+
+    static_assert(make_free_list_thread_gap == 1);
+    static_assert(make_free_list_reset_allocation_pointers == 2);
+    static_assert(make_free_list_make_unused_array == 3);
+    static_assert(make_free_list_clear_action == (1U << 0));
+    static_assert(make_free_list_reset_action == (1U << 1));
+    static_assert(max_generation == soh_gen2);
+    static_assert(max_generation == 2);
+    static_assert(make_free_list_generation_crossing_actions == (max_generation + 1) * 2);
+    static_assert(sizeof(generation) % alignof(generation) == 0);
+    static_assert(sizeof(decltype(((generation*)nullptr)->start_segment)) == sizeof(void*));
+    static_assert(alignof(decltype(((generation*)nullptr)->start_segment)) == alignof(void*));
+    static_assert(offsetof(generation, start_segment) + sizeof(void*) <= sizeof(generation));
+    static_assert(offsetof(plug_and_gap, gap) == 0);
+    static_assert(sizeof(((plug_and_gap*)nullptr)->gap) == sizeof(size_t));
+    static_assert(offsetof(plug_and_pair, m_pair.left) == 0);
+    static_assert(offsetof(plug_and_pair, m_pair.right) == sizeof(short));
+    static_assert(sizeof(pair) == sizeof(short) * 2);
+    static_assert(sizeof(((plug_and_pair*)nullptr)->m_plug) == sizeof(uint8_t*));
+    static_assert(sizeof(((plug_and_gap*)nullptr)->m_plug) == sizeof(uint8_t*));
+    static_assert(offsetof(plug_and_pair, m_pair) == 0);
+    static_assert(offsetof(plug_and_pair, m_plug) >= sizeof(pair));
+    static_assert(offsetof(plug_and_pair, m_plug) + sizeof(plug) == sizeof(plug_and_pair));
+    static_assert(offsetof(plug_and_gap, m_pair) >= sizeof(ptrdiff_t) * 2);
+    static_assert(offsetof(plug_and_gap, m_plug) >= offsetof(plug_and_gap, m_pair) + sizeof(pair));
+    static_assert(offsetof(plug_and_gap, m_plug) + sizeof(plug) == sizeof(plug_and_gap));
+    static_assert(brick_size == (HOST_64BIT ? 4096 : 2048));
+    static_assert(make_free_list_action_capacity == brick_size / sizeof(uintptr_t) + 8);
+    // Each tree node emits at most one gap action. Generation crossings are monotonic and
+    // emit at most one reset and one split action for each of the three SOH generations.
+    static_assert(make_free_list_action_capacity >=
+                  brick_size / sizeof(uintptr_t) + make_free_list_generation_crossing_actions);
+    static_assert(sizeof(make_free_list_action) * make_free_list_action_capacity <= 20 * 1024);
+#ifndef USE_REGIONS
+    static_assert(sizeof(decltype(((generation*)nullptr)->allocation_start)) == sizeof(void*));
+    static_assert(alignof(decltype(((generation*)nullptr)->allocation_start)) == alignof(void*));
+    static_assert(offsetof(generation, allocation_start) + sizeof(void*) <= sizeof(generation));
+#endif // !USE_REGIONS
+
+    make_free_list_action actions[make_free_list_action_capacity];
+#ifdef USE_REGIONS
+    uint8_t* current_gen_limit = nullptr;
+    const uint32_t use_regions = 1;
+    const size_t generation_allocation_start_offset = 0;
+#else
+    uint8_t* current_gen_limit = args->current_gen_limit;
+    const uint32_t use_regions = 0;
+    const size_t generation_allocation_start_offset = offsetof(generation, allocation_start);
+#endif // USE_REGIONS
+
+    int32_t free_list_gen_number = args->free_list_gen_number;
+    int32_t final_free_list_gen_number = free_list_gen_number;
+    uint8_t* final_current_gen_limit = current_gen_limit;
+    uint8_t* highest_plug = 0;
+    const uint32_t action_count = RhpGCHeapMakeFreeListInBrick(
+        tree,
+        free_list_gen_number,
+        current_gen_limit,
+        reinterpret_cast<uint8_t*>(generation_table),
+        sizeof(generation),
+        generation_allocation_start_offset,
+#ifdef USE_REGIONS
+        nullptr,
+#else
+        heap_segment_reserved(ephemeral_heap_segment),
+#endif // USE_REGIONS
+#ifndef USE_REGIONS
+        ephemeral_low,
+        ephemeral_high,
+#else
+        nullptr,
+        nullptr,
+#endif // USE_REGIONS
+        max_generation,
+        settings.promotion ? 1U : 0U,
+        use_regions,
+#ifdef BACKGROUND_GC
+        settings.concurrent ? 1U : 0U,
+#else
+        0,
+#endif // BACKGROUND_GC
+        Align(min_obj_size),
+        sizeof(plug_and_pair),
+        sizeof(plug_and_gap),
+        offsetof(plug_and_pair, m_pair.left),
+        offsetof(plug_and_pair, m_pair.right),
+        offsetof(plug_and_gap, gap),
+#ifdef FEATURE_STRUCTALIGN
+        1U << (pad_bits - LOG2_PTRSIZE),
+        ~((1 << LOG2_PTRSIZE) - 1),
+#else
+        1,
+        0,
+#endif // FEATURE_STRUCTALIGN
+#ifdef SHORT_PLUGS
+        1,
+#ifdef DOUBLY_LINKED_FL
+        GC_MARKED,
+#else
+        SPECIAL_HEADER_BITS,
+#endif // DOUBLY_LINKED_FL
+#else
+        0,
+        0,
+#endif // SHORT_PLUGS
+#ifdef DOUBLY_LINKED_FL
+        1,
+        BGC_MARKED_BY_FGC,
+        MAKE_FREE_OBJ_IN_COMPACT,
+#else
+        0,
+        0,
+        0,
+#endif // DOUBLY_LINKED_FL
+        actions,
+        make_free_list_action_capacity,
+        &final_free_list_gen_number,
+        &final_current_gen_limit,
+        &highest_plug);
+
+    if (action_count == UINT32_MAX || action_count > make_free_list_action_capacity)
+    {
+        FATAL_GC_ERROR();
+        return;
+    }
+
+    for (uint32_t i = 0; i < action_count; i++)
+    {
+        make_free_list_action* action = &actions[i];
+        if (action->kind == make_free_list_thread_gap)
+        {
+            generation* gen = generation_of(action->generation_number);
+            make_unused_array(
+                action->address,
+                action->size,
+                (action->flags & make_free_list_clear_action) != 0,
+                (action->flags & make_free_list_reset_action) != 0);
+
+            if (action->size >= min_free_list)
+            {
+                generation_free_list_space(gen) += action->size;
+                generation_allocator(gen)->thread_item(action->address, action->size);
+            }
+            else
+            {
+                generation_free_obj_space(gen) += action->size;
+            }
+
+            add_gen_free(action->generation_number, action->size);
+        }
+        else if (action->kind == make_free_list_reset_allocation_pointers)
+        {
+            reset_allocation_pointers(generation_of(action->generation_number), action->address);
+        }
+        else if (action->kind == make_free_list_make_unused_array)
+        {
+            make_unused_array(action->address, action->size);
+        }
+        else
+        {
+            FATAL_GC_ERROR();
+            return;
+        }
+    }
+
+    args->free_list_gen_number = final_free_list_gen_number;
+    args->free_list_gen = generation_of(final_free_list_gen_number);
+    args->highest_plug = highest_plug;
+#ifndef USE_REGIONS
+    args->current_gen_limit = final_current_gen_limit;
+#endif // !USE_REGIONS
+#else
     assert ((tree != NULL));
     {
         int  right_node = node_right_child (tree);
@@ -408,6 +648,7 @@ void gc_heap::make_free_list_in_brick (uint8_t* tree, make_free_args* args)
             }
         }
     }
+#endif // FEATURE_NATIVEAOT
 }
 
 void gc_heap::thread_gap (uint8_t* gap_start, size_t size, generation*  gen)
