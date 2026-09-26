@@ -1455,6 +1455,30 @@ namespace System.Runtime
             nuint clearMarkedMask,
             uint pinnedBit)
         {
+            return UohObjectMarked(
+                objectAddress,
+                clear,
+                lowestAddress,
+                highestAddress,
+                objectHeaderSize,
+                syncBlockValueOffset,
+                markBit,
+                clearMarkedMask,
+                pinnedBit);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe uint UohObjectMarked(
+            byte* objectAddress,
+            uint clear,
+            byte* lowestAddress,
+            byte* highestAddress,
+            nuint objectHeaderSize,
+            nuint syncBlockValueOffset,
+            nuint markBit,
+            nuint clearMarkedMask,
+            uint pinnedBit)
+        {
             if (objectAddress < lowestAddress || objectAddress >= highestAddress)
             {
                 return 1;
@@ -1475,6 +1499,120 @@ namespace System.Runtime
             }
 
             return 1;
+        }
+
+        [RuntimeExport("RhpGCHeapSweepUohSegment")]
+        internal static unsafe uint RhpGCHeapSweepUohSegment(
+            HeapSegmentPrefix* segment,
+            byte* objectAddress,
+            byte* plugEnd,
+            uint resumeState,
+            nuint alignmentConstant,
+            nuint methodTableMask,
+            nuint numComponentsOffset,
+            byte* lowestAddress,
+            byte* highestAddress,
+            nuint objectHeaderSize,
+            nuint syncBlockValueOffset,
+            nuint markBit,
+            nuint clearMarkedMask,
+            uint pinnedBit,
+            byte** gapStart,
+            nuint* gapSize,
+            byte** nextObjectAddress,
+            byte** nextPlugEnd)
+        {
+            *gapStart = null;
+            *gapSize = 0;
+            *nextObjectAddress = objectAddress;
+            *nextPlugEnd = plugEnd;
+            bool continueMarkedPlug = resumeState != 0;
+
+            while (true)
+            {
+                if (continueMarkedPlug)
+                {
+                    bool marked = true;
+                    while (marked)
+                    {
+                        objectAddress += (nint)AlignObjectSize(
+                            RawObjectSize(objectAddress, methodTableMask, numComponentsOffset),
+                            alignmentConstant);
+                        if (objectAddress >= segment->Allocated)
+                        {
+                            *nextObjectAddress = objectAddress;
+                            *nextPlugEnd = objectAddress;
+                            return 1;
+                        }
+
+                        marked = UohObjectMarked(
+                            objectAddress,
+                            1,
+                            lowestAddress,
+                            highestAddress,
+                            objectHeaderSize,
+                            syncBlockValueOffset,
+                            markBit,
+                            clearMarkedMask,
+                            pinnedBit) != 0;
+                    }
+
+                    plugEnd = objectAddress;
+                    continueMarkedPlug = false;
+                }
+
+                while (objectAddress < segment->Allocated)
+                {
+                    if (UohObjectMarked(
+                        objectAddress,
+                        1,
+                        lowestAddress,
+                        highestAddress,
+                        objectHeaderSize,
+                        syncBlockValueOffset,
+                        markBit,
+                        clearMarkedMask,
+                        pinnedBit) != 0)
+                    {
+                        byte* plugStart = objectAddress;
+                        if (plugStart > plugEnd)
+                        {
+                            *gapStart = plugEnd;
+                            *gapSize = (nuint)(plugStart - plugEnd);
+                            *nextObjectAddress = plugStart;
+                            *nextPlugEnd = plugEnd;
+                            return 0;
+                        }
+
+                        continueMarkedPlug = true;
+                        break;
+                    }
+
+                    while (objectAddress < segment->Allocated &&
+                        UohObjectMarked(
+                            objectAddress,
+                            0,
+                            lowestAddress,
+                            highestAddress,
+                            objectHeaderSize,
+                            syncBlockValueOffset,
+                            markBit,
+                            clearMarkedMask,
+                            pinnedBit) == 0)
+                    {
+                        objectAddress += (nint)AlignObjectSize(
+                            RawObjectSize(objectAddress, methodTableMask, numComponentsOffset),
+                            alignmentConstant);
+                    }
+                }
+
+                if (objectAddress >= segment->Allocated)
+                {
+                    *nextObjectAddress = objectAddress;
+                    *nextPlugEnd = plugEnd;
+                    return 1;
+                }
+            }
         }
 
         [RuntimeExport("RhpGCHeapSegClearMarkBits")]

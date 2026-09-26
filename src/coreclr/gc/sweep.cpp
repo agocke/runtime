@@ -62,6 +62,25 @@ extern "C" void F_CALL_CONV RhpGCHeapSegClearMarkBits(
     size_t clear_marked_mask,
     size_t num_components_offset,
     size_t alignment_constant);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSweepUohSegment(
+    void* segment,
+    uint8_t* object_address,
+    uint8_t* plug_end,
+    uint32_t resume_state,
+    size_t alignment_constant,
+    size_t method_table_mask,
+    size_t num_components_offset,
+    uint8_t* lowest_address,
+    uint8_t* highest_address,
+    size_t object_header_size,
+    size_t sync_block_value_offset,
+    size_t mark_bit,
+    size_t clear_marked_mask,
+    uint32_t pinned_bit,
+    uint8_t** gap_start,
+    size_t* gap_size,
+    uint8_t** next_object_address,
+    uint8_t** next_plug_end);
 
 static_assert(sizeof(uint8_t) == 1);
 static_assert(sizeof(uint32_t) == 4);
@@ -743,6 +762,135 @@ BOOL gc_heap::uoh_object_marked (uint8_t* o, BOOL clearp)
 
 void gc_heap::sweep_uoh_objects (int gen_num)
 {
+#ifdef FEATURE_NATIVEAOT
+    static_assert(offsetof(heap_segment, allocated) == 0);
+    static_assert(offsetof(heap_segment, committed) == sizeof(uint8_t*));
+    static_assert(offsetof(heap_segment, reserved) == 2 * sizeof(uint8_t*));
+    static_assert(offsetof(heap_segment, used) == 3 * sizeof(uint8_t*));
+    static_assert(offsetof(heap_segment, mem) == 4 * sizeof(uint8_t*));
+    static_assert(offsetof(heap_segment, flags) == 5 * sizeof(uint8_t*));
+    static_assert(offsetof(heap_segment, next) == 6 * sizeof(uint8_t*));
+    static_assert(sizeof(((heap_segment*)nullptr)->allocated) == sizeof(uint8_t*));
+    static_assert(sizeof(((heap_segment*)nullptr)->committed) == sizeof(uint8_t*));
+    static_assert(sizeof(((heap_segment*)nullptr)->reserved) == sizeof(uint8_t*));
+    static_assert(sizeof(((heap_segment*)nullptr)->used) == sizeof(uint8_t*));
+    static_assert(sizeof(((heap_segment*)nullptr)->mem) == sizeof(uint8_t*));
+    static_assert(sizeof(((heap_segment*)nullptr)->flags) == sizeof(size_t));
+    static_assert(sizeof(((heap_segment*)nullptr)->next) == sizeof(uint8_t*));
+    generation* gen = generation_of(gen_num);
+    heap_segment* start_seg = heap_segment_rw(generation_start_segment(gen));
+
+    _ASSERTE(start_seg != NULL);
+
+    generation_allocator(gen)->clear();
+    generation_free_list_space(gen) = 0;
+    generation_free_obj_space(gen) = 0;
+    generation_free_list_allocated(gen) = 0;
+
+    heap_segment* seg = start_seg;
+    heap_segment* prev_seg = 0;
+    uint8_t* object_address = get_uoh_start_object(seg, gen);
+    uint8_t* plug_end = object_address;
+    uint32_t resume_state = 0;
+
+    dprintf(3, ("sweeping uoh objects"));
+    dprintf(3, ("seg: %zx, [%zx, %zx[, starting from %p",
+        (size_t)start_seg,
+        (size_t)heap_segment_mem(start_seg),
+        (size_t)heap_segment_allocated(start_seg),
+        object_address));
+
+    while (1)
+    {
+        uint8_t* gap_start;
+        size_t gap_size;
+        uint8_t* next_object_address;
+        uint8_t* next_plug_end;
+        uint32_t done = RhpGCHeapSweepUohSegment(
+            seg,
+            object_address,
+            plug_end,
+            resume_state,
+            get_alignment_constant(FALSE),
+            SPECIAL_HEADER_BITS,
+            ArrayBase::GetOffsetOfNumComponents(),
+            lowest_address,
+            highest_address,
+            sizeof(ObjHeader),
+            sizeof(ObjHeader) - sizeof(uint32_t),
+            GC_MARKED,
+#ifdef DOUBLY_LINKED_FL
+            GC_MARKED,
+#else
+            SPECIAL_HEADER_BITS,
+#endif // DOUBLY_LINKED_FL
+            BIT_SBLK_GC_RESERVE,
+            &gap_start,
+            &gap_size,
+            &next_object_address,
+            &next_plug_end);
+
+        if (done == 0)
+        {
+            assert(gap_size != 0);
+            thread_gap(gap_start, gap_size, gen);
+            object_address = next_object_address;
+            plug_end = next_plug_end;
+            resume_state = 1;
+            continue;
+        }
+
+        plug_end = next_plug_end;
+
+        heap_segment* next_seg = heap_segment_next(seg);
+        //delete the empty segment if not the only one
+        // REGIONS TODO: for regions we can get rid of the start_seg. Just need
+        // to update start region accordingly.
+        if ((plug_end == heap_segment_mem(seg)) &&
+            (seg != start_seg) && !heap_segment_read_only_p(seg))
+        {
+            //prepare for deletion
+            dprintf(3, ("Preparing empty large segment %zx", (size_t)seg));
+            assert(prev_seg);
+            heap_segment_next(prev_seg) = next_seg;
+            heap_segment_next(seg) = freeable_uoh_segment;
+            freeable_uoh_segment = seg;
+#ifdef USE_REGIONS
+            update_start_tail_regions(gen, seg, prev_seg, next_seg);
+#endif // USE_REGIONS
+        }
+        else
+        {
+            if (!heap_segment_read_only_p(seg))
+            {
+                dprintf(3, ("Trimming seg to %zx[", (size_t)plug_end));
+                heap_segment_allocated(seg) = plug_end;
+                decommit_heap_segment_pages(seg, 0);
+            }
+            prev_seg = seg;
+        }
+
+        seg = next_seg;
+        if (seg == 0)
+        {
+            break;
+        }
+
+        dprintf(3, ("seg: %zx, [%zx, %zx[", (size_t)seg,
+            (size_t)heap_segment_mem(seg),
+            (size_t)heap_segment_allocated(seg)));
+        object_address = heap_segment_mem(seg);
+        plug_end = object_address;
+        resume_state = 0;
+#ifdef USE_REGIONS
+        continue;
+#endif // USE_REGIONS
+    }
+
+    generation_allocation_segment(gen) = heap_segment_rw(generation_start_segment(gen));
+
+    _ASSERTE(generation_allocation_segment(gen) != NULL);
+#else
     //this min value is for the sake of the dynamic tuning.
     //so we know that we are not starting even if we have no
     //survivors.
@@ -847,6 +995,7 @@ void gc_heap::sweep_uoh_objects (int gen_num)
     generation_allocation_segment (gen) = heap_segment_rw (generation_start_segment (gen));
 
     _ASSERTE(generation_allocation_segment(gen) != NULL);
+#endif // FEATURE_NATIVEAOT
 }
 
 } // namespace WKS/SVR
