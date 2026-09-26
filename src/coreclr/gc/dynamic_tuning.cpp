@@ -157,6 +157,97 @@ extern "C" ptrdiff_t F_CALL_CONV RhpGCHeapEstimateGenerationGrowth(
     size_t segment_mem_offset,
     size_t segment_next_offset);
 
+extern "C" uint64_t F_CALL_CONV RhpGCHeapGetAndResetUohAllocInfo(
+    uint8_t** heap_source,
+    int32_t heap_count,
+    uint8_t* gc_data_source,
+    size_t gc_data_offset,
+    size_t gc_history_generation_data_offset,
+    size_t generation_data_size,
+    size_t generation_data_size_before_offset,
+    uint8_t* uoh_no_bgc_source,
+    size_t uoh_no_bgc_offset,
+    uint8_t* uoh_bgc_marking_source,
+    size_t uoh_bgc_marking_offset,
+    uint8_t* uoh_bgc_planning_source,
+    size_t uoh_bgc_planning_offset,
+    int32_t uoh_start_generation,
+    int32_t total_generation_count,
+    uint64_t* total_uoh_no_bgc,
+    uint64_t* total_uoh_bgc_marking,
+    uint64_t* total_uoh_bgc_planning);
+
+extern "C" void F_CALL_CONV RhpGCHeapUpdateRecordedGenData(
+    last_recorded_gc_info* gc_info,
+    uint8_t** heap_source,
+    int32_t heap_count,
+    uint8_t* gc_data_source,
+    size_t gc_data_offset,
+    size_t gc_history_generation_data_offset,
+    size_t generation_data_size,
+    size_t generation_data_size_before_offset,
+    size_t free_list_space_before_offset,
+    size_t free_obj_space_before_offset,
+    size_t size_after_offset,
+    size_t free_list_space_after_offset,
+    size_t free_obj_space_after_offset);
+
+extern "C" size_t F_CALL_CONV RhpGCHeapComputeCommittedBytesPerHeap(
+    uint8_t* heap_source,
+    uint8_t* generation_source,
+    size_t generation_table_offset,
+    size_t generation_size,
+    size_t generation_start_segment_offset,
+    int32_t start_generation,
+    int32_t end_generation,
+    uint32_t use_regions,
+    size_t region_start_offset,
+    heap_segment* freeable_segment,
+    int32_t freeable_oh,
+    size_t mark_array_committed_bytes,
+    size_t* committed_bookkeeping);
+
+extern "C" void F_CALL_CONV RhpGCHeapComputeCommittedBytes(
+    uint8_t** heap_source,
+    int32_t heap_count,
+    uint8_t* generation_source,
+    size_t generation_table_offset,
+    size_t generation_size,
+    size_t generation_start_segment_offset,
+    heap_segment** freeable_soh_source,
+    size_t freeable_soh_offset,
+    heap_segment** freeable_uoh_source,
+    size_t freeable_uoh_offset,
+    uint8_t* free_regions_source,
+    size_t free_regions_offset,
+    size_t free_region_size,
+    size_t free_region_head_offset,
+    uint8_t* global_regions_to_decommit_source,
+    size_t global_regions_to_decommit_offset,
+    uint8_t* global_free_huge_regions_source,
+    size_t global_free_huge_regions_offset,
+    int32_t count_free_region_kinds,
+    int32_t max_generation,
+    int32_t total_oh_count,
+    int32_t total_generation_count,
+    uint32_t use_regions,
+    uint32_t background_gc_enabled,
+    size_t region_start_offset,
+    size_t committed_by_oh_per_heap_refresh_offset,
+    uint32_t update_committed_by_oh_per_heap_refresh,
+    int32_t recorded_free_bucket,
+    int32_t recorded_bookkeeping_bucket,
+    int32_t recorded_ignored_bucket,
+    size_t mark_array_committed_bytes,
+    size_t card_table_committed_bytes,
+    size_t* total_committed,
+    size_t* committed_decommit,
+    size_t* committed_free,
+    size_t* committed_bookkeeping,
+    size_t* new_current_total_committed,
+    size_t* new_current_total_committed_bookkeeping,
+    size_t* new_committed_by_oh);
+
 static_assert(sizeof(size_t) == sizeof(void*));
 static_assert(alignof(size_t) == alignof(void*));
 static_assert(sizeof(uint8_t*) == sizeof(void*));
@@ -214,6 +305,27 @@ static_assert(offsetof(heap_segment, mem) % alignof(void*) == 0);
 static_assert(offsetof(heap_segment, mem) + sizeof(void*) <= sizeof(heap_segment));
 static_assert(offsetof(heap_segment, next) % alignof(void*) == 0);
 static_assert(offsetof(heap_segment, next) + sizeof(void*) <= sizeof(heap_segment));
+static_assert(offsetof(heap_segment, reserved) % alignof(void*) == 0);
+static_assert(offsetof(heap_segment, reserved) + sizeof(void*) <= sizeof(heap_segment));
+static_assert(offsetof(heap_segment, used) % alignof(void*) == 0);
+static_assert(offsetof(heap_segment, used) + sizeof(void*) <= sizeof(heap_segment));
+static_assert(offsetof(heap_segment, flags) % alignof(size_t) == 0);
+static_assert(offsetof(heap_segment, flags) + sizeof(size_t) <= sizeof(heap_segment));
+static_assert(sizeof(gc_generation_data) == sizeof(size_t) * 10);
+static_assert(offsetof(gc_generation_data, size_before) == 0);
+static_assert(offsetof(gc_generation_data, free_list_space_before) == sizeof(size_t));
+static_assert(offsetof(gc_generation_data, free_obj_space_before) == sizeof(size_t) * 2);
+static_assert(offsetof(gc_generation_data, size_after) == sizeof(size_t) * 3);
+static_assert(offsetof(gc_generation_data, free_list_space_after) == sizeof(size_t) * 4);
+static_assert(offsetof(gc_generation_data, free_obj_space_after) == sizeof(size_t) * 5);
+static_assert(offsetof(gc_generation_data, new_allocation) == sizeof(size_t) * 9);
+static_assert(offsetof(gc_history_per_heap, gen_data) +
+              sizeof(gc_generation_data) * total_generation_count <= sizeof(gc_history_per_heap));
+#ifdef USE_REGIONS
+static_assert(sizeof(region_free_list) == sizeof(dac_region_free_list));
+static_assert(offsetof(dac_region_free_list, head_free_region) % alignof(void*) == 0);
+static_assert(offsetof(dac_region_free_list, head_free_region) + sizeof(void*) <= sizeof(dac_region_free_list));
+#endif // USE_REGIONS
 #endif // FEATURE_NATIVEAOT
 
 
@@ -3044,6 +3156,86 @@ void gc_heap::check_and_adjust_bgc_tuning (int gen_number, size_t physical_size,
 #ifdef BACKGROUND_GC
 void gc_heap::get_and_reset_uoh_alloc_info()
 {
+#ifdef FEATURE_NATIVEAOT
+    static_assert(offsetof(gc_history_per_heap, gen_data) % alignof(gc_generation_data) == 0);
+    static_assert(offsetof(gc_generation_data, size_before) % alignof(size_t) == 0);
+    static_assert(sizeof(decltype(uoh_a_no_bgc[0])) == sizeof(size_t));
+    static_assert(sizeof(decltype(uoh_a_bgc_marking[0])) == sizeof(size_t));
+    static_assert(sizeof(decltype(uoh_a_bgc_planning[0])) == sizeof(size_t));
+#ifdef MULTIPLE_HEAPS
+    static_assert(offsetof(gc_heap, gc_data_per_heap) % alignof(gc_history_per_heap) == 0);
+    static_assert(offsetof(gc_heap, gc_data_per_heap) + sizeof(gc_history_per_heap) <= sizeof(gc_heap));
+    static_assert(offsetof(gc_heap, bgc_data_per_heap) % alignof(gc_history_per_heap) == 0);
+    static_assert(offsetof(gc_heap, bgc_data_per_heap) + sizeof(gc_history_per_heap) <= sizeof(gc_heap));
+    static_assert(offsetof(gc_heap, uoh_a_no_bgc) % alignof(size_t) == 0);
+    static_assert(offsetof(gc_heap, uoh_a_no_bgc) + sizeof(uoh_a_no_bgc) <= sizeof(gc_heap));
+    static_assert(offsetof(gc_heap, uoh_a_bgc_marking) % alignof(size_t) == 0);
+    static_assert(offsetof(gc_heap, uoh_a_bgc_marking) + sizeof(uoh_a_bgc_marking) <= sizeof(gc_heap));
+    static_assert(offsetof(gc_heap, uoh_a_bgc_planning) % alignof(size_t) == 0);
+    static_assert(offsetof(gc_heap, uoh_a_bgc_planning) + sizeof(uoh_a_bgc_planning) <= sizeof(gc_heap));
+    uint8_t** heap_source = reinterpret_cast<uint8_t**>(gc_heap::g_heaps);
+    uint8_t* gc_data_source = nullptr;
+    size_t gc_data_offset = settings.concurrent ?
+        offsetof(gc_heap, bgc_data_per_heap) :
+        offsetof(gc_heap, gc_data_per_heap);
+    uint8_t* uoh_no_bgc_source = nullptr;
+    uint8_t* uoh_bgc_marking_source = nullptr;
+    uint8_t* uoh_bgc_planning_source = nullptr;
+#else // MULTIPLE_HEAPS
+    uint8_t* heap_source_array[] = { reinterpret_cast<uint8_t*>(pGenGCHeap) };
+    uint8_t** heap_source = heap_source_array;
+    uint8_t* gc_data_source = reinterpret_cast<uint8_t*>(get_gc_data_per_heap());
+    size_t gc_data_offset = 0;
+    uint8_t* uoh_no_bgc_source = reinterpret_cast<uint8_t*>(uoh_a_no_bgc);
+    uint8_t* uoh_bgc_marking_source = reinterpret_cast<uint8_t*>(uoh_a_bgc_marking);
+    uint8_t* uoh_bgc_planning_source = reinterpret_cast<uint8_t*>(uoh_a_bgc_planning);
+#endif // MULTIPLE_HEAPS
+
+    uint64_t total_uoh_a_no_bgc = 0;
+    uint64_t total_uoh_a_bgc_marking = 0;
+    uint64_t total_uoh_a_bgc_planning = 0;
+    total_uoh_a_last_bgc = RhpGCHeapGetAndResetUohAllocInfo(
+        heap_source,
+#ifdef MULTIPLE_HEAPS
+        gc_heap::n_heaps,
+#else
+        1,
+#endif
+        gc_data_source,
+        gc_data_offset,
+        offsetof(gc_history_per_heap, gen_data),
+        sizeof(gc_generation_data),
+        offsetof(gc_generation_data, size_before),
+        uoh_no_bgc_source,
+#ifdef MULTIPLE_HEAPS
+        offsetof(gc_heap, uoh_a_no_bgc),
+#else
+        0,
+#endif
+        uoh_bgc_marking_source,
+#ifdef MULTIPLE_HEAPS
+        offsetof(gc_heap, uoh_a_bgc_marking),
+#else
+        0,
+#endif
+        uoh_bgc_planning_source,
+#ifdef MULTIPLE_HEAPS
+        offsetof(gc_heap, uoh_a_bgc_planning),
+#else
+        0,
+#endif
+        uoh_start_generation,
+        total_generation_count,
+        &total_uoh_a_no_bgc,
+        &total_uoh_a_bgc_marking,
+        &total_uoh_a_bgc_planning);
+
+    dprintf (2, ("LOH alloc: outside bgc: %" PRIu64 "; bm: %" PRIu64 "; bp: %" PRIu64,
+        total_uoh_a_no_bgc,
+        total_uoh_a_bgc_marking,
+        total_uoh_a_bgc_planning));
+    return;
+#else // FEATURE_NATIVEAOT
     total_uoh_a_last_bgc = 0;
 
     uint64_t total_uoh_a_no_bgc = 0;
@@ -3082,6 +3274,7 @@ void gc_heap::get_and_reset_uoh_alloc_info()
         total_uoh_a_bgc_planning));
 
     total_uoh_a_last_bgc = total_uoh_a_no_bgc + total_uoh_a_bgc_marking + total_uoh_a_bgc_planning;
+#endif // FEATURE_NATIVEAOT
 }
 
 #endif //BACKGROUND_GC
@@ -3126,6 +3319,43 @@ bool gc_heap::is_pm_ratio_exceeded()
 
 void gc_heap::update_recorded_gen_data (last_recorded_gc_info* gc_info)
 {
+#ifdef FEATURE_NATIVEAOT
+#ifdef MULTIPLE_HEAPS
+    static_assert(offsetof(gc_heap, gc_data_per_heap) % alignof(gc_history_per_heap) == 0);
+    static_assert(offsetof(gc_heap, gc_data_per_heap) + sizeof(gc_history_per_heap) <= sizeof(gc_heap));
+    static_assert(offsetof(gc_heap, bgc_data_per_heap) % alignof(gc_history_per_heap) == 0);
+    static_assert(offsetof(gc_heap, bgc_data_per_heap) + sizeof(gc_history_per_heap) <= sizeof(gc_heap));
+    uint8_t** heap_source = reinterpret_cast<uint8_t**>(gc_heap::g_heaps);
+    uint8_t* gc_data_source = nullptr;
+    size_t gc_data_offset = settings.concurrent ?
+        offsetof(gc_heap, bgc_data_per_heap) :
+        offsetof(gc_heap, gc_data_per_heap);
+#else // MULTIPLE_HEAPS
+    uint8_t* heap_source_array[] = { reinterpret_cast<uint8_t*>(pGenGCHeap) };
+    uint8_t** heap_source = heap_source_array;
+    uint8_t* gc_data_source = reinterpret_cast<uint8_t*>(get_gc_data_per_heap());
+    size_t gc_data_offset = 0;
+#endif // MULTIPLE_HEAPS
+
+    RhpGCHeapUpdateRecordedGenData(
+        gc_info,
+        heap_source,
+#ifdef MULTIPLE_HEAPS
+        gc_heap::n_heaps,
+#else
+        1,
+#endif
+        gc_data_source,
+        gc_data_offset,
+        offsetof(gc_history_per_heap, gen_data),
+        sizeof(gc_generation_data),
+        offsetof(gc_generation_data, size_before),
+        offsetof(gc_generation_data, free_list_space_before),
+        offsetof(gc_generation_data, free_obj_space_before),
+        offsetof(gc_generation_data, size_after),
+        offsetof(gc_generation_data, free_list_space_after),
+        offsetof(gc_generation_data, free_obj_space_after));
+#else // FEATURE_NATIVEAOT
     memset (gc_info->gen_info, 0, sizeof (gc_info->gen_info));
 
 #ifdef MULTIPLE_HEAPS
@@ -3148,10 +3378,101 @@ void gc_heap::update_recorded_gen_data (last_recorded_gc_info* gc_info)
             recorded_info->fragmentation_after += data->free_list_space_after + data->free_obj_space_after;
         }
     }
+#endif // FEATURE_NATIVEAOT
 }
 
 size_t gc_heap::compute_committed_bytes_per_heap(int oh, size_t& committed_bookkeeping)
 {
+#ifdef FEATURE_NATIVEAOT
+#ifdef MULTIPLE_HEAPS
+    static_assert(offsetof(gc_heap, generation_table) % alignof(generation) == 0);
+    static_assert(offsetof(gc_heap, generation_table) + sizeof(generation) * total_generation_count <= sizeof(gc_heap));
+    uint8_t* heap_source = reinterpret_cast<uint8_t*>(this);
+    uint8_t* generation_source = nullptr;
+    size_t generation_table_offset = offsetof(gc_heap, generation_table);
+#else // MULTIPLE_HEAPS
+    uint8_t* heap_source = reinterpret_cast<uint8_t*>(pGenGCHeap);
+    uint8_t* generation_source = reinterpret_cast<uint8_t*>(generation_table);
+    size_t generation_table_offset = 0;
+#endif // MULTIPLE_HEAPS
+
+#ifdef USE_REGIONS
+    const uint32_t use_regions = 1;
+    const size_t region_start_offset = sizeof(aligned_plug_and_gap);
+#else // USE_REGIONS
+    const uint32_t use_regions = 0;
+    const size_t region_start_offset = 0;
+#endif // USE_REGIONS
+
+    int start_generation =
+#ifdef USE_REGIONS
+        (oh == 0) ? 0 : oh + max_generation;
+#else
+        oh + max_generation;
+#endif
+    int end_generation = oh + max_generation;
+    auto mark_array_bytes = [&](heap_segment* segment, int segment_oh)
+    {
+        size_t result = 0;
+#ifdef USE_REGIONS
+        segment = heap_segment_rw(segment);
+        while (segment != nullptr)
+        {
+            if ((segment_oh == (int)gc_oh_num::unknown) || (heap_segment_oh(segment) == (gc_oh_num)segment_oh))
+            {
+                result += get_mark_array_size(segment);
+            }
+            segment = heap_segment_next_rw(segment);
+        }
+#else
+        (void)segment;
+        (void)segment_oh;
+#endif // USE_REGIONS
+        return result;
+    };
+
+    size_t mark_array_committed_bytes = 0;
+    for (int gen = start_generation; gen <= end_generation; gen++)
+    {
+        mark_array_committed_bytes += mark_array_bytes(
+            generation_start_segment(generation_of(gen)),
+            (int)gc_oh_num::unknown);
+    }
+
+    heap_segment* freeable_segment;
+    int freeable_oh;
+#ifdef BACKGROUND_GC
+    if (oh == soh)
+    {
+        freeable_segment = freeable_soh_segment;
+        freeable_oh = (int)gc_oh_num::unknown;
+    }
+    else
+    {
+        freeable_segment = freeable_uoh_segment;
+        freeable_oh = oh;
+    }
+#else // BACKGROUND_GC
+    freeable_segment = freeable_uoh_segment;
+    freeable_oh = oh;
+#endif // BACKGROUND_GC
+    mark_array_committed_bytes += mark_array_bytes(freeable_segment, freeable_oh);
+
+    return RhpGCHeapComputeCommittedBytesPerHeap(
+        heap_source,
+        generation_source,
+        generation_table_offset,
+        sizeof(generation),
+        offsetof(generation, start_segment),
+        start_generation,
+        end_generation,
+        use_regions,
+        region_start_offset,
+        freeable_segment,
+        freeable_oh,
+        mark_array_committed_bytes,
+        &committed_bookkeeping);
+#else // FEATURE_NATIVEAOT
 #ifdef USE_REGIONS
     int start_generation = (oh == 0) ? 0 : oh + max_generation;
 #else
@@ -3177,12 +3498,276 @@ size_t gc_heap::compute_committed_bytes_per_heap(int oh, size_t& committed_bookk
     }
 
     return total_committed_per_heap;
+#endif // FEATURE_NATIVEAOT
 }
 
 void gc_heap::compute_committed_bytes(size_t& total_committed, size_t& committed_decommit, size_t& committed_free,
                                       size_t& committed_bookkeeping, size_t& new_current_total_committed, size_t& new_current_total_committed_bookkeeping,
                                       size_t* new_committed_by_oh)
 {
+#ifdef FEATURE_NATIVEAOT
+#ifdef MULTIPLE_HEAPS
+    static_assert(offsetof(gc_heap, generation_table) % alignof(generation) == 0);
+    static_assert(offsetof(gc_heap, generation_table) + sizeof(generation) * total_generation_count <= sizeof(gc_heap));
+#ifdef BACKGROUND_GC
+    static_assert(offsetof(gc_heap, freeable_soh_segment) % alignof(void*) == 0);
+    static_assert(offsetof(gc_heap, freeable_soh_segment) + sizeof(void*) <= sizeof(gc_heap));
+#endif // BACKGROUND_GC
+    static_assert(offsetof(gc_heap, freeable_uoh_segment) % alignof(void*) == 0);
+    static_assert(offsetof(gc_heap, freeable_uoh_segment) + sizeof(void*) <= sizeof(gc_heap));
+#ifdef _DEBUG
+    static_assert(offsetof(gc_heap, committed_by_oh_per_heap_refresh) % alignof(size_t) == 0);
+    static_assert(offsetof(gc_heap, committed_by_oh_per_heap_refresh) +
+        sizeof(size_t) * total_oh_count <= sizeof(gc_heap));
+#endif // _DEBUG
+#ifdef USE_REGIONS
+    static_assert(offsetof(gc_heap, free_regions) % alignof(region_free_list) == 0);
+    static_assert(offsetof(gc_heap, free_regions) + sizeof(region_free_list) * count_free_region_kinds <= sizeof(gc_heap));
+#endif // USE_REGIONS
+    uint8_t** heap_source = reinterpret_cast<uint8_t**>(gc_heap::g_heaps);
+    uint8_t* generation_source = nullptr;
+    size_t generation_table_offset = offsetof(gc_heap, generation_table);
+    heap_segment** freeable_soh_source = nullptr;
+    heap_segment** freeable_uoh_source = nullptr;
+#ifdef BACKGROUND_GC
+    size_t freeable_soh_offset = offsetof(gc_heap, freeable_soh_segment);
+#else // BACKGROUND_GC
+    size_t freeable_soh_offset = 0;
+#endif // BACKGROUND_GC
+    size_t freeable_uoh_offset = offsetof(gc_heap, freeable_uoh_segment);
+    uint8_t* free_regions_source = nullptr;
+#ifdef USE_REGIONS
+    size_t free_regions_offset = offsetof(gc_heap, free_regions);
+#else // USE_REGIONS
+    size_t free_regions_offset = 0;
+#endif // USE_REGIONS
+#else // MULTIPLE_HEAPS
+    uint8_t* heap_source_array[] = { reinterpret_cast<uint8_t*>(pGenGCHeap) };
+    uint8_t** heap_source = heap_source_array;
+    uint8_t* generation_source = reinterpret_cast<uint8_t*>(generation_table);
+    size_t generation_table_offset = 0;
+#ifdef BACKGROUND_GC
+    heap_segment** freeable_soh_source = &freeable_soh_segment;
+#else // BACKGROUND_GC
+    heap_segment** freeable_soh_source = nullptr;
+#endif // BACKGROUND_GC
+    heap_segment** freeable_uoh_source = &freeable_uoh_segment;
+    size_t freeable_soh_offset = 0;
+    size_t freeable_uoh_offset = 0;
+#ifdef USE_REGIONS
+    uint8_t* free_regions_source = reinterpret_cast<uint8_t*>(&free_regions[0]);
+#else // USE_REGIONS
+    uint8_t* free_regions_source = nullptr;
+#endif // USE_REGIONS
+    size_t free_regions_offset = 0;
+#endif // MULTIPLE_HEAPS
+
+    auto mark_array_bytes = [&](gc_heap* heap, heap_segment* segment, int segment_oh)
+    {
+        size_t result = 0;
+#ifdef USE_REGIONS
+        segment = heap_segment_rw(segment);
+        while (segment != nullptr)
+        {
+            if ((segment_oh == (int)gc_oh_num::unknown) || (heap_segment_oh(segment) == (gc_oh_num)segment_oh))
+            {
+                result += heap->get_mark_array_size(segment);
+            }
+            segment = heap_segment_next_rw(segment);
+        }
+#else
+        (void)heap;
+        (void)segment;
+        (void)segment_oh;
+#endif // USE_REGIONS
+        return result;
+    };
+
+    size_t mark_array_committed_bytes = 0;
+    for (int oh = soh; oh < total_oh_count; oh++)
+    {
+        int start_generation =
+#ifdef USE_REGIONS
+            (oh == soh) ? 0 : oh + max_generation;
+#else
+            oh + max_generation;
+#endif
+        int end_generation = oh + max_generation;
+#ifdef MULTIPLE_HEAPS
+        for (int h = 0; h < n_heaps; h++)
+        {
+            gc_heap* heap = g_heaps[h];
+#else
+        {
+            gc_heap* heap = pGenGCHeap;
+#endif // MULTIPLE_HEAPS
+            for (int gen = start_generation; gen <= end_generation; gen++)
+            {
+                mark_array_committed_bytes += mark_array_bytes(
+                    heap,
+                    heap->generation_start_segment(heap->generation_of(gen)),
+                    (int)gc_oh_num::unknown);
+            }
+#ifdef BACKGROUND_GC
+            if (oh == soh)
+            {
+                mark_array_committed_bytes += mark_array_bytes(
+                    heap,
+                    heap->freeable_soh_segment,
+                    (int)gc_oh_num::unknown);
+            }
+            else
+            {
+                mark_array_committed_bytes += mark_array_bytes(heap, heap->freeable_uoh_segment, oh);
+            }
+#endif // BACKGROUND_GC
+        }
+    }
+
+#ifdef USE_REGIONS
+#ifdef MULTIPLE_HEAPS
+    for (int h = 0; h < n_heaps; h++)
+    {
+        gc_heap* heap = g_heaps[h];
+#else
+    {
+        gc_heap* heap = pGenGCHeap;
+#endif // MULTIPLE_HEAPS
+        for (int i = 0; i < count_free_region_kinds; i++)
+        {
+            mark_array_committed_bytes += mark_array_bytes(
+                heap,
+                heap->free_regions[i].get_first_free_region(),
+                (int)gc_oh_num::unknown);
+        }
+    }
+#ifdef MULTIPLE_HEAPS
+    gc_heap* global_list_heap = g_heaps[0];
+#else
+    gc_heap* global_list_heap = pGenGCHeap;
+#endif // MULTIPLE_HEAPS
+    for (int i = 0; i < count_free_region_kinds; i++)
+    {
+        mark_array_committed_bytes += mark_array_bytes(
+            global_list_heap,
+            global_regions_to_decommit[i].get_first_free_region(),
+            (int)gc_oh_num::unknown);
+    }
+    mark_array_committed_bytes += mark_array_bytes(
+        global_list_heap,
+        global_free_huge_regions.get_first_free_region(),
+        (int)gc_oh_num::unknown);
+#endif // USE_REGIONS
+
+    size_t card_table_committed_bytes = 0;
+#ifdef USE_REGIONS
+    uint8_t* commit_begins[total_bookkeeping_elements];
+    size_t commit_sizes[total_bookkeeping_elements];
+    size_t new_sizes[total_bookkeeping_elements];
+    bool get_card_table_commit_layout_result = get_card_table_commit_layout(
+        g_gc_lowest_address,
+        bookkeeping_covered_committed,
+        commit_begins,
+        commit_sizes,
+        new_sizes);
+    assert(get_card_table_commit_layout_result);
+    for (int i = card_table_element; i <= seg_mapping_table_element; i++)
+    {
+        card_table_committed_bytes += commit_sizes[i];
+    }
+#else // USE_REGIONS
+    uint32_t* ct = &g_gc_card_table[card_word(gcard_of(g_gc_lowest_address))];
+    while (ct)
+    {
+        uint8_t* lowest = card_table_lowest_address(ct);
+        uint8_t* highest = card_table_highest_address(ct);
+        get_card_table_element_layout(lowest, highest, card_table_element_layout);
+        card_table_committed_bytes += card_table_element_layout[seg_mapping_table_element + 1];
+        ct = card_table_next(ct);
+    }
+#endif // USE_REGIONS
+
+    RhpGCHeapComputeCommittedBytes(
+        heap_source,
+#ifdef MULTIPLE_HEAPS
+        n_heaps,
+#else
+        1,
+#endif
+        generation_source,
+        generation_table_offset,
+        sizeof(generation),
+        offsetof(generation, start_segment),
+        freeable_soh_source,
+        freeable_soh_offset,
+        freeable_uoh_source,
+        freeable_uoh_offset,
+        free_regions_source,
+        free_regions_offset,
+#ifdef USE_REGIONS
+        sizeof(dac_region_free_list),
+        offsetof(dac_region_free_list, head_free_region),
+        reinterpret_cast<uint8_t*>(global_regions_to_decommit),
+        sizeof(dac_region_free_list),
+        reinterpret_cast<uint8_t*>(&global_free_huge_regions),
+        0,
+        count_free_region_kinds,
+#else // USE_REGIONS
+        nullptr,
+        0,
+        0,
+        0,
+        nullptr,
+        0,
+        nullptr,
+        0,
+        0,
+#endif // USE_REGIONS
+        max_generation,
+        total_oh_count,
+        total_generation_count,
+#ifdef USE_REGIONS
+        1,
+#else // USE_REGIONS
+        0,
+#endif // USE_REGIONS
+#ifdef BACKGROUND_GC
+        1,
+#else // BACKGROUND_GC
+        0,
+#endif // BACKGROUND_GC
+#ifdef USE_REGIONS
+        sizeof(aligned_plug_and_gap),
+#else // USE_REGIONS
+        0,
+#endif // USE_REGIONS
+#if defined(MULTIPLE_HEAPS) && defined(_DEBUG)
+        offsetof(gc_heap, committed_by_oh_per_heap_refresh),
+        1,
+#else
+        0,
+        0,
+#endif // MULTIPLE_HEAPS && _DEBUG
+#ifdef USE_REGIONS
+        recorded_committed_free_bucket,
+        recorded_committed_bookkeeping_bucket,
+        recorded_committed_free_bucket,
+#else // USE_REGIONS
+        0,
+        recorded_committed_bookkeeping_bucket,
+        recorded_committed_ignored_bucket,
+#endif // USE_REGIONS
+        mark_array_committed_bytes,
+        card_table_committed_bytes,
+        &total_committed,
+        &committed_decommit,
+        &committed_free,
+        &committed_bookkeeping,
+        &new_current_total_committed,
+        &new_current_total_committed_bookkeeping,
+        new_committed_by_oh);
+    return;
+#else // FEATURE_NATIVEAOT
     // Accounting for the bytes committed for the regions
     for (int oh = soh; oh < total_oh_count; oh++)
     {
@@ -3284,6 +3869,7 @@ void gc_heap::compute_committed_bytes(size_t& total_committed, size_t& committed
 #endif //USE_REGIONS
     total_committed += committed_bookkeeping;
     new_current_total_committed = total_committed;
+#endif // FEATURE_NATIVEAOT
 }
 
 void gc_heap::accumulate_committed_bytes(heap_segment* seg, size_t& committed_bytes, size_t& mark_array_committed_bytes, gc_oh_num oh)

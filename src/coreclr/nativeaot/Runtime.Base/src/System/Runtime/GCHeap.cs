@@ -22,6 +22,10 @@ namespace System.Runtime
         private const int PauseNoGc = 4;
         private const int SetPauseModeSuccess = 0;
         private const int SetPauseModeNoGc = 1;
+        private const int GcOhSoh = 0;
+        private const int GcOhLoh = 1;
+        private const int GcOhPoh = 2;
+        private const int GcOhUnknown = -1;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe nuint ReadVolatile(nuint* location)
@@ -206,6 +210,47 @@ namespace System.Runtime
         private static unsafe bool InRangeForSegment(byte* address, HeapSegmentPrefix* segment)
         {
             return (address >= segment->Mem) && (address < segment->Reserved);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe int HeapSegmentOh(HeapSegmentPrefix* segment)
+        {
+            if ((segment->Flags & HeapSegmentFlagsLoh) != 0)
+            {
+                return GcOhLoh;
+            }
+
+            if ((segment->Flags & HeapSegmentFlagsPoh) != 0)
+            {
+                return GcOhPoh;
+            }
+
+            return GcOhSoh;
+        }
+
+        private static unsafe void AccumulateCommittedBytes(
+            HeapSegmentPrefix* segment,
+            int oh,
+            uint useRegions,
+            nuint regionStartOffset,
+            nuint* committedBytes)
+        {
+            unchecked
+            {
+                segment = HeapSegmentReadWrite(segment);
+                while (segment is not null)
+                {
+                    if ((oh == GcOhUnknown) || (HeapSegmentOh(segment) == oh))
+                    {
+                        byte* start = useRegions != 0 ?
+                            segment->Mem - (nint)regionStartOffset :
+                            (byte*)segment;
+                        *committedBytes += (nuint)(segment->Committed - start);
+                    }
+
+                    segment = HeapSegmentNextReadWrite(segment);
+                }
+            }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -821,6 +866,335 @@ namespace System.Runtime
             }
 
             return totalCommitted;
+        }
+
+        [RuntimeExport("RhpGCHeapGetAndResetUohAllocInfo")]
+        internal static unsafe ulong RhpGCHeapGetAndResetUohAllocInfo(
+            byte** heapSource,
+            int heapCount,
+            byte* gcDataSource,
+            nuint gcDataOffset,
+            nuint gcHistoryGenerationDataOffset,
+            nuint generationDataSize,
+            nuint generationDataSizeBeforeOffset,
+            byte* uohNoBgcSource,
+            nuint uohNoBgcOffset,
+            byte* uohBgcMarkingSource,
+            nuint uohBgcMarkingOffset,
+            byte* uohBgcPlanningSource,
+            nuint uohBgcPlanningOffset,
+            int uohStartGeneration,
+            int totalGenerationCount,
+            ulong* totalUohNoBgc,
+            ulong* totalUohBgcMarking,
+            ulong* totalUohBgcPlanning)
+        {
+            ulong totalNoBgc = 0;
+            ulong totalBgcMarking = 0;
+            ulong totalBgcPlanning = 0;
+
+            unchecked
+            {
+                for (int heap = 0; heap < heapCount; heap++)
+                {
+                    byte* heapAddress = heapSource[heap];
+                    byte* gcData = gcDataSource is null ? heapAddress + (nint)gcDataOffset : gcDataSource;
+                    byte* generationData = gcData + (nint)gcHistoryGenerationDataOffset;
+                    nuint* uohNoBgc = (nuint*)(uohNoBgcSource is null ?
+                        heapAddress + (nint)uohNoBgcOffset :
+                        uohNoBgcSource);
+                    nuint* uohBgcMarking = (nuint*)(uohBgcMarkingSource is null ?
+                        heapAddress + (nint)uohBgcMarkingOffset :
+                        uohBgcMarkingSource);
+                    nuint* uohBgcPlanning = (nuint*)(uohBgcPlanningSource is null ?
+                        heapAddress + (nint)uohBgcPlanningOffset :
+                        uohBgcPlanningSource);
+
+                    for (int generation = uohStartGeneration; generation < totalGenerationCount; generation++)
+                    {
+                        int uohIndex = generation - uohStartGeneration;
+                        *(nuint*)(generationData + (nint)((nuint)generation * generationDataSize) +
+                            (nint)generationDataSizeBeforeOffset) += uohBgcMarking[uohIndex];
+
+                        totalNoBgc += uohNoBgc[uohIndex];
+                        uohNoBgc[uohIndex] = 0;
+
+                        totalBgcMarking += uohBgcMarking[uohIndex];
+                        uohBgcMarking[uohIndex] = 0;
+
+                        totalBgcPlanning += uohBgcPlanning[uohIndex];
+                        uohBgcPlanning[uohIndex] = 0;
+                    }
+                }
+            }
+
+            *totalUohNoBgc = totalNoBgc;
+            *totalUohBgcMarking = totalBgcMarking;
+            *totalUohBgcPlanning = totalBgcPlanning;
+            return totalNoBgc + totalBgcMarking + totalBgcPlanning;
+        }
+
+        [RuntimeExport("RhpGCHeapUpdateRecordedGenData")]
+        internal static unsafe void RhpGCHeapUpdateRecordedGenData(
+            LastRecordedGcInfo* gcInfo,
+            byte** heapSource,
+            int heapCount,
+            byte* gcDataSource,
+            nuint gcDataOffset,
+            nuint gcHistoryGenerationDataOffset,
+            nuint generationDataSize,
+            nuint generationDataSizeBeforeOffset,
+            nuint freeListSpaceBeforeOffset,
+            nuint freeObjectSpaceBeforeOffset,
+            nuint sizeAfterOffset,
+            nuint freeListSpaceAfterOffset,
+            nuint freeObjectSpaceAfterOffset)
+        {
+            RecordedGenerationInfo* recordedInfo = &gcInfo->GenInfo0;
+            for (int generation = 0; generation < TotalGenerationCount; generation++)
+            {
+                recordedInfo[generation] = default;
+            }
+
+            unchecked
+            {
+                for (int heap = 0; heap < heapCount; heap++)
+                {
+                    byte* heapAddress = heapSource[heap];
+                    byte* gcData = gcDataSource is null ? heapAddress + (nint)gcDataOffset : gcDataSource;
+                    byte* generationData = gcData + (nint)gcHistoryGenerationDataOffset;
+
+                    for (int generation = 0; generation < TotalGenerationCount; generation++)
+                    {
+                        byte* data = generationData + (nint)((nuint)generation * generationDataSize);
+                        recordedInfo[generation].SizeBefore +=
+                            *(nuint*)(data + (nint)generationDataSizeBeforeOffset);
+                        recordedInfo[generation].FragmentationBefore +=
+                            *(nuint*)(data + (nint)freeListSpaceBeforeOffset) +
+                            *(nuint*)(data + (nint)freeObjectSpaceBeforeOffset);
+                        recordedInfo[generation].SizeAfter +=
+                            *(nuint*)(data + (nint)sizeAfterOffset);
+                        recordedInfo[generation].FragmentationAfter +=
+                            *(nuint*)(data + (nint)freeListSpaceAfterOffset) +
+                            *(nuint*)(data + (nint)freeObjectSpaceAfterOffset);
+                    }
+                }
+            }
+        }
+
+        [RuntimeExport("RhpGCHeapComputeCommittedBytesPerHeap")]
+        internal static unsafe nuint RhpGCHeapComputeCommittedBytesPerHeap(
+            byte* heapSource,
+            byte* generationSource,
+            nuint generationTableOffset,
+            nuint generationSize,
+            nuint generationStartSegmentOffset,
+            int startGeneration,
+            int endGeneration,
+            uint useRegions,
+            nuint regionStartOffset,
+            HeapSegmentPrefix* freeableSegment,
+            int freeableOh,
+            nuint markArrayCommittedBytes,
+            nuint* committedBookkeeping)
+        {
+            byte* generationData = generationSource is null ?
+                heapSource + (nint)generationTableOffset :
+                generationSource;
+            nuint totalCommitted = 0;
+
+            unchecked
+            {
+                for (int generation = startGeneration; generation <= endGeneration; generation++)
+                {
+                    byte* generationDataForGeneration =
+                        GenerationAddress(generationData, generationSize, generation);
+                    HeapSegmentPrefix* segment = HeapSegmentReadWrite(
+                        *(HeapSegmentPrefix**)(generationDataForGeneration + (nint)generationStartSegmentOffset));
+                    AccumulateCommittedBytes(segment, GcOhUnknown, useRegions, regionStartOffset, &totalCommitted);
+                }
+
+                AccumulateCommittedBytes(freeableSegment, freeableOh, useRegions, regionStartOffset, &totalCommitted);
+                *committedBookkeeping += markArrayCommittedBytes;
+            }
+
+            return totalCommitted;
+        }
+
+        [RuntimeExport("RhpGCHeapComputeCommittedBytes")]
+        internal static unsafe void RhpGCHeapComputeCommittedBytes(
+            byte** heapSource,
+            int heapCount,
+            byte* generationSource,
+            nuint generationTableOffset,
+            nuint generationSize,
+            nuint generationStartSegmentOffset,
+            HeapSegmentPrefix** freeableSohSource,
+            nuint freeableSohOffset,
+            HeapSegmentPrefix** freeableUohSource,
+            nuint freeableUohOffset,
+            byte* freeRegionsSource,
+            nuint freeRegionsOffset,
+            nuint freeRegionSize,
+            nuint freeRegionHeadOffset,
+            byte* globalRegionsToDecommitSource,
+            nuint globalRegionsToDecommitOffset,
+            byte* globalFreeHugeRegionsSource,
+            nuint globalFreeHugeRegionsOffset,
+            int countFreeRegionKinds,
+            int maxGeneration,
+            int totalOhCount,
+            int totalGenerationCount,
+            uint useRegions,
+            uint backgroundGcEnabled,
+            nuint regionStartOffset,
+            nuint committedByOhPerHeapRefreshOffset,
+            uint updateCommittedByOhPerHeapRefresh,
+            int recordedFreeBucket,
+            int recordedBookkeepingBucket,
+            int recordedIgnoredBucket,
+            nuint markArrayCommittedBytes,
+            nuint cardTableCommittedBytes,
+            nuint* totalCommitted,
+            nuint* committedDecommit,
+            nuint* committedFree,
+            nuint* committedBookkeeping,
+            nuint* newCurrentTotalCommitted,
+            nuint* newCurrentTotalCommittedBookkeeping,
+            nuint* newCommittedByOh)
+        {
+            unchecked
+            {
+                for (int oh = GcOhSoh; oh < totalOhCount; oh++)
+                {
+                    int startGeneration = useRegions != 0 && oh == GcOhSoh ? 0 : oh + maxGeneration;
+                    int endGeneration = oh + maxGeneration;
+                    nuint totalCommittedPerOh = 0;
+
+                    for (int heap = 0; heap < heapCount; heap++)
+                    {
+                        byte* heapAddress = heapSource[heap];
+                        nuint totalCommittedPerHeap = 0;
+                        byte* generationData = generationSource is null ?
+                            heapAddress + (nint)generationTableOffset :
+                            generationSource;
+
+                        for (int generation = startGeneration; generation <= endGeneration; generation++)
+                        {
+                            byte* generationDataForGeneration =
+                                GenerationAddress(generationData, generationSize, generation);
+                            HeapSegmentPrefix* segment = HeapSegmentReadWrite(
+                                *(HeapSegmentPrefix**)(generationDataForGeneration + (nint)generationStartSegmentOffset));
+                            AccumulateCommittedBytes(
+                                segment,
+                                GcOhUnknown,
+                                useRegions,
+                                regionStartOffset,
+                                &totalCommittedPerHeap);
+                        }
+
+                        if (backgroundGcEnabled != 0 && oh == GcOhSoh)
+                        {
+                            AccumulateCommittedBytes(
+                                freeableSohSource is null ?
+                                    *(HeapSegmentPrefix**)(heapAddress + (nint)freeableSohOffset) :
+                                    *freeableSohSource,
+                                GcOhUnknown,
+                                useRegions,
+                                regionStartOffset,
+                                &totalCommittedPerHeap);
+                        }
+                        else
+                        {
+                            AccumulateCommittedBytes(
+                                freeableUohSource is null ?
+                                    *(HeapSegmentPrefix**)(heapAddress + (nint)freeableUohOffset) :
+                                    *freeableUohSource,
+                                oh,
+                                useRegions,
+                                regionStartOffset,
+                                &totalCommittedPerHeap);
+                        }
+
+                        if (updateCommittedByOhPerHeapRefresh != 0)
+                        {
+                            nuint* committedByOhPerHeapRefresh =
+                                (nuint*)(heapAddress + (nint)committedByOhPerHeapRefreshOffset);
+                            committedByOhPerHeapRefresh[oh] = totalCommittedPerHeap;
+                        }
+
+                        totalCommittedPerOh += totalCommittedPerHeap;
+                    }
+
+                    newCommittedByOh[oh] = totalCommittedPerOh;
+                    *totalCommitted += totalCommittedPerOh;
+                }
+
+                if (useRegions != 0)
+                {
+                    nuint committedOldFree = 0;
+                    *committedFree = 0;
+
+                    for (int heap = 0; heap < heapCount; heap++)
+                    {
+                        byte* heapAddress = heapSource[heap];
+                        byte* freeRegions = freeRegionsSource is null ?
+                            heapAddress + (nint)freeRegionsOffset :
+                            freeRegionsSource;
+                        for (int kind = 0; kind < countFreeRegionKinds; kind++)
+                        {
+                            byte* freeRegionList = freeRegions + (nint)((nuint)kind * freeRegionSize);
+                            HeapSegmentPrefix* segment = *(HeapSegmentPrefix**)(freeRegionList + (nint)freeRegionHeadOffset);
+                            AccumulateCommittedBytes(
+                                segment,
+                                GcOhUnknown,
+                                useRegions,
+                                regionStartOffset,
+                                committedFree);
+                        }
+                    }
+
+                    committedOldFree += *committedFree;
+                    *committedDecommit = 0;
+                    for (int kind = 0; kind < countFreeRegionKinds; kind++)
+                    {
+                        byte* freeRegionList = globalRegionsToDecommitSource +
+                            (nint)((nuint)kind * globalRegionsToDecommitOffset);
+                        HeapSegmentPrefix* segment = *(HeapSegmentPrefix**)(freeRegionList + (nint)freeRegionHeadOffset);
+                        AccumulateCommittedBytes(
+                            segment,
+                            GcOhUnknown,
+                            useRegions,
+                            regionStartOffset,
+                            committedDecommit);
+                    }
+
+                    committedOldFree += *committedDecommit;
+                    byte* globalFreeHugeRegions = globalFreeHugeRegionsSource +
+                        (nint)globalFreeHugeRegionsOffset;
+                    HeapSegmentPrefix* globalFreeHugeSegment =
+                        *(HeapSegmentPrefix**)(globalFreeHugeRegions + (nint)freeRegionHeadOffset);
+                    AccumulateCommittedBytes(
+                        globalFreeHugeSegment,
+                        GcOhUnknown,
+                        useRegions,
+                        regionStartOffset,
+                        &committedOldFree);
+
+                    newCommittedByOh[recordedFreeBucket] = committedOldFree;
+                    *totalCommitted += committedOldFree;
+                }
+                else
+                {
+                    newCommittedByOh[recordedIgnoredBucket] = *committedFree = 0;
+                }
+
+                *committedBookkeeping += markArrayCommittedBytes + cardTableCommittedBytes;
+                *newCurrentTotalCommittedBookkeeping = *committedBookkeeping;
+                newCommittedByOh[recordedBookkeepingBucket] = *committedBookkeeping;
+                *totalCommitted += *committedBookkeeping;
+                *newCurrentTotalCommitted = *totalCommitted;
+            }
         }
 
         [RuntimeExport("RhpGCHeapGetEstimatedReclaim")]
