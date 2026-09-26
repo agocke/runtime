@@ -26,6 +26,10 @@ namespace System.Runtime
         private const int GcOhLoh = 1;
         private const int GcOhPoh = 2;
         private const int GcOhUnknown = -1;
+        private const int TuningDecidingCondemnedGen = 0;
+        private const int TuningDecidingFullGc = 1;
+        private const int TuningDecidingCompaction = 2;
+        private const int TuningDecidingExpansion = 3;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe nuint ReadVolatile(nuint* location)
@@ -322,6 +326,134 @@ namespace System.Runtime
         private static unsafe byte* SegmentField(HeapSegmentPrefix* segment, nuint offset)
         {
             return *(byte**)((byte*)segment + (nint)offset);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static nuint AlignLowerGoodSizeAllocation(nuint size)
+        {
+            return (size / 64) * 64;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe nuint ApproximateNewAllocation(
+            byte* dynamicData,
+            nuint minSizeOffset,
+            nuint desiredAllocationOffset)
+        {
+            unchecked
+            {
+                nuint minimumAllocation = 2 * *(nuint*)(dynamicData + (nint)minSizeOffset);
+                nuint desiredAllocation = (*(nuint*)(dynamicData + (nint)desiredAllocationOffset) * 2) / 3;
+                return minimumAllocation > desiredAllocation ? minimumAllocation : desiredAllocation;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe nuint EndSpaceAfterGc(
+            byte* dynamicData,
+            nuint minSizeOffset,
+            nuint endSpaceAfterGcFl)
+        {
+            nuint minimumEndSpace = *(nuint*)(dynamicData + (nint)minSizeOffset) / 2;
+            return minimumEndSpace > endSpaceAfterGcFl ? minimumEndSpace : endSpaceAfterGcFl;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static uint CheckAgainstHardLimit(
+            nuint spaceRequired,
+            nuint heapHardLimit,
+            nuint currentTotalCommitted,
+            nuint numHeaps)
+        {
+            if (heapHardLimit == 0)
+            {
+                return 1;
+            }
+
+            unchecked
+            {
+                nuint leftInCommit = (heapHardLimit - currentTotalCommitted) / numHeaps;
+                return leftInCommit < spaceRequired ? 0U : 1U;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static uint SufficientSpaceRegions(
+            nuint endSpace,
+            nuint endSpaceRequired,
+            nuint freeRegionsSpace,
+            nuint heapHardLimit,
+            nuint currentTotalCommitted,
+            nuint numHeaps)
+        {
+            unchecked
+            {
+                nuint totalAllocSpace = endSpace + freeRegionsSpace;
+                return totalAllocSpace > endSpaceRequired ?
+                    CheckAgainstHardLimit(
+                        endSpaceRequired,
+                        heapHardLimit,
+                        currentTotalCommitted,
+                        numHeaps) :
+                    0;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static uint SufficientSpaceRegionsForAllocation(
+            nuint endSpace,
+            nuint endSpaceRequired,
+            nuint freeRegionsSpace,
+            nuint totalCommitSpace,
+            nuint heapHardLimit,
+            nuint currentTotalCommitted,
+            nuint numHeaps)
+        {
+            unchecked
+            {
+                nuint totalAllocSpace = endSpace + freeRegionsSpace;
+                if (totalAllocSpace <= endSpaceRequired)
+                {
+                    return 0;
+                }
+
+                return endSpaceRequired > totalCommitSpace ?
+                    CheckAgainstHardLimit(
+                        endSpaceRequired - totalCommitSpace,
+                        heapHardLimit,
+                        currentTotalCommitted,
+                        numHeaps) :
+                    1;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe uint SufficientSpaceEndSeg(
+            byte* start,
+            byte* committed,
+            byte* reserved,
+            nuint endSpaceRequired,
+            nuint heapHardLimit,
+            nuint currentTotalCommitted,
+            nuint numHeaps)
+        {
+            unchecked
+            {
+                nuint committedSpace = (nuint)(committed - start);
+                nuint endSegmentSpace = (nuint)(reserved - start);
+                if (committedSpace > endSpaceRequired)
+                {
+                    return 1;
+                }
+
+                return endSegmentSpace > endSpaceRequired ?
+                    CheckAgainstHardLimit(
+                        endSpaceRequired - committedSpace,
+                        heapHardLimit,
+                        currentTotalCommitted,
+                        numHeaps) :
+                    0;
+            }
         }
 
         [RuntimeExport("RhpGCHeapGetCurrentGenerationSize")]
@@ -1225,12 +1357,7 @@ namespace System.Runtime
             nuint minSizeOffset,
             nuint desiredAllocationOffset)
         {
-            unchecked
-            {
-                nuint minimumAllocation = 2 * *(nuint*)(dynamicData + (nint)minSizeOffset);
-                nuint desiredAllocation = (*(nuint*)(dynamicData + (nint)desiredAllocationOffset) * 2) / 3;
-                return minimumAllocation > desiredAllocation ? minimumAllocation : desiredAllocation;
-            }
+            return ApproximateNewAllocation(dynamicData, minSizeOffset, desiredAllocationOffset);
         }
 
         [RuntimeExport("RhpGCHeapGetEndSpaceAfterGC")]
@@ -1239,8 +1366,255 @@ namespace System.Runtime
             nuint minSizeOffset,
             nuint endSpaceAfterGcFl)
         {
-            nuint minimumEndSpace = *(nuint*)(dynamicData + (nint)minSizeOffset) / 2;
-            return minimumEndSpace > endSpaceAfterGcFl ? minimumEndSpace : endSpaceAfterGcFl;
+            return EndSpaceAfterGc(dynamicData, minSizeOffset, endSpaceAfterGcFl);
+        }
+
+        [RuntimeExport("RhpGCHeapCheckAgainstHardLimit")]
+        internal static uint RhpGCHeapCheckAgainstHardLimit(
+            nuint spaceRequired,
+            nuint heapHardLimit,
+            nuint currentTotalCommitted,
+            nuint numHeaps)
+        {
+            return CheckAgainstHardLimit(spaceRequired, heapHardLimit, currentTotalCommitted, numHeaps);
+        }
+
+        [RuntimeExport("RhpGCHeapSufficientSpaceRegionsForAllocation")]
+        internal static uint RhpGCHeapSufficientSpaceRegionsForAllocation(
+            nuint endSpace,
+            nuint endSpaceRequired,
+            nuint freeRegionsSpace,
+            nuint totalCommitSpace,
+            nuint heapHardLimit,
+            nuint currentTotalCommitted,
+            nuint numHeaps)
+        {
+            return SufficientSpaceRegionsForAllocation(
+                endSpace,
+                endSpaceRequired,
+                freeRegionsSpace,
+                totalCommitSpace,
+                heapHardLimit,
+                currentTotalCommitted,
+                numHeaps);
+        }
+
+        [RuntimeExport("RhpGCHeapSufficientSpaceRegions")]
+        internal static uint RhpGCHeapSufficientSpaceRegions(
+            nuint endSpace,
+            nuint endSpaceRequired,
+            nuint freeRegionsSpace,
+            nuint heapHardLimit,
+            nuint currentTotalCommitted,
+            nuint numHeaps)
+        {
+            return SufficientSpaceRegions(
+                endSpace,
+                endSpaceRequired,
+                freeRegionsSpace,
+                heapHardLimit,
+                currentTotalCommitted,
+                numHeaps);
+        }
+
+        [RuntimeExport("RhpGCHeapSufficientSpaceEndSeg")]
+        internal static unsafe uint RhpGCHeapSufficientSpaceEndSeg(
+            byte* start,
+            byte* committed,
+            byte* reserved,
+            nuint endSpaceRequired,
+            nuint heapHardLimit,
+            nuint currentTotalCommitted,
+            nuint numHeaps)
+        {
+            return SufficientSpaceEndSeg(
+                start,
+                committed,
+                reserved,
+                endSpaceRequired,
+                heapHardLimit,
+                currentTotalCommitted,
+                numHeaps);
+        }
+
+        [RuntimeExport("RhpGCHeapEphemeralGenFit")]
+        internal static unsafe uint RhpGCHeapEphemeralGenFit(
+            int tuningPoint,
+            uint useRegions,
+            uint concurrent,
+            byte* allocAllocated,
+            byte* allocated,
+            byte* planAllocated,
+            byte* generationAllocationPointer,
+            byte* ephemeralMem,
+            byte* ephemeralCommitted,
+            byte* ephemeralReserved,
+            byte* dynamicData,
+            nuint dynamicDataSize,
+            nuint minSizeOffset,
+            nuint desiredAllocationOffset,
+            int maxGeneration,
+            byte* generationPlanAllocationStart,
+            byte* markStackArray,
+            nuint markStackBos,
+            nuint markSize,
+            nuint markFirstOffset,
+            nuint markLengthOffset,
+            nuint gen0EndSpace,
+            nuint freeRegionsSpace,
+            nuint totalCommitSpace,
+            nuint heapHardLimit,
+            nuint currentTotalCommitted,
+            nuint numHeaps,
+            nuint endSpaceAfterGcFl,
+            int* sufficientGen0Space)
+        {
+            unchecked
+            {
+                byte* start = null;
+                if (useRegions == 0)
+                {
+                    if (tuningPoint is TuningDecidingCondemnedGen or TuningDecidingCompaction)
+                    {
+                        start = concurrent != 0 ? allocAllocated : allocated;
+                    }
+                    else if (tuningPoint == TuningDecidingExpansion)
+                    {
+                        start = planAllocated;
+                    }
+                    else
+                    {
+                        Debug.Assert(tuningPoint == TuningDecidingFullGc);
+                        start = allocAllocated;
+                    }
+
+                    if (start is null)
+                    {
+                        Debug.Assert(tuningPoint == TuningDecidingExpansion);
+                        start = generationAllocationPointer;
+                        Debug.Assert(start == ephemeralMem);
+                    }
+                }
+
+                if (useRegions == 0 && tuningPoint == TuningDecidingExpansion)
+                {
+                    Debug.Assert(useRegions == 0);
+                    nuint gen0Size = ApproximateNewAllocation(
+                        dynamicData,
+                        minSizeOffset,
+                        desiredAllocationOffset);
+                    nuint ephemeralSize = gen0Size;
+                    nuint generationMinimumSizes = 0;
+                    for (int generation = 1; generation <= maxGeneration - 1; generation++)
+                    {
+                        byte* dynamicDataForGeneration = GenerationAddress(
+                            dynamicData,
+                            dynamicDataSize,
+                            generation);
+                        generationMinimumSizes += 2 *
+                            *(nuint*)(dynamicDataForGeneration + (nint)minSizeOffset);
+                    }
+
+                    ephemeralSize += generationMinimumSizes;
+                    if ((nuint)(ephemeralReserved - start) > ephemeralSize)
+                    {
+                        return 1;
+                    }
+
+                    nuint room = AlignLowerGoodSizeAllocation((nuint)(ephemeralReserved - start));
+                    nuint endSegment = room;
+                    nuint largestAllocation = endSpaceAfterGcFl;
+                    bool largeChunkFound = false;
+                    nuint bos = 0;
+                    byte* gen0Start = generationPlanAllocationStart;
+                    if (gen0Start is null)
+                    {
+                        return 0;
+                    }
+
+                    while (bos < markStackBos && !(room >= gen0Size && largeChunkFound))
+                    {
+                        byte* mark = markStackArray + (nint)(bos * markSize);
+                        byte* plug = *(byte**)(mark + (nint)markFirstOffset);
+                        if (plug >= ephemeralMem && plug < ephemeralReserved)
+                        {
+                            if (plug >= gen0Start)
+                            {
+                                nuint chunk = AlignLowerGoodSizeAllocation(
+                                    *(nuint*)(mark + (nint)markLengthOffset));
+                                room += chunk;
+                                if (!largeChunkFound)
+                                {
+                                    largeChunkFound = chunk >= largestAllocation;
+                                }
+                            }
+                        }
+
+                        bos++;
+                    }
+
+                    if (room >= gen0Size)
+                    {
+                        if (largeChunkFound)
+                        {
+                            *sufficientGen0Space = 1;
+                            return 1;
+                        }
+
+                        if (endSegment >= EndSpaceAfterGc(
+                            dynamicData,
+                            minSizeOffset,
+                            endSpaceAfterGcFl))
+                        {
+                            return 1;
+                        }
+                    }
+
+                    return 0;
+                }
+
+                nuint endSpace;
+                if (tuningPoint is TuningDecidingCondemnedGen or TuningDecidingFullGc)
+                {
+                    nuint minimumEndSpace = 2 *
+                        *(nuint*)(dynamicData + (nint)minSizeOffset);
+                    nuint endSpaceAfterGc = EndSpaceAfterGc(
+                        dynamicData,
+                        minSizeOffset,
+                        endSpaceAfterGcFl);
+                    endSpace = minimumEndSpace > endSpaceAfterGc ?
+                        minimumEndSpace :
+                        endSpaceAfterGc;
+                }
+                else
+                {
+                    Debug.Assert(tuningPoint == TuningDecidingCompaction);
+                    endSpace = ApproximateNewAllocation(
+                        dynamicData,
+                        minSizeOffset,
+                        desiredAllocationOffset);
+                }
+
+                if (useRegions != 0)
+                {
+                    return SufficientSpaceRegions(
+                        gen0EndSpace,
+                        endSpace,
+                        freeRegionsSpace,
+                        heapHardLimit,
+                        currentTotalCommitted,
+                        numHeaps);
+                }
+
+                return SufficientSpaceEndSeg(
+                    start,
+                    ephemeralCommitted,
+                    ephemeralReserved,
+                    endSpace,
+                    heapHardLimit,
+                    currentTotalCommitted,
+                    numHeaps);
+            }
         }
 
         [RuntimeExport("RhpGCHeapApproxTotalBytesInUse")]

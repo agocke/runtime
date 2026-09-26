@@ -3605,7 +3605,7 @@ void gc_heap::compute_committed_bytes(size_t& total_committed, size_t& committed
             {
                 mark_array_committed_bytes += mark_array_bytes(
                     heap,
-                    heap->generation_start_segment(heap->generation_of(gen)),
+                    generation_start_segment(heap->generation_of(gen)),
                     (int)gc_oh_num::unknown);
             }
 #ifdef BACKGROUND_GC

@@ -204,6 +204,64 @@ extern "C" size_t F_CALL_CONV RhpGCHeapGetEndSpaceAfterGC(
     uint8_t* dynamic_data,
     size_t min_size_offset,
     size_t end_space_after_gc_fl);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapCheckAgainstHardLimit(
+    size_t space_required,
+    size_t heap_hard_limit,
+    size_t current_total_committed,
+    size_t num_heaps);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSufficientSpaceRegionsForAllocation(
+    size_t end_space,
+    size_t end_space_required,
+    size_t free_regions_space,
+    size_t total_commit_space,
+    size_t heap_hard_limit,
+    size_t current_total_committed,
+    size_t num_heaps);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSufficientSpaceRegions(
+    size_t end_space,
+    size_t end_space_required,
+    size_t free_regions_space,
+    size_t heap_hard_limit,
+    size_t current_total_committed,
+    size_t num_heaps);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSufficientSpaceEndSeg(
+    uint8_t* start,
+    uint8_t* committed,
+    uint8_t* reserved,
+    size_t end_space_required,
+    size_t heap_hard_limit,
+    size_t current_total_committed,
+    size_t num_heaps);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapEphemeralGenFit(
+    int32_t tuning_point,
+    uint32_t use_regions,
+    uint32_t concurrent,
+    uint8_t* alloc_allocated,
+    uint8_t* allocated,
+    uint8_t* plan_allocated,
+    uint8_t* generation_allocation_pointer,
+    uint8_t* ephemeral_mem,
+    uint8_t* ephemeral_committed,
+    uint8_t* ephemeral_reserved,
+    uint8_t* dynamic_data,
+    size_t dynamic_data_size,
+    size_t min_size_offset,
+    size_t desired_allocation_offset,
+    int32_t max_generation,
+    uint8_t* generation_plan_allocation_start,
+    uint8_t* mark_stack_array,
+    size_t mark_stack_bos,
+    size_t mark_size,
+    size_t mark_first_offset,
+    size_t mark_length_offset,
+    size_t gen0_end_space,
+    size_t free_regions_space,
+    size_t total_commit_space,
+    size_t heap_hard_limit,
+    size_t current_total_committed,
+    size_t num_heaps,
+    size_t end_space_after_gc_fl,
+    int32_t* sufficient_gen0_space);
 
 static_assert(sizeof(size_t) == sizeof(void*));
 static_assert(alignof(size_t) == alignof(void*));
@@ -264,15 +322,36 @@ static_assert(sizeof(decltype(((gc_generation_data*)nullptr)->in)) == sizeof(siz
 static_assert(offsetof(gc_generation_data, in) % alignof(size_t) == 0);
 static_assert(offsetof(gc_generation_data, in) + sizeof(size_t) <= sizeof(gc_generation_data));
 static_assert(sizeof(decltype(((heap_segment*)nullptr)->allocated)) == sizeof(uint8_t*));
+static_assert(sizeof(decltype(((heap_segment*)nullptr)->committed)) == sizeof(uint8_t*));
+static_assert(sizeof(decltype(((heap_segment*)nullptr)->reserved)) == sizeof(uint8_t*));
+static_assert(sizeof(decltype(((heap_segment*)nullptr)->mem)) == sizeof(uint8_t*));
 static_assert(sizeof(decltype(((heap_segment*)nullptr)->plan_allocated)) == sizeof(uint8_t*));
 static_assert(sizeof(decltype(((heap_segment*)nullptr)->saved_allocated)) == sizeof(uint8_t*));
 static_assert(offsetof(heap_segment, allocated) % alignof(uint8_t*) == 0);
+static_assert(offsetof(heap_segment, committed) % alignof(uint8_t*) == 0);
+static_assert(offsetof(heap_segment, reserved) % alignof(uint8_t*) == 0);
+static_assert(offsetof(heap_segment, mem) % alignof(uint8_t*) == 0);
 static_assert(offsetof(heap_segment, plan_allocated) % alignof(uint8_t*) == 0);
 static_assert(offsetof(heap_segment, saved_allocated) % alignof(uint8_t*) == 0);
+static_assert(offsetof(heap_segment, allocated) + sizeof(uint8_t*) <= sizeof(heap_segment));
+static_assert(offsetof(heap_segment, committed) + sizeof(uint8_t*) <= sizeof(heap_segment));
+static_assert(offsetof(heap_segment, reserved) + sizeof(uint8_t*) <= sizeof(heap_segment));
+static_assert(offsetof(heap_segment, mem) + sizeof(uint8_t*) <= sizeof(heap_segment));
+static_assert(offsetof(heap_segment, plan_allocated) + sizeof(uint8_t*) <= sizeof(heap_segment));
+static_assert(offsetof(heap_segment, saved_allocated) + sizeof(uint8_t*) <= sizeof(heap_segment));
+static_assert(sizeof(decltype(((mark*)nullptr)->first)) == sizeof(uint8_t*));
+static_assert(offsetof(mark, first) % alignof(uint8_t*) == 0);
+static_assert(offsetof(mark, first) + sizeof(uint8_t*) <= sizeof(mark));
 static_assert(sizeof(decltype(((mark*)nullptr)->len)) == sizeof(size_t));
 static_assert(offsetof(mark, len) % alignof(size_t) == 0);
 static_assert(offsetof(mark, len) + sizeof(size_t) <= sizeof(mark));
 static_assert(sizeof(mark) >= sizeof(uint8_t*) + sizeof(size_t));
+static_assert(sizeof(BOOL) == sizeof(int32_t));
+static_assert(sizeof(gc_tuning_point) == sizeof(int32_t));
+static_assert(tuning_deciding_condemned_gen == 0);
+static_assert(tuning_deciding_full_gc == 1);
+static_assert(tuning_deciding_compaction == 2);
+static_assert(tuning_deciding_expansion == 3);
 #endif // FEATURE_NATIVEAOT
 
 // If every heap's gen2 or gen3 size is less than this threshold we will do a blocking GC.
@@ -9068,6 +9147,23 @@ size_t gc_heap::approximate_new_allocation()
 
 bool gc_heap::check_against_hard_limit (size_t space_required)
 {
+#ifdef FEATURE_NATIVEAOT
+    bool can_fit = RhpGCHeapCheckAgainstHardLimit(
+        space_required,
+        heap_hard_limit,
+        current_total_committed,
+        (size_t)get_num_heaps()) != 0;
+    if (heap_hard_limit)
+    {
+        size_t left_in_commit = (heap_hard_limit - current_total_committed) / (size_t)get_num_heaps();
+        dprintf (2, ("h%d end seg %zd, but only %zd left in HARD LIMIT commit, required: %zd %s on eph",
+            heap_number, space_required,
+            left_in_commit, space_required,
+            (can_fit ? "ok" : "short")));
+    }
+
+    return can_fit;
+#else
     bool can_fit = TRUE;
 
     // If hard limit is specified, and if we attributed all that's left in commit to the ephemeral seg
@@ -9089,11 +9185,28 @@ bool gc_heap::check_against_hard_limit (size_t space_required)
     }
 
     return can_fit;
+#endif // FEATURE_NATIVEAOT
 }
 
 #ifdef USE_REGIONS
 bool gc_heap::sufficient_space_regions_for_allocation (size_t end_space, size_t end_space_required)
 {
+#ifdef FEATURE_NATIVEAOT
+    size_t free_regions_space = (free_regions[basic_free_region].get_num_free_regions() * ((size_t)1 << min_segment_size_shr)) +
+                                global_region_allocator.get_free();
+    size_t total_commit_space = end_gen0_region_committed_space + free_regions[basic_free_region].get_size_committed_in_free();
+    size_t total_alloc_space = end_space + free_regions_space;
+    dprintf (REGIONS_LOG, ("h%d required %zd, end %zd + free %zd=%zd",
+        heap_number, end_space_required, end_space, free_regions_space, total_alloc_space));
+    return RhpGCHeapSufficientSpaceRegionsForAllocation(
+        end_space,
+        end_space_required,
+        free_regions_space,
+        total_commit_space,
+        heap_hard_limit,
+        current_total_committed,
+        (size_t)get_num_heaps()) != 0;
+#else
     // REGIONS PERF TODO: we can repurpose large regions here too, if needed.
     size_t free_regions_space = (free_regions[basic_free_region].get_num_free_regions() * ((size_t)1 << min_segment_size_shr)) +
                                 global_region_allocator.get_free();
@@ -9116,10 +9229,25 @@ bool gc_heap::sufficient_space_regions_for_allocation (size_t end_space, size_t 
     {
         return false;
     }
+#endif // FEATURE_NATIVEAOT
 }
 
 bool gc_heap::sufficient_space_regions (size_t end_space, size_t end_space_required)
 {
+#ifdef FEATURE_NATIVEAOT
+    size_t free_regions_space = (free_regions[basic_free_region].get_num_free_regions() * ((size_t)1 << min_segment_size_shr)) +
+                                global_region_allocator.get_free();
+    size_t total_alloc_space = end_space + free_regions_space;
+    dprintf (REGIONS_LOG, ("h%d required %zd, end %zd + free %zd=%zd",
+        heap_number, end_space_required, end_space, free_regions_space, total_alloc_space));
+    return RhpGCHeapSufficientSpaceRegions(
+        end_space,
+        end_space_required,
+        free_regions_space,
+        heap_hard_limit,
+        current_total_committed,
+        (size_t)get_num_heaps()) != 0;
+#else
     // REGIONS PERF TODO: we can repurpose large regions here too, if needed.
     // REGIONS PERF TODO: for callsites other than allocation, we should also take commit into account
     size_t free_regions_space = (free_regions[basic_free_region].get_num_free_regions() * ((size_t)1 << min_segment_size_shr)) +
@@ -9135,11 +9263,22 @@ bool gc_heap::sufficient_space_regions (size_t end_space, size_t end_space_requi
     {
         return false;
     }
+#endif // FEATURE_NATIVEAOT
 }
 
 #else //USE_REGIONS
 BOOL gc_heap::sufficient_space_end_seg (uint8_t* start, uint8_t* committed, uint8_t* reserved, size_t end_space_required)
 {
+#ifdef FEATURE_NATIVEAOT
+    return RhpGCHeapSufficientSpaceEndSeg(
+        start,
+        committed,
+        reserved,
+        end_space_required,
+        heap_hard_limit,
+        current_total_committed,
+        (size_t)get_num_heaps()) != 0;
+#else
     BOOL can_fit = FALSE;
     size_t committed_space = (size_t)(committed - start);
     size_t end_seg_space = (size_t)(reserved - start);
@@ -9153,6 +9292,7 @@ BOOL gc_heap::sufficient_space_end_seg (uint8_t* start, uint8_t* committed, uint
     }
     else
         return false;
+#endif // FEATURE_NATIVEAOT
 }
 
 #endif //USE_REGIONS
@@ -9174,6 +9314,69 @@ size_t gc_heap::end_space_after_gc()
 
 BOOL gc_heap::ephemeral_gen_fit_p (gc_tuning_point tp)
 {
+#ifdef FEATURE_NATIVEAOT
+#ifdef USE_REGIONS
+    assert ((tp == tuning_deciding_condemned_gen) || (tp == tuning_deciding_full_gc));
+    const uint32_t use_regions = 1;
+    uint8_t* generation_allocation_pointer_value = nullptr;
+    uint8_t* generation_plan_allocation_start_value = nullptr;
+    uint8_t* ephemeral_mem = nullptr;
+    uint8_t* ephemeral_committed = nullptr;
+    uint8_t* ephemeral_reserved = nullptr;
+    size_t gen0_end_space = get_gen0_end_space(memory_type_reserved);
+    size_t free_regions_space = (free_regions[basic_free_region].get_num_free_regions() * ((size_t)1 << min_segment_size_shr)) +
+                                global_region_allocator.get_free();
+    size_t total_commit_space = end_gen0_region_committed_space +
+                                free_regions[basic_free_region].get_size_committed_in_free();
+#else //USE_REGIONS
+    if (tp == tuning_deciding_expansion)
+    {
+        assert(settings.condemned_generation >= (max_generation - 1));
+    }
+    const uint32_t use_regions = 0;
+    uint8_t* generation_allocation_pointer_value =
+        generation_allocation_pointer(generation_of(max_generation));
+    uint8_t* generation_plan_allocation_start_value =
+        generation_plan_allocation_start(youngest_generation);
+    uint8_t* ephemeral_mem = heap_segment_mem(ephemeral_heap_segment);
+    uint8_t* ephemeral_committed = heap_segment_committed(ephemeral_heap_segment);
+    uint8_t* ephemeral_reserved = heap_segment_reserved(ephemeral_heap_segment);
+    const size_t gen0_end_space = 0;
+    const size_t free_regions_space = 0;
+    const size_t total_commit_space = 0;
+#endif //USE_REGIONS
+
+    return RhpGCHeapEphemeralGenFit(
+        (int32_t)tp,
+        use_regions,
+        settings.concurrent ? 1U : 0U,
+        alloc_allocated,
+        heap_segment_allocated(ephemeral_heap_segment),
+        heap_segment_plan_allocated(ephemeral_heap_segment),
+        generation_allocation_pointer_value,
+        ephemeral_mem,
+        ephemeral_committed,
+        ephemeral_reserved,
+        reinterpret_cast<uint8_t*>(dynamic_data_of(0)),
+        sizeof(dynamic_data),
+        offsetof(dynamic_data, min_size),
+        offsetof(dynamic_data, desired_allocation),
+        max_generation,
+        generation_plan_allocation_start_value,
+        reinterpret_cast<uint8_t*>(mark_stack_array),
+        mark_stack_bos,
+        sizeof(mark),
+        offsetof(mark, first),
+        offsetof(mark, len),
+        gen0_end_space,
+        free_regions_space,
+        total_commit_space,
+        heap_hard_limit,
+        current_total_committed,
+        (size_t)get_num_heaps(),
+        END_SPACE_AFTER_GC_FL,
+        reinterpret_cast<int32_t*>(&sufficient_gen0_space_p)) != 0;
+#else
     uint8_t* start = 0;
 
 #ifdef USE_REGIONS
@@ -9325,6 +9528,7 @@ BOOL gc_heap::ephemeral_gen_fit_p (gc_tuning_point tp)
 #endif //USE_REGIONS
         return can_fit;
     }
+#endif // FEATURE_NATIVEAOT
 }
 
 #ifdef GC_CONFIG_DRIVEN
