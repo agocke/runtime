@@ -10,9 +10,6 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapGetThreadGapAction(
     int32_t max_generation,
     uint32_t concurrent,
     uint32_t youngest_generation_value);
-extern "C" uint32_t F_CALL_CONV RhpGCHeapShouldThreadUohGapFront(
-    size_t size,
-    size_t min_free_list_value);
 extern "C" void F_CALL_CONV RhpGCHeapMakeUnusedArray(
     uint8_t* object_address,
     size_t size,
@@ -721,76 +718,19 @@ void gc_heap::uoh_thread_gap_front (uint8_t* gap_start, size_t size, generation*
     assert (generation_allocation_start (gen));
 #endif
 
-#ifdef FEATURE_NATIVEAOT
-    if (RhpGCHeapShouldThreadUohGapFront(size, min_free_list) != 0)
-    {
-        generation_free_list_space(gen) += size;
-        generation_allocator(gen)->thread_item_front(gap_start, size);
-    }
-#else
     if (size >= min_free_list)
     {
         generation_free_list_space (gen) += size;
         generation_allocator (gen)->thread_item_front (gap_start, size);
     }
-#endif // FEATURE_NATIVEAOT
 }
 
-void gc_heap::make_unused_array (uint8_t* x, size_t size, BOOL clearp, BOOL resetp)
+void gc_heap::make_unused_array_native (uint8_t* x, size_t size, BOOL clearp, BOOL resetp)
 {
     dprintf (3, (ThreadStressLog::gcMakeUnusedArrayMsg(),
         (size_t)x, (size_t)(x+size)));
     assert (size >= Align (min_obj_size));
 
-#ifdef FEATURE_NATIVEAOT
-#ifdef BGC_SERVO_TUNING
-    if (resetp && !(bgc_tuning::enable_fl_tuning && bgc_tuning::fl_tuning_triggered))
-#else
-    if (resetp)
-#endif // BGC_SERVO_TUNING
-    {
-        reset_memory(x, size);
-    }
-
-    RhpGCHeapMakeUnusedArray(
-        x,
-        size,
-        (size_t)g_gc_pFreeObjectMethodTable,
-        ArrayBase::GetOffsetOfNumComponents(),
-        free_object_base_size,
-        sizeof(ArrayBase),
-        min_free_list,
-        2 * sizeof(uint8_t*),
-        3 * sizeof(uint8_t*),
-#ifdef DOUBLY_LINKED_FL
-        (size_t)PREV_EMPTY,
-#else
-        0,
-#endif // DOUBLY_LINKED_FL
-        get_alignment_constant(FALSE),
-        Align(min_obj_size),
-#ifdef VERIFY_HEAP
-        (GCConfig::GetHeapVerifyLevel() & GCConfig::HEAPVERIFY_GC) != 0 ? 1U : 0U,
-#else
-        0,
-#endif // VERIFY_HEAP
-#ifdef DOUBLY_LINKED_FL
-        1,
-#else
-        0,
-#endif // DOUBLY_LINKED_FL
-#ifdef HOST_64BIT
-        1
-#else
-        0
-#endif // HOST_64BIT
-    );
-
-    if (clearp)
-    {
-        clear_card_for_addresses(x, x + Align(size));
-    }
-#else
 //#if defined (VERIFY_HEAP) && defined (BACKGROUND_GC)
 //    check_batch_mark_array_bits (x, x+size);
 //#endif //VERIFY_HEAP && BACKGROUND_GC
@@ -843,27 +783,69 @@ void gc_heap::make_unused_array (uint8_t* x, size_t size, BOOL clearp, BOOL rese
 
     if (clearp)
         clear_card_for_addresses (x, x + Align(size));
-#endif // FEATURE_NATIVEAOT
 }
 
-// Clear memory set by make_unused_array.
-void gc_heap::clear_unused_array (uint8_t* x, size_t size)
+void gc_heap::make_unused_array (uint8_t* x, size_t size, BOOL clearp, BOOL resetp)
 {
 #ifdef FEATURE_NATIVEAOT
-    RhpGCHeapClearUnusedArray(
+    dprintf (3, (ThreadStressLog::gcMakeUnusedArrayMsg(),
+        (size_t)x, (size_t)(x+size)));
+    assert (size >= Align (min_obj_size));
+
+#ifdef BGC_SERVO_TUNING
+    if (resetp && !(bgc_tuning::enable_fl_tuning && bgc_tuning::fl_tuning_triggered))
+#else
+    if (resetp)
+#endif // BGC_SERVO_TUNING
+    {
+        reset_memory(x, size);
+    }
+
+    RhpGCHeapMakeUnusedArray(
         x,
         size,
-        plug_skew,
+        (size_t)g_gc_pFreeObjectMethodTable,
+        ArrayBase::GetOffsetOfNumComponents(),
         free_object_base_size,
+        sizeof(ArrayBase),
+        min_free_list,
+        2 * sizeof(uint8_t*),
+        3 * sizeof(uint8_t*),
+#ifdef DOUBLY_LINKED_FL
+        (size_t)PREV_EMPTY,
+#else
+        0,
+#endif // DOUBLY_LINKED_FL
         get_alignment_constant(FALSE),
         Align(min_obj_size),
+#ifdef VERIFY_HEAP
+        (GCConfig::GetHeapVerifyLevel() & GCConfig::HEAPVERIFY_GC) != 0 ? 1U : 0U,
+#else
+        0,
+#endif // VERIFY_HEAP
+#ifdef DOUBLY_LINKED_FL
+        1,
+#else
+        0,
+#endif // DOUBLY_LINKED_FL
 #ifdef HOST_64BIT
         1
 #else
         0
 #endif // HOST_64BIT
     );
+
+    if (clearp)
+    {
+        clear_card_for_addresses(x, x + Align(size));
+    }
 #else
+    make_unused_array_native (x, size, clearp, resetp);
+#endif // FEATURE_NATIVEAOT
+}
+
+void gc_heap::clear_unused_array_native (uint8_t* x, size_t size)
+{
     // Also clear the sync block
     *(((PTR_PTR)x)-1) = 0;
 
@@ -900,6 +882,27 @@ void gc_heap::clear_unused_array (uint8_t* x, size_t size)
 #else
     UNREFERENCED_PARAMETER(size);
 #endif
+}
+
+// Clear memory set by make_unused_array.
+void gc_heap::clear_unused_array (uint8_t* x, size_t size)
+{
+#ifdef FEATURE_NATIVEAOT
+    RhpGCHeapClearUnusedArray(
+        x,
+        size,
+        plug_skew,
+        free_object_base_size,
+        get_alignment_constant(FALSE),
+        Align(min_obj_size),
+#ifdef HOST_64BIT
+        1
+#else
+        0
+#endif // HOST_64BIT
+    );
+#else
+    clear_unused_array_native (x, size);
 #endif // FEATURE_NATIVEAOT
 }
 

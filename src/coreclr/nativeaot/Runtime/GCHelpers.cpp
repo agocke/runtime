@@ -46,6 +46,44 @@ bool RhInitializeFinalization();
 bool RhWaitForFinalizerThreadStart();
 #endif
 
+EXTERN_C void RhpGCHeapCollect(
+    int32_t generation,
+    uint32_t lowMemoryP,
+    int32_t mode,
+    int32_t maxGeneration);
+
+extern "C" int32_t F_CALL_CONV RhpGCHeapGetNumberOfHeapsWorkstation();
+extern "C" uint32_t F_CALL_CONV RhpGCHeapGetCollectionFeaturesWorkstation();
+extern "C" void F_CALL_CONV RhpGCHeapGetCollectionDataWorkstation(
+    int32_t heap_index,
+    int32_t generation,
+    size_t** collection_count,
+    size_t** desired_allocation,
+    ptrdiff_t** new_allocation);
+extern "C" uint64_t F_CALL_CONV RhpGCHeapGetMemoryOnePercentWorkstation();
+extern "C" uint32_t F_CALL_CONV RhpGCHeapIsGcStartedWorkstation();
+extern "C" size_t F_CALL_CONV RhpGCHeapGetBlockingCollectionCountWorkstation();
+extern "C" uint32_t F_CALL_CONV RhpGCHeapIsBackgroundRunningWorkstation();
+extern "C" void F_CALL_CONV RhpGCHeapWaitForBackgroundWorkstation();
+extern "C" size_t F_CALL_CONV RhpGCHeapGarbageCollectGenerationWorkstation(uint32_t generation, int32_t reason);
+
+#ifdef FEATURE_SVR_GC
+extern "C" int32_t F_CALL_CONV RhpGCHeapGetNumberOfHeapsServer();
+extern "C" uint32_t F_CALL_CONV RhpGCHeapGetCollectionFeaturesServer();
+extern "C" void F_CALL_CONV RhpGCHeapGetCollectionDataServer(
+    int32_t heap_index,
+    int32_t generation,
+    size_t** collection_count,
+    size_t** desired_allocation,
+    ptrdiff_t** new_allocation);
+extern "C" uint64_t F_CALL_CONV RhpGCHeapGetMemoryOnePercentServer();
+extern "C" uint32_t F_CALL_CONV RhpGCHeapIsGcStartedServer();
+extern "C" size_t F_CALL_CONV RhpGCHeapGetBlockingCollectionCountServer();
+extern "C" uint32_t F_CALL_CONV RhpGCHeapIsBackgroundRunningServer();
+extern "C" void F_CALL_CONV RhpGCHeapWaitForBackgroundServer();
+extern "C" size_t F_CALL_CONV RhpGCHeapGarbageCollectGenerationServer(uint32_t generation, int32_t reason);
+#endif // FEATURE_SVR_GC
+
 // Perform any runtime-startup initialization needed by the GC, HandleTable or environmental code in gcenv.ee.
 // Returns true on success or false if a subsystem failed to initialize.
 bool InitializeGC()
@@ -118,12 +156,158 @@ EXTERN_C void QCALLTYPE RhCollect(uint32_t uGeneration, uint32_t uMode, UInt32_B
     Thread * pCurThread = ThreadStore::GetCurrentThread();
 
     pCurThread->DeferTransitionFrame();
-    pCurThread->DisablePreemptiveMode();
 
     ASSERT(!pCurThread->IsDoNotTriggerGcSet());
-    GCHeapUtilities::GetGCHeap()->GarbageCollect(uGeneration, lowMemoryP, uMode);
 
-    pCurThread->EnablePreemptiveMode();
+    if (GCHeapUtilities::IsStandaloneGC())
+    {
+        pCurThread->DisablePreemptiveMode();
+        GCHeapUtilities::GetGCHeap()->GarbageCollect(uGeneration, lowMemoryP, uMode);
+        pCurThread->EnablePreemptiveMode();
+        return;
+    }
+
+    // The UCO call provides the native-to-managed transition, so RhCollect must stay preemptive here.
+    RhpGCHeapCollect(
+        static_cast<int32_t>(uGeneration),
+        lowMemoryP,
+        static_cast<int32_t>(uMode),
+        GCHeapUtilities::GetGCHeap()->GetMaxGeneration());
+}
+
+extern "C" int32_t F_CALL_CONV RhpGCHeapGetNumberOfHeaps()
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapGetNumberOfHeapsServer();
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapGetNumberOfHeapsWorkstation();
+}
+
+extern "C" uint32_t F_CALL_CONV RhpGCHeapGetCollectionFeatures()
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapGetCollectionFeaturesServer();
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapGetCollectionFeaturesWorkstation();
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapGetCollectionData(
+    int32_t heap_index,
+    int32_t generation,
+    size_t** collection_count,
+    size_t** desired_allocation,
+    ptrdiff_t** new_allocation)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        RhpGCHeapGetCollectionDataServer(
+            heap_index,
+            generation,
+            collection_count,
+            desired_allocation,
+            new_allocation);
+        return;
+    }
+#endif // FEATURE_SVR_GC
+    RhpGCHeapGetCollectionDataWorkstation(
+        heap_index,
+        generation,
+        collection_count,
+        desired_allocation,
+        new_allocation);
+}
+
+extern "C" uint64_t F_CALL_CONV RhpGCHeapGetMemoryOnePercent()
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapGetMemoryOnePercentServer();
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapGetMemoryOnePercentWorkstation();
+}
+
+extern "C" uint32_t F_CALL_CONV RhpGCHeapIsGcStarted()
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapIsGcStartedServer();
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapIsGcStartedWorkstation();
+}
+
+extern "C" size_t F_CALL_CONV RhpGCHeapGetBlockingCollectionCount()
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapGetBlockingCollectionCountServer();
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapGetBlockingCollectionCountWorkstation();
+}
+
+extern "C" uint32_t F_CALL_CONV RhpGCHeapIsBackgroundRunning()
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapIsBackgroundRunningServer();
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapIsBackgroundRunningWorkstation();
+}
+
+extern "C" void QCALLTYPE RhpGCHeapWaitForBackground()
+{
+    Thread* pThread = ThreadStore::GetCurrentThread();
+    pThread->DeferTransitionFrame();
+    pThread->DisablePreemptiveMode();
+
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        RhpGCHeapWaitForBackgroundServer();
+    }
+    else
+#endif // FEATURE_SVR_GC
+    {
+        RhpGCHeapWaitForBackgroundWorkstation();
+    }
+
+    pThread->EnablePreemptiveMode();
+}
+
+extern "C" size_t QCALLTYPE RhpGCHeapGarbageCollectGeneration(uint32_t generation, int32_t reason)
+{
+    Thread* pThread = ThreadStore::GetCurrentThread();
+    pThread->DeferTransitionFrame();
+    pThread->DisablePreemptiveMode();
+
+    size_t collectionCount;
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        collectionCount = RhpGCHeapGarbageCollectGenerationServer(generation, reason);
+    }
+    else
+#endif // FEATURE_SVR_GC
+    {
+        collectionCount = RhpGCHeapGarbageCollectGenerationWorkstation(generation, reason);
+    }
+
+    pThread->EnablePreemptiveMode();
+    return collectionCount;
 }
 
 EXTERN_C int64_t QCALLTYPE RhGetGcTotalMemory()

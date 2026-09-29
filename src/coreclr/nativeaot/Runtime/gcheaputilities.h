@@ -68,6 +68,8 @@ public:
         return g_pGCHeap != nullptr;
     }
 
+    static bool IsStandaloneGC();
+
     // Returns true if a the heap is initialized and a garbage collection
     // is in progress, false otherwise.
     inline static BOOL IsGCInProgress(BOOL bConsiderGCStart = FALSE)

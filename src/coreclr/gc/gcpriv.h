@@ -2990,7 +2990,9 @@ private:
     PER_HEAP_METHOD void make_free_list_in_brick (uint8_t* tree, make_free_args* args);
     PER_HEAP_METHOD void thread_gap (uint8_t* gap_start, size_t size, generation*  gen);
     PER_HEAP_METHOD void uoh_thread_gap_front (uint8_t* gap_start, size_t size, generation*  gen);
+    PER_HEAP_METHOD void make_unused_array_native (uint8_t* x, size_t size, BOOL clearp=FALSE, BOOL resetp=FALSE);
     PER_HEAP_METHOD void make_unused_array (uint8_t* x, size_t size, BOOL clearp=FALSE, BOOL resetp=FALSE);
+    PER_HEAP_METHOD void clear_unused_array_native (uint8_t* x, size_t size);
     PER_HEAP_METHOD void clear_unused_array (uint8_t* x, size_t size);
     PER_HEAP_METHOD void relocate_address (uint8_t** old_address THREAD_NUMBER_DCL);
     struct relocate_args

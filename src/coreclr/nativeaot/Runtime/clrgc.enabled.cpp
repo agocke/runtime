@@ -237,6 +237,12 @@ HRESULT GCHeapUtilities::InitializeStandaloneGC()
     return initResult;
 }
 
+bool GCHeapUtilities::IsStandaloneGC()
+{
+    // The linked-in GC fallback is selected before the standalone loader status advances.
+    return g_gc_load_status != GC_LOAD_STATUS_BEFORE_START;
+}
+
 void GCHeapUtilities::RecordEventStateChange(bool isPublicProvider, GCEventKeyword keywords, GCEventLevel level)
 {
     CrstHolder lh(&g_eventStashLock);

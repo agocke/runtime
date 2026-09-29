@@ -2399,7 +2399,7 @@ void gc_heap::bgc_uoh_alloc_clr (uint8_t* alloc_start,
                                  BOOL check_used_p,
                                  heap_segment* seg)
 {
-    make_unused_array (alloc_start, size);
+    make_unused_array_native (alloc_start, size);
 #ifdef DOUBLY_LINKED_FL
     clear_prev_bit (alloc_start, size);
 #endif //DOUBLY_LINKED_FL
@@ -2482,7 +2482,7 @@ void gc_heap::bgc_uoh_alloc_clr (uint8_t* alloc_start,
     acontext->alloc_limit = (alloc_start + size - Align (min_obj_size, align_const));
 
     // need to clear the rest of the object before we hand it out.
-    clear_unused_array(alloc_start, size);
+    clear_unused_array_native(alloc_start, size);
 }
 
 #endif //BACKGROUND_GC
@@ -2499,16 +2499,22 @@ BOOL gc_heap::a_fit_free_list_uoh_p (size_t size,
 
 #ifdef FEATURE_LOH_COMPACTION
     size_t loh_pad = (gen_number == loh_generation) ? Align (loh_padding_obj_size, align_const) : 0;
+#elif defined(FEATURE_NATIVEAOT)
+    size_t loh_pad = 0;
 #endif //FEATURE_LOH_COMPACTION
 
 #ifdef BACKGROUND_GC
     int cookie = -1;
 #endif //BACKGROUND_GC
 
-    for (unsigned int a_l_idx = allocator->first_suitable_bucket(size); a_l_idx < allocator->number_of_buckets(); a_l_idx++)
+    unsigned int a_l_idx = 0;
+    uint8_t* free_list = nullptr;
+    uint8_t* prev_free_item = nullptr;
+
+    for (a_l_idx = allocator->first_suitable_bucket(size); a_l_idx < allocator->number_of_buckets(); a_l_idx++)
     {
-        uint8_t* free_list = allocator->alloc_list_head_of (a_l_idx);
-        uint8_t* prev_free_item = 0;
+        free_list = allocator->alloc_list_head_of (a_l_idx);
+        prev_free_item = 0;
         while (free_list != 0)
         {
             dprintf (3, ("considering free list %zx", (size_t)free_list));
@@ -2524,78 +2530,101 @@ BOOL gc_heap::a_fit_free_list_uoh_p (size_t size,
             // must fit exactly or leave formattable space
             if ((diff == 0) || (diff >= (ptrdiff_t)Align (min_obj_size, align_const)))
             {
-#ifdef BACKGROUND_GC
-#ifdef MULTIPLE_HEAPS
-                assert (heap_of (free_list) == this);
-#endif // MULTIPLE_HEAPS
-
-                cookie = bgc_alloc_lock->uoh_alloc_set (free_list);
-                bgc_track_uoh_alloc();
-#endif //BACKGROUND_GC
-
-                allocator->unlink_item (a_l_idx, free_list, prev_free_item, FALSE);
-                remove_gen_free (gen_number, free_list_size);
-
-                // Subtract min obj size because limit_from_size adds it. Not needed for LOH
-                size_t limit = limit_from_size (size - Align(min_obj_size, align_const), flags, free_list_size,
-                                                gen_number, align_const);
-                dd_new_allocation (dynamic_data_of (gen_number)) -= limit;
-
-                size_t saved_free_list_size = free_list_size;
-#ifdef FEATURE_LOH_COMPACTION
-                if (loh_pad)
-                {
-                    make_unused_array (free_list, loh_pad);
-                    generation_free_obj_space (gen) += loh_pad;
-                    limit -= loh_pad;
-                    free_list += loh_pad;
-                    free_list_size -= loh_pad;
-                }
-#endif //FEATURE_LOH_COMPACTION
-
-                uint8_t*  remain = (free_list + limit);
-                size_t remain_size = (free_list_size - limit);
-                if (remain_size != 0)
-                {
-                    assert (remain_size >= Align (min_obj_size, align_const));
-                    make_unused_array (remain, remain_size);
-                }
-                if (remain_size >= Align(min_free_list, align_const))
-                {
-                    uoh_thread_gap_front (remain, remain_size, gen);
-                    add_gen_free (gen_number, remain_size);
-                    assert (remain_size >= Align (min_obj_size, align_const));
-                }
-                else
-                {
-                    generation_free_obj_space (gen) += remain_size;
-                }
-                generation_free_list_space (gen) -= saved_free_list_size;
-                assert ((ptrdiff_t)generation_free_list_space (gen) >= 0);
-                generation_free_list_allocated (gen) += limit;
-
-                dprintf (3, ("found fit on loh at %p", free_list));
-#ifdef BACKGROUND_GC
-                if (cookie != -1)
-                {
-                    bgc_uoh_alloc_clr (free_list, limit, acontext, flags, gen_number, align_const, cookie, FALSE, 0);
-                }
-                else
-#endif //BACKGROUND_GC
-                {
-                    adjust_limit_clr (free_list, limit, size, acontext, flags, 0, align_const, gen_number);
-                }
-
-                //fix the limit to compensate for adjust_limit_clr making it too short
-                acontext->alloc_limit += Align (min_obj_size, align_const);
-                can_fit = TRUE;
-                goto exit;
+                goto found_fit;
             }
             prev_free_item = free_list;
             free_list = free_list_slot (free_list);
         }
     }
-exit:
+    return can_fit;
+
+found_fit:
+    size_t free_list_size = unused_array_size (free_list);
+
+#ifdef BACKGROUND_GC
+#ifdef MULTIPLE_HEAPS
+    assert (heap_of (free_list) == this);
+#endif // MULTIPLE_HEAPS
+
+    cookie = bgc_alloc_lock->uoh_alloc_set (free_list);
+    bgc_track_uoh_alloc();
+#endif //BACKGROUND_GC
+
+    allocator->unlink_item (a_l_idx, free_list, prev_free_item, FALSE);
+    remove_gen_free (gen_number, free_list_size);
+
+    // Subtract min obj size because limit_from_size adds it. Not needed for LOH
+    size_t limit = limit_from_size (size - Align(min_obj_size, align_const), flags, free_list_size,
+                                    gen_number, align_const);
+    dd_new_allocation (dynamic_data_of (gen_number)) -= limit;
+
+    size_t saved_free_list_size = free_list_size;
+#ifdef FEATURE_LOH_COMPACTION
+    if (loh_pad)
+    {
+#ifdef BACKGROUND_GC
+        if (cookie != -1)
+        {
+            make_unused_array_native (free_list, loh_pad);
+        }
+        else
+#endif // BACKGROUND_GC
+        {
+            make_unused_array (free_list, loh_pad);
+        }
+        generation_free_obj_space (gen) += loh_pad;
+        limit -= loh_pad;
+        free_list += loh_pad;
+        free_list_size -= loh_pad;
+    }
+#endif //FEATURE_LOH_COMPACTION
+
+    uint8_t*  remain = (free_list + limit);
+    size_t remain_size = (free_list_size - limit);
+    if (remain_size != 0)
+    {
+        assert (remain_size >= Align (min_obj_size, align_const));
+#ifdef BACKGROUND_GC
+        if (cookie != -1)
+        {
+            make_unused_array_native (remain, remain_size);
+        }
+        else
+#endif // BACKGROUND_GC
+        {
+            make_unused_array (remain, remain_size);
+        }
+    }
+    if (remain_size >= Align(min_free_list, align_const))
+    {
+        uoh_thread_gap_front (remain, remain_size, gen);
+        add_gen_free (gen_number, remain_size);
+        assert (remain_size >= Align (min_obj_size, align_const));
+    }
+    else
+    {
+        generation_free_obj_space (gen) += remain_size;
+    }
+    generation_free_list_space (gen) -= saved_free_list_size;
+    assert ((ptrdiff_t)generation_free_list_space (gen) >= 0);
+    generation_free_list_allocated (gen) += limit;
+
+    dprintf (3, ("found fit on loh at %p", free_list));
+#ifdef BACKGROUND_GC
+    if (cookie != -1)
+    {
+        bgc_uoh_alloc_clr (free_list, limit, acontext, flags, gen_number, align_const, cookie, FALSE, 0);
+    }
+    else
+#endif // BACKGROUND_GC
+    {
+        adjust_limit_clr (free_list, limit, size, acontext, flags, 0, align_const, gen_number);
+    }
+
+    //fix the limit to compensate for adjust_limit_clr making it too short
+    acontext->alloc_limit += Align (min_obj_size, align_const);
+    can_fit = TRUE;
+
     return can_fit;
 }
 
@@ -2691,7 +2720,16 @@ found_fit:
 #ifdef FEATURE_LOH_COMPACTION
     if (gen_number == loh_generation)
     {
-        make_unused_array (allocated, loh_pad);
+#ifdef BACKGROUND_GC
+        if (cookie != -1)
+        {
+            make_unused_array_native (allocated, loh_pad);
+        }
+        else
+#endif // BACKGROUND_GC
+        {
+            make_unused_array (allocated, loh_pad);
+        }
         generation_free_obj_space (generation_of (gen_number)) += loh_pad;
         allocated += loh_pad;
         limit -= loh_pad;

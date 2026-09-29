@@ -1981,6 +1981,146 @@ BOOL should_collect_optimized (dynamic_data* dd, BOOL low_memory_p)
     return FALSE;
 }
 
+#ifdef FEATURE_NATIVEAOT
+#ifdef MULTIPLE_HEAPS
+#define RH_GC_POLICY_EXPORT(name) name##Server
+#else
+#define RH_GC_POLICY_EXPORT(name) name##Workstation
+#endif
+
+void GCHeap::GetGarbageCollectData(
+    int heap_index,
+    int generation,
+    size_t** collectionCount,
+    size_t** desiredAllocation,
+    ptrdiff_t** newAllocation)
+{
+#ifdef MULTIPLE_HEAPS
+    gc_heap* hp = gc_heap::g_heaps[heap_index];
+#else
+    gc_heap* hp = pGenGCHeap;
+#endif //MULTIPLE_HEAPS
+    dynamic_data* dd = hp->dynamic_data_of(generation);
+    *collectionCount = &dd_collection_count(dd);
+    *desiredAllocation = &dd_desired_allocation(dd);
+    *newAllocation = &dd_new_allocation(dd);
+}
+
+uint64_t GCHeap::GetGarbageCollectMemoryOnePercent()
+{
+    return gc_heap::mem_one_percent;
+}
+
+bool GCHeap::IsGarbageCollectStarted()
+{
+    return pGenGCHeap->gc_started;
+}
+
+size_t GCHeap::GetBlockingCollectionCount()
+{
+    return gc_heap::full_gc_counts[gc_type_blocking];
+}
+
+bool GCHeap::IsBackgroundCollectionRunning()
+{
+#ifdef BACKGROUND_GC
+    return gc_heap::background_running_p();
+#else
+    return false;
+#endif //BACKGROUND_GC
+}
+
+void GCHeap::WaitForBackgroundCollection()
+{
+#ifdef BACKGROUND_GC
+    pGenGCHeap->background_gc_wait();
+#endif //BACKGROUND_GC
+}
+
+enum gc_collection_feature : uint32_t
+{
+    gc_collection_feature_host_64bit = 0x1,
+    gc_collection_feature_multiple_heaps = 0x2,
+    gc_collection_feature_background_gc = 0x4,
+    gc_collection_feature_stress_heap = 0x8
+};
+
+// Keep these feature values aligned with GCHeap.Interface.cs.
+extern "C" int32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapGetNumberOfHeaps)()
+{
+    return static_cast<GCHeap*>(::g_theGCHeap)->GetNumberOfHeaps();
+}
+
+extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapGetCollectionFeatures)()
+{
+    uint32_t features = 0;
+#ifdef HOST_64BIT
+    features |= gc_collection_feature_host_64bit;
+#endif // HOST_64BIT
+#ifdef MULTIPLE_HEAPS
+    features |= gc_collection_feature_multiple_heaps;
+#endif // MULTIPLE_HEAPS
+#ifdef BACKGROUND_GC
+    features |= gc_collection_feature_background_gc;
+#endif // BACKGROUND_GC
+#ifdef STRESS_HEAP
+    features |= gc_collection_feature_stress_heap;
+#endif // STRESS_HEAP
+    return features;
+}
+
+extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapGetCollectionData)(
+    int32_t heap_index,
+    int32_t generation,
+    size_t** collection_count,
+    size_t** desired_allocation,
+    ptrdiff_t** new_allocation)
+{
+    static_cast<GCHeap*>(::g_theGCHeap)->GetGarbageCollectData(
+        heap_index,
+        generation,
+        collection_count,
+        desired_allocation,
+        new_allocation);
+}
+
+extern "C" uint64_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapGetMemoryOnePercent)()
+{
+    return static_cast<GCHeap*>(::g_theGCHeap)->GetGarbageCollectMemoryOnePercent();
+}
+
+extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapIsGcStarted)()
+{
+    return static_cast<GCHeap*>(::g_theGCHeap)->IsGarbageCollectStarted() ? 1 : 0;
+}
+
+extern "C" size_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapGetBlockingCollectionCount)()
+{
+    return static_cast<GCHeap*>(::g_theGCHeap)->GetBlockingCollectionCount();
+}
+
+extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapIsBackgroundRunning)()
+{
+    return static_cast<GCHeap*>(::g_theGCHeap)->IsBackgroundCollectionRunning() ? 1 : 0;
+}
+
+extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapWaitForBackground)()
+{
+    static_cast<GCHeap*>(::g_theGCHeap)->WaitForBackgroundCollection();
+}
+
+extern "C" size_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapGarbageCollectGeneration)(
+    uint32_t generation,
+    int32_t reason)
+{
+    return static_cast<GCHeap*>(::g_theGCHeap)->GarbageCollectGeneration(
+        generation,
+        static_cast<gc_reason>(reason));
+}
+
+#undef RH_GC_POLICY_EXPORT
+#endif // FEATURE_NATIVEAOT
+
 //----------------------------------------------------------------------------
 // #GarbageCollector
 //

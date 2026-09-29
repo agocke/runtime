@@ -120,6 +120,19 @@ public:
     bool IsLargeObject(Object *pObj);
 
     HRESULT GarbageCollect (int generation = -1, bool low_memory_p=false, int mode=collection_blocking);
+#ifdef FEATURE_NATIVEAOT
+    void GetGarbageCollectData(
+        int heap_index,
+        int generation,
+        size_t** collectionCount,
+        size_t** desiredAllocation,
+        ptrdiff_t** newAllocation);
+    uint64_t GetGarbageCollectMemoryOnePercent();
+    bool IsGarbageCollectStarted();
+    size_t GetBlockingCollectionCount();
+    bool IsBackgroundCollectionRunning();
+    void WaitForBackgroundCollection();
+#endif // FEATURE_NATIVEAOT
 
     ////
     // GC callback functions

@@ -17,6 +17,11 @@ HRESULT InitializeGCSelector()
     return InitializeDefaultGC();
 }
 
+bool GCHeapUtilities::IsStandaloneGC()
+{
+    return false;
+}
+
 void GCHeapUtilities::RecordEventStateChange(bool isPublicProvider, GCEventKeyword keywords, GCEventLevel level)
 {
     GCEventStatus::Set(isPublicProvider ? GCEventProvider_Default : GCEventProvider_Private, keywords, level);

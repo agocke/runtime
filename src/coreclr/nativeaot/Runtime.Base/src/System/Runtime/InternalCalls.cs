@@ -45,6 +45,46 @@ namespace System.Runtime
         [DllImport(RuntimeLibrary)]
         internal static extern void RhCollect(int generation, InternalGCCollectionMode mode, Interop.BOOL lowMemoryP = Interop.BOOL.FALSE);
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapGetNumberOfHeaps")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern int RhpGCHeapGetNumberOfHeaps();
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapGetCollectionFeatures")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern uint RhpGCHeapGetCollectionFeatures();
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapGetCollectionData")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapGetCollectionData(
+            int heapNumber,
+            int generation,
+            nuint** collectionCount,
+            nuint** desiredAllocation,
+            nint** newAllocation);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapGetMemoryOnePercent")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern ulong RhpGCHeapGetMemoryOnePercent();
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapIsGcStarted")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern uint RhpGCHeapIsGcStarted();
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapGetBlockingCollectionCount")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern nuint RhpGCHeapGetBlockingCollectionCount();
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapIsBackgroundRunning")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern uint RhpGCHeapIsBackgroundRunning();
+
+        // These calls need a fresh P/Invoke transition frame before native code can block or trigger GC.
+        [DllImport(RuntimeLibrary)]
+        internal static extern void RhpGCHeapWaitForBackground();
+
+        [DllImport(RuntimeLibrary)]
+        internal static extern nuint RhpGCHeapGarbageCollectGeneration(uint generation, int reason);
+
         //
         // internalcalls for System.Runtime.__Finalizer.
         //

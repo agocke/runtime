@@ -506,6 +506,24 @@
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.cs</Link>
     </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.DynamicTuning.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.DynamicTuning.cs</Link>
+    </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.GcEE.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.GcEE.cs</Link>
+    </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.Init.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.Init.cs</Link>
+    </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.Interface.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.Interface.cs</Link>
+    </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.PlanPhase.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.PlanPhase.cs</Link>
+    </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.Sweep.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.Sweep.cs</Link>
+    </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\__Finalizer.cs">
       <Link>Runtime.Base\src\System\Runtime\__Finalizer.cs</Link>
     </Compile>
