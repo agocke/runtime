@@ -684,6 +684,81 @@ void FireAllocationSampled(GC_ALLOC_FLAGS flags, size_t size, size_t samplingBud
 #endif
 }
 
+extern "C" void QCALLTYPE RhpGCHeapAllocNative(
+    MethodTable* pEEType,
+    size_t size,
+    uint32_t flags,
+    uintptr_t numElements,
+    uint32_t isSampled,
+    size_t samplingBudget,
+    uint32_t randomizedSamplingEnabled,
+    Object** pResult)
+{
+    Thread* pThread = ThreadStore::GetCurrentThread();
+
+    pThread->DeferTransitionFrame();
+    pThread->DisablePreemptiveMode();
+
+    ASSERT(!pThread->IsDoNotTriggerGcSet());
+
+    tls_pLastAllocationEEType = pEEType;
+    Object* pObject = GCHeapUtilities::GetGCHeap()->Alloc(
+        pThread->GetAllocContext(),
+        size,
+        (GC_ALLOC_FLAGS)flags);
+
+    // Keep initialization, sampling, accounting, and UOH publication cooperative in one leaf.
+    if (pObject != nullptr)
+    {
+        pObject->SetMethodTable(pEEType);
+        if (pEEType->HasComponentSize())
+        {
+            ASSERT(numElements == (uint32_t)numElements);
+            ((Array*)pObject)->SetNumComponents((uint32_t)numElements);
+        }
+
+        if (isSampled != 0)
+        {
+            FireAllocationSampled((GC_ALLOC_FLAGS)flags, size, samplingBudget, pObject);
+        }
+
+        pThread->GetEEAllocContext()->UpdateCombinedLimit(randomizedSamplingEnabled != 0);
+
+        if ((flags & GC_ALLOC_USER_OLD_HEAP) != 0)
+        {
+            GCHeapUtilities::GetGCHeap()->PublishObject((uint8_t*)pObject);
+        }
+    }
+
+    *pResult = pObject;
+    pThread->EnablePreemptiveMode();
+}
+
+extern "C" ee_alloc_context* F_CALL_CONV RhpGCHeapGetThreadEEAllocContext()
+{
+    return ThreadStore::GetCurrentThread()->GetEEAllocContext();
+}
+
+extern "C" size_t F_CALL_CONV RhpGCHeapGetLOHThreshold()
+{
+    return GCHeapUtilities::GetGCHeap()->GetLOHThreshold();
+}
+
+extern "C" uint32_t F_CALL_CONV RhpGCHeapIsRandomizedSamplingEnabled()
+{
+    return ee_alloc_context::IsRandomizedSamplingEnabled() ? 1 : 0;
+}
+
+extern "C" uint32_t F_CALL_CONV RhpGCHeapComputeGeometricRandom()
+{
+    return ee_alloc_context::ComputeGeometricRandom();
+}
+
+extern "C" uint32_t F_CALL_CONV RhpGCHeapIsThreadDoNotTriggerGc()
+{
+    return ThreadStore::GetCurrentThread()->IsDoNotTriggerGcSet() ? 1 : 0;
+}
+
 static Object* GcAllocInternal(MethodTable* pEEType, uint32_t uFlags, uintptr_t numElements, Thread* pThread)
 {
     ASSERT(!pThread->IsDoNotTriggerGcSet());

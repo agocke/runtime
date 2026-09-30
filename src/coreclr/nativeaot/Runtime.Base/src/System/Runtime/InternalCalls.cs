@@ -78,12 +78,43 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern uint RhpGCHeapIsBackgroundRunning();
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapGetThreadEEAllocContext")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern IntPtr RhpGCHeapGetThreadEEAllocContext();
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapGetLOHThreshold")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern nuint RhpGCHeapGetLOHThreshold();
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapIsRandomizedSamplingEnabled")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern uint RhpGCHeapIsRandomizedSamplingEnabled();
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapComputeGeometricRandom")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern uint RhpGCHeapComputeGeometricRandom();
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapIsThreadDoNotTriggerGc")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern uint RhpGCHeapIsThreadDoNotTriggerGc();
+
         // These calls need a fresh P/Invoke transition frame before native code can block or trigger GC.
         [DllImport(RuntimeLibrary)]
         internal static extern void RhpGCHeapWaitForBackground();
 
         [DllImport(RuntimeLibrary)]
         internal static extern nuint RhpGCHeapGarbageCollectGeneration(uint generation, int reason);
+
+        [DllImport(RuntimeLibrary)]
+        internal static extern unsafe void RhpGCHeapAllocNative(
+            MethodTable* pEEType,
+            nuint size,
+            uint flags,
+            nuint numElements,
+            uint isSampled,
+            nuint samplingBudget,
+            uint randomizedSamplingEnabled,
+            void* pResult);
 
         //
         // internalcalls for System.Runtime.__Finalizer.

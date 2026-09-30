@@ -79,36 +79,14 @@ NESTED_ENTRY RhpNewObject, _TEXT, NoHandler
 
         PUSH_COOP_PINVOKE_FRAME rcx
 
-        // RCX: transition frame
-
         // Preserve the MethodTable in RBX
         mov         rbx, rdi
 
-        xor         edx, edx    // numElements
-
-        // Call the rest of the allocation helper.
-        // void* RhpGcAlloc(MethodTable *pEEType, uint32_t uFlags, intptr_t numElements, void * pTransitionFrame)
-        call        C_FUNC(RhpGcAlloc)
-
-        test        rax, rax
-        jz          LOCAL_LABEL(NewOutOfMemory)
-
-        .cfi_remember_state
+        // The managed slow entry owns the allocation and receives the original flags in ESI.
+        mov         rax, rbx
         POP_COOP_PINVOKE_FRAME
-        ret
-
-        .cfi_restore_state
-        .cfi_def_cfa_offset 96          // workaround cfi_restore_state bug
-LOCAL_LABEL(NewOutOfMemory):
-        // This is the OOM failure path. We're going to tail-call to a managed helper that will throw
-        // an out of memory exception that the caller of this allocator understands.
-
-        mov         rdi, rbx            // MethodTable pointer
-        xor         esi, esi            // Indicate that we should throw OOM.
-
-        POP_COOP_PINVOKE_FRAME
-
-        jmp         EXTERNAL_C_FUNC(RhExceptionHandling_FailedAllocation)
+        mov         rdi, rax
+        jmp         EXTERNAL_C_FUNC(RhNewObjectSlow)
 
 NESTED_END RhpNewObject, _TEXT
 
@@ -256,44 +234,16 @@ LEAF_END RhpNewPtrArrayFast, _TEXT
 
 NESTED_ENTRY RhpNewVariableSizeObject, _TEXT, NoHandler
 
-        // rdi == MethodTable
-        // rsi == element count
-
         PUSH_COOP_PINVOKE_FRAME rcx
-
-        // rcx: transition frame
 
         // Preserve the MethodTable in RBX
         mov         rbx, rdi
 
-        mov         rdx, rsi        // numElements
-
-        // passing MethodTable in rdi
-        xor         rsi, rsi        // uFlags
-        // passing pTransitionFrame in rcx
-
-        // Call the rest of the allocation helper.
-        // void* RhpGcAlloc(MethodTable *pEEType, uint32_t uFlags, intptr_t numElements, void * pTransitionFrame)
-        call        C_FUNC(RhpGcAlloc)
-
-        test        rax, rax
-        jz          LOCAL_LABEL(RhpNewVariableSizeObject_OutOfMemory)
-
-        .cfi_remember_state
+        // Preserve the MethodTable across frame removal. RSI already contains numElements.
+        mov         rax, rbx
         POP_COOP_PINVOKE_FRAME
-        ret
-
-        .cfi_restore_state
-        .cfi_def_cfa_offset 96          // workaround cfi_restore_state bug
-LOCAL_LABEL(RhpNewVariableSizeObject_OutOfMemory):
-        // This is the OOM failure path. We're going to tail-call to a managed helper that will throw
-        // an out of memory exception that the caller of this allocator understands.
-
-        mov         rdi, rbx            // MethodTable pointer
-        xor         esi, esi            // Indicate that we should throw OOM.
-
-        POP_COOP_PINVOKE_FRAME
-
-        jmp         EXTERNAL_C_FUNC(RhExceptionHandling_FailedAllocation)
+        mov         rdi, rax
+        xor         edx, edx            // flags
+        jmp         EXTERNAL_C_FUNC(RhNewVariableSizeObjectSlow)
 
 NESTED_END RhpNewVariableSizeObject, _TEXT
