@@ -10,6 +10,47 @@ namespace WKS {
 #endif // SERVER_GC
 
 #ifdef FEATURE_NATIVEAOT
+struct gc_heap_dynamic_data_init_generation
+{
+    static_data** sdata;
+    size_t* min_size;
+    size_t* gc_clock;
+    uint64_t* time_clock;
+    uint64_t* previous_time_clock;
+    size_t* current_size;
+    size_t* promoted_size;
+    size_t* collection_count;
+    ptrdiff_t* new_allocation;
+    ptrdiff_t* gc_new_allocation;
+    size_t* desired_allocation;
+    size_t* fragmentation;
+};
+
+struct gc_heap_dynamic_data_init_snapshot
+{
+    gc_heap_dynamic_data_init_generation* generations;
+    static_data* static_data_table;
+    size_t static_data_size;
+    int total_generation_count;
+    int latency_level_count;
+    int latency_level;
+    int latency_level_first;
+    int heap_index;
+    int number_of_heaps;
+    int64_t* now_raw_timestamp;
+    double* qpf_us;
+    uint64_t* process_start_time;
+    size_t* smoothed_desired_total;
+    uint64_t* last_suspended_end_time;
+    uint64_t* start_raw_timestamp;
+    size_t* last_gc_end_time_us;
+};
+
+extern "C" void F_CALL_CONV RhpGCHeapInitializeDynamicData(
+    gc_heap_dynamic_data_init_snapshot* snapshot);
+#endif // FEATURE_NATIVEAOT
+
+#ifdef FEATURE_NATIVEAOT
 extern "C" size_t F_CALL_CONV RhpGCHeapGetTotalHeapSize(
     uint8_t** heap_source,
     int32_t heap_count,
@@ -2223,6 +2264,7 @@ void gc_heap::bgc_tuning::record_and_adjust_bgc_end()
 #endif //BGC_SERVO_TUNING
 #endif //BACKGROUND_GC
 
+#ifndef FEATURE_NATIVEAOT
 void gc_heap::set_static_data()
 {
     static_data* pause_mode_sdata = static_data_table[latency_level];
@@ -2240,6 +2282,7 @@ void gc_heap::set_static_data()
             sdata->fragmentation_limit, (int)(sdata->fragmentation_burden_limit * 100)));
     }
 }
+#endif // FEATURE_NATIVEAOT
 
 // Initialize the values that are not const.
 void gc_heap::init_static_data()
@@ -2344,6 +2387,75 @@ void gc_heap::init_static_data()
 
 bool gc_heap::init_dynamic_data()
 {
+#ifdef FEATURE_NATIVEAOT
+    int64_t now_raw_ts = minipal_hires_ticks ();
+    gc_heap_dynamic_data_init_generation generations[total_generation_count] = {};
+
+    for (int i = 0; i < total_generation_count; i++)
+    {
+        dynamic_data* dd = dynamic_data_of (i);
+        generations[i].sdata = &dd->sdata;
+        generations[i].min_size = &dd->min_size;
+        generations[i].gc_clock = &dd->gc_clock;
+        generations[i].time_clock = &dd->time_clock;
+        generations[i].previous_time_clock = &dd->previous_time_clock;
+        generations[i].current_size = &dd->current_size;
+        generations[i].promoted_size = &dd->promoted_size;
+        generations[i].collection_count = &dd->collection_count;
+        generations[i].new_allocation = &dd->new_allocation;
+        generations[i].gc_new_allocation = &dd->gc_new_allocation;
+        generations[i].desired_allocation = &dd->desired_allocation;
+        generations[i].fragmentation = &dd->fragmentation;
+    }
+
+    gc_heap_dynamic_data_init_snapshot snapshot = {};
+    snapshot.generations = generations;
+    snapshot.static_data_table = &static_data_table[0][0];
+    snapshot.static_data_size = sizeof (static_data);
+    snapshot.total_generation_count = total_generation_count;
+    snapshot.latency_level_count = latency_level_last - latency_level_first + 1;
+    snapshot.latency_level = latency_level;
+    snapshot.latency_level_first = latency_level_first;
+#ifdef MULTIPLE_HEAPS
+    snapshot.heap_index = heap_number;
+    snapshot.number_of_heaps = n_heaps;
+#else // MULTIPLE_HEAPS
+    snapshot.heap_index = 0;
+    snapshot.number_of_heaps = 1;
+#endif // MULTIPLE_HEAPS
+    snapshot.now_raw_timestamp = &now_raw_ts;
+    snapshot.qpf_us = &qpf_us;
+    snapshot.process_start_time = &process_start_time;
+    snapshot.smoothed_desired_total = smoothed_desired_total;
+#ifdef DYNAMIC_HEAP_COUNT
+    snapshot.last_suspended_end_time = &last_suspended_end_time;
+#endif // DYNAMIC_HEAP_COUNT
+#ifdef HEAP_BALANCE_INSTRUMENTATION
+    snapshot.start_raw_timestamp = &start_raw_ts;
+    snapshot.last_gc_end_time_us = &last_gc_end_time_us;
+#endif // HEAP_BALANCE_INSTRUMENTATION
+
+    RhpGCHeapInitializeDynamicData (&snapshot);
+
+    for (int i = 0; i < total_generation_count; i++)
+    {
+        dynamic_data* dd = dynamic_data_of (i);
+        static_data* sdata = dd->sdata;
+        dprintf (GTC_LOG, ("PM: %d, gen%d:  min: %zd, max: %zd, fr_l: %zd, fr_b: %d%%",
+            settings.pause_mode, i,
+            dd->min_size, dd_max_size (dd),
+            sdata->fragmentation_limit, (int)(sdata->fragmentation_burden_limit * 100)));
+    }
+
+#ifdef HEAP_BALANCE_INSTRUMENTATION
+    if (snapshot.heap_index == 0)
+    {
+        dprintf (HEAP_BALANCE_LOG, ("qpf=%zd, start: %zd(%d)", qpf, start_raw_ts, *snapshot.process_start_time));
+    }
+#endif // HEAP_BALANCE_INSTRUMENTATION
+
+    return true;
+#else // FEATURE_NATIVEAOT
     int64_t now_raw_ts = minipal_hires_ticks ();
 #ifdef HEAP_BALANCE_INSTRUMENTATION
     start_raw_ts = now_raw_ts;
@@ -2381,6 +2493,7 @@ bool gc_heap::init_dynamic_data()
     }
 
     return true;
+#endif // FEATURE_NATIVEAOT
 }
 
 float gc_heap::surv_to_growth (float cst, float limit, float max_limit)

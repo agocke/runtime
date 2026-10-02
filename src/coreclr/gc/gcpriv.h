@@ -3180,7 +3180,9 @@ private:
 
     PER_HEAP_ISOLATED_METHOD size_t get_gen0_min_size();
 
+#ifndef FEATURE_NATIVEAOT
     PER_HEAP_METHOD void set_static_data();
+#endif // FEATURE_NATIVEAOT
 
     PER_HEAP_ISOLATED_METHOD void init_static_data();
 

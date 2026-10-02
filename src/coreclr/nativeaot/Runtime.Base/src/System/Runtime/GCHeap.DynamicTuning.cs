@@ -10,6 +10,50 @@ namespace System.Runtime
 {
     internal static partial class RuntimeExports
     {
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct NativeStaticData
+        {
+            internal nuint MinSize;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal unsafe struct DynamicDataInitGeneration
+        {
+            internal NativeStaticData** StaticData;
+            internal nuint* MinSize;
+            internal nuint* GcClock;
+            internal ulong* TimeClock;
+            internal ulong* PreviousTimeClock;
+            internal nuint* CurrentSize;
+            internal nuint* PromotedSize;
+            internal nuint* CollectionCount;
+            internal nint* NewAllocation;
+            internal nint* GcNewAllocation;
+            internal nuint* DesiredAllocation;
+            internal nuint* Fragmentation;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal unsafe struct DynamicDataInitSnapshot
+        {
+            internal DynamicDataInitGeneration* Generations;
+            internal NativeStaticData* StaticDataTable;
+            internal nuint StaticDataSize;
+            internal int TotalGenerationCount;
+            internal int LatencyLevelCount;
+            internal int LatencyLevel;
+            internal int LatencyLevelFirst;
+            internal int HeapNumber;
+            internal int NumberOfHeaps;
+            internal long* NowRawTimestamp;
+            internal double* QpfUs;
+            internal ulong* ProcessStartTime;
+            internal nuint* SmoothedDesiredTotal;
+            internal ulong* LastSuspendedEndTime;
+            internal ulong* StartRawTimestamp;
+            internal nuint* LastGcEndTimeUs;
+        }
+
         private const int GcOhSoh = 0;
 
         private const int GcOhLoh = 1;
@@ -17,6 +61,73 @@ namespace System.Runtime
         private const int GcOhPoh = 2;
 
         private const int GcOhUnknown = -1;
+
+        [RuntimeExport("RhpGCHeapInitializeDynamicData")]
+        internal static unsafe void RhpGCHeapInitializeDynamicData(DynamicDataInitSnapshot* snapshot)
+        {
+            Debug.Assert(snapshot is not null);
+            Debug.Assert(snapshot->Generations is not null);
+            Debug.Assert(snapshot->StaticDataTable is not null);
+            Debug.Assert(snapshot->NowRawTimestamp is not null);
+            Debug.Assert(snapshot->QpfUs is not null);
+            Debug.Assert(snapshot->ProcessStartTime is not null);
+            Debug.Assert(snapshot->SmoothedDesiredTotal is not null);
+
+            long nowRawTimestamp = *snapshot->NowRawTimestamp;
+            if (snapshot->StartRawTimestamp is not null)
+            {
+                *snapshot->StartRawTimestamp = unchecked((ulong)nowRawTimestamp);
+            }
+
+            ulong now = (ulong)((double)nowRawTimestamp * *snapshot->QpfUs);
+            int latencyLevelIndex = snapshot->LatencyLevel - snapshot->LatencyLevelFirst;
+            Debug.Assert((uint)latencyLevelIndex < (uint)snapshot->LatencyLevelCount);
+
+            nint staticDataSize = (nint)snapshot->StaticDataSize;
+            NativeStaticData* pauseModeStaticData = (NativeStaticData*)((byte*)snapshot->StaticDataTable +
+                (nint)latencyLevelIndex * snapshot->TotalGenerationCount * staticDataSize);
+
+            for (int i = 0; i < snapshot->TotalGenerationCount; i++)
+            {
+                DynamicDataInitGeneration* generation = &snapshot->Generations[i];
+                NativeStaticData* staticData = (NativeStaticData*)((byte*)pauseModeStaticData + (nint)i * staticDataSize);
+                *generation->StaticData = staticData;
+                *generation->MinSize = staticData->MinSize;
+            }
+
+            if (snapshot->HeapNumber == 0)
+            {
+                *snapshot->ProcessStartTime = now;
+                *snapshot->SmoothedDesiredTotal = unchecked(
+                    snapshot->Generations[0].MinSize[0] * (nuint)snapshot->NumberOfHeaps);
+
+                if (snapshot->LastSuspendedEndTime is not null)
+                {
+                    *snapshot->LastSuspendedEndTime = now;
+                }
+
+                if (snapshot->LastGcEndTimeUs is not null)
+                {
+                    *snapshot->LastGcEndTimeUs = unchecked((nuint)now);
+                }
+            }
+
+            for (int i = 0; i < snapshot->TotalGenerationCount; i++)
+            {
+                DynamicDataInitGeneration* generation = &snapshot->Generations[i];
+                *generation->GcClock = 0;
+                *generation->TimeClock = now;
+                *generation->PreviousTimeClock = now;
+                *generation->CurrentSize = 0;
+                *generation->PromotedSize = 0;
+                *generation->CollectionCount = 0;
+                nint newAllocation = unchecked((nint)(*generation->MinSize));
+                *generation->NewAllocation = newAllocation;
+                *generation->GcNewAllocation = newAllocation;
+                *generation->DesiredAllocation = unchecked((nuint)newAllocation);
+                *generation->Fragmentation = 0;
+            }
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe int HeapSegmentOh(HeapSegmentPrefix* segment)
