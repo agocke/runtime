@@ -14,6 +14,7 @@ namespace System.Runtime
         internal struct NativeStaticData
         {
             internal nuint MinSize;
+            internal nuint MaxSize;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -52,6 +53,54 @@ namespace System.Runtime
             internal ulong* LastSuspendedEndTime;
             internal ulong* StartRawTimestamp;
             internal nuint* LastGcEndTimeUs;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal unsafe struct StaticDataInitSnapshot
+        {
+            internal nuint Gen0SizeConfig;
+            internal nuint Gen0MaxSizeConfig;
+            internal nuint Gen1MaxSizeConfig;
+            internal nuint Gen0CacheSize;
+            internal nuint TrueCacheSize;
+            internal nuint Gen0CacheSizeForLog;
+            internal nuint TrueCacheSizeForLog;
+            internal ulong TotalPhysicalMemory;
+            internal nuint SohSegmentSize;
+            internal nuint MinSegmentSizeShift;
+            internal nuint AlignmentMask;
+            internal int NumberOfHeaps;
+            internal int IsGen0ConfigInvalid;
+            internal int IsServerGc;
+            internal int MultipleHeaps;
+            internal int UseConcurrentGc;
+            internal int IsHost64Bit;
+            internal int DynamicAdaptationToApplicationSizes;
+            internal int StressRegions;
+            internal int HeapHardLimit;
+            internal nuint* LlcSize;
+            internal nuint* Gen0MinBudgetFromConfig;
+            internal nuint* Gen0MaxBudgetFromConfig;
+            internal nuint* DynamicMinGen0NewAllocation;
+            internal nuint* DynamicMaxGen0NewAllocation;
+            internal nuint StaticDataSize;
+            internal int TotalGenerationCount;
+            internal int LatencyLevelFirst;
+            internal int LatencyLevelLast;
+            internal NativeStaticData* StaticDataTable;
+            internal nuint Gen0MinSize;
+            internal nuint Gen0MaxSize;
+            internal nuint Gen1MaxSize;
+            internal nuint Gen0SizeBeforeMemoryLimit;
+            internal nuint Gen0SizeAcrossHeapsForLog;
+            internal ulong PhysicalMemorySixthForLog;
+            internal nuint Gen0MinSizeBeforeSegmentLimit;
+            internal nuint Gen0MinSizeSegmentLimit;
+            internal nuint Gen0MaxSizeBeforeSegmentLimit;
+            internal nuint Gen0MaxSizeSegmentLimit;
+            internal nuint Gen1MaxSizeBeforeSegmentLimit;
+            internal nuint Gen1MaxSizeSegmentLimit;
+            internal int LogGen0MinSegmentLimit;
         }
 
         private const int GcOhSoh = 0;
@@ -126,6 +175,181 @@ namespace System.Runtime
                 *generation->GcNewAllocation = newAllocation;
                 *generation->DesiredAllocation = unchecked((nuint)newAllocation);
                 *generation->Fragmentation = 0;
+            }
+        }
+
+        [RuntimeExport("RhpGCHeapInitializeStaticData")]
+        internal static unsafe void RhpGCHeapInitializeStaticData(StaticDataInitSnapshot* snapshot)
+        {
+            Debug.Assert(snapshot is not null);
+            Debug.Assert(snapshot->LlcSize is not null);
+            Debug.Assert(snapshot->StaticDataTable is not null);
+
+            nuint gen0MinSize = snapshot->Gen0SizeConfig;
+            if (snapshot->IsGen0ConfigInvalid != 0)
+            {
+                nuint trueSize;
+                nuint gen0Size;
+                if (snapshot->IsServerGc != 0)
+                {
+                    gen0Size = Max(snapshot->Gen0CacheSize, (nuint)(256 * 1024));
+                    trueSize = Max(snapshot->TrueCacheSize, (nuint)(256 * 1024));
+                }
+                else
+                {
+                    trueSize = snapshot->TrueCacheSize;
+                    gen0Size = Max(unchecked(trueSize * (nuint)4 / 5), (nuint)(256 * 1024));
+                    trueSize = Max(trueSize, (nuint)(256 * 1024));
+                }
+
+                *snapshot->LlcSize = trueSize;
+
+                if (snapshot->DynamicAdaptationToApplicationSizes != 0)
+                {
+                    gen0Size = Min(gen0Size, (nuint)(4 * 1024 * 1024));
+                }
+
+                snapshot->Gen0SizeBeforeMemoryLimit = gen0Size;
+                snapshot->Gen0SizeAcrossHeapsForLog = unchecked(gen0Size * (nuint)snapshot->NumberOfHeaps);
+                snapshot->PhysicalMemorySixthForLog = snapshot->TotalPhysicalMemory / 6;
+
+                while ((ulong)unchecked(gen0Size * (nuint)snapshot->NumberOfHeaps) >
+                    snapshot->TotalPhysicalMemory / 6)
+                {
+                    gen0Size /= 2;
+                    if (gen0Size <= trueSize)
+                    {
+                        gen0Size = trueSize;
+                        break;
+                    }
+                }
+
+                gen0MinSize = gen0Size;
+            }
+            else if (snapshot->Gen0MinBudgetFromConfig is not null)
+            {
+                *snapshot->Gen0MinBudgetFromConfig = gen0MinSize;
+            }
+
+            nuint segmentSize = snapshot->SohSegmentSize;
+            Debug.Assert(segmentSize != 0);
+
+            if (gen0MinSize >= (segmentSize / 2))
+            {
+                gen0MinSize = segmentSize / 2;
+            }
+
+            if (snapshot->IsGen0ConfigInvalid != 0)
+            {
+                if (snapshot->HeapHardLimit != 0)
+                {
+                    nuint segmentLimit = segmentSize / 8;
+                    if (gen0MinSize >= segmentLimit)
+                    {
+                        snapshot->Gen0MinSizeBeforeSegmentLimit = gen0MinSize;
+                        snapshot->Gen0MinSizeSegmentLimit = segmentLimit;
+                        snapshot->LogGen0MinSegmentLimit = 1;
+                        gen0MinSize = segmentLimit;
+                    }
+                }
+
+                gen0MinSize = unchecked(gen0MinSize / 8 * 5);
+            }
+
+            if (snapshot->StressRegions != 0)
+            {
+                gen0MinSize = unchecked(((nuint)1 << (int)snapshot->MinSegmentSizeShift) * 3);
+            }
+
+            gen0MinSize = Align(gen0MinSize, snapshot->AlignmentMask);
+
+            nuint gen0MaxSize;
+            if (snapshot->Gen0MaxSizeConfig != 0)
+            {
+                gen0MaxSize = snapshot->Gen0MaxSizeConfig;
+                if (snapshot->Gen0MaxBudgetFromConfig is not null)
+                {
+                    *snapshot->Gen0MaxBudgetFromConfig = gen0MaxSize;
+                }
+            }
+            else
+            {
+                if (snapshot->MultipleHeaps != 0)
+                {
+                    gen0MaxSize = Max(
+                        (nuint)(6 * 1024 * 1024),
+                        Min(Align(segmentSize / 2, snapshot->AlignmentMask), (nuint)(200 * 1024 * 1024)));
+                }
+                else if (snapshot->UseConcurrentGc != 0)
+                {
+                    gen0MaxSize = (nuint)(6 * 1024 * 1024);
+                }
+                else
+                {
+                    gen0MaxSize = Max(
+                        (nuint)(6 * 1024 * 1024),
+                        Min(Align(segmentSize / 2, snapshot->AlignmentMask), (nuint)(200 * 1024 * 1024)));
+                }
+
+                gen0MaxSize = Max(gen0MinSize, gen0MaxSize);
+
+                if (snapshot->HeapHardLimit != 0)
+                {
+                    snapshot->Gen0MaxSizeBeforeSegmentLimit = gen0MaxSize;
+                    snapshot->Gen0MaxSizeSegmentLimit = segmentSize / 4;
+                    gen0MaxSize = Min(gen0MaxSize, snapshot->Gen0MaxSizeSegmentLimit);
+                }
+            }
+
+            gen0MaxSize = Align(gen0MaxSize, snapshot->AlignmentMask);
+            gen0MinSize = Min(gen0MinSize, gen0MaxSize);
+
+            nuint gen1MaxSize = snapshot->MultipleHeaps != 0 ?
+                Max((nuint)(6 * 1024 * 1024), Align(segmentSize / 2, snapshot->AlignmentMask)) :
+                snapshot->UseConcurrentGc != 0 ?
+                    (nuint)(6 * 1024 * 1024) :
+                    Max((nuint)(6 * 1024 * 1024), Align(segmentSize / 2, snapshot->AlignmentMask));
+
+            if ((snapshot->IsHost64Bit == 0) && (snapshot->HeapHardLimit != 0))
+            {
+                snapshot->Gen1MaxSizeBeforeSegmentLimit = gen1MaxSize;
+                snapshot->Gen1MaxSizeSegmentLimit = segmentSize / 2;
+                gen1MaxSize = Min(gen1MaxSize, snapshot->Gen1MaxSizeSegmentLimit);
+            }
+
+            if (snapshot->Gen1MaxSizeConfig != 0)
+            {
+                gen1MaxSize = Min(gen1MaxSize, snapshot->Gen1MaxSizeConfig);
+            }
+
+            gen1MaxSize = Align(gen1MaxSize, snapshot->AlignmentMask);
+
+            snapshot->Gen0MinSize = gen0MinSize;
+            snapshot->Gen0MaxSize = gen0MaxSize;
+            snapshot->Gen1MaxSize = gen1MaxSize;
+
+            int latencyLevelCount = snapshot->LatencyLevelLast - snapshot->LatencyLevelFirst + 1;
+            for (int i = 0; i < latencyLevelCount; i++)
+            {
+                nuint dataIndex = unchecked((nuint)i * (nuint)snapshot->TotalGenerationCount);
+                byte* staticData = (byte*)snapshot->StaticDataTable +
+                    (nint)unchecked(dataIndex * snapshot->StaticDataSize);
+                NativeStaticData* gen0Data = (NativeStaticData*)staticData;
+                NativeStaticData* gen1Data = (NativeStaticData*)(staticData + (nint)snapshot->StaticDataSize);
+                gen0Data->MinSize = gen0MinSize;
+                gen0Data->MaxSize = gen0MaxSize;
+                gen1Data->MaxSize = gen1MaxSize;
+            }
+
+            if (snapshot->DynamicAdaptationToApplicationSizes != 0)
+            {
+                Debug.Assert(snapshot->DynamicMinGen0NewAllocation is not null);
+                Debug.Assert(snapshot->DynamicMaxGen0NewAllocation is not null);
+                *snapshot->DynamicMinGen0NewAllocation = gen0MinSize;
+                if (snapshot->Gen0MaxSizeConfig != 0)
+                {
+                    *snapshot->DynamicMaxGen0NewAllocation = gen0MaxSize;
+                }
             }
         }
 
@@ -1111,6 +1335,18 @@ namespace System.Runtime
             }
 
             return maxLimit;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static nuint Min(nuint left, nuint right)
+        {
+            return left < right ? left : right;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static nuint Max(nuint left, nuint right)
+        {
+            return left > right ? left : right;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

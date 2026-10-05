@@ -46,8 +46,58 @@ struct gc_heap_dynamic_data_init_snapshot
     size_t* last_gc_end_time_us;
 };
 
+struct gc_heap_static_data_init_snapshot
+{
+    size_t gen0_size_config;
+    size_t gen0_max_size_config;
+    size_t gen1_max_size_config;
+    size_t gen0_cache_size;
+    size_t true_cache_size;
+    size_t gen0_cache_size_for_log;
+    size_t true_cache_size_for_log;
+    uint64_t total_physical_mem;
+    size_t soh_segment_size;
+    size_t min_segment_size_shr;
+    size_t alignment_mask;
+    int32_t number_of_heaps;
+    int32_t is_gen0_config_invalid;
+    int32_t is_server_gc;
+    int32_t multiple_heaps;
+    int32_t use_concurrent_gc;
+    int32_t is_host_64bit;
+    int32_t dynamic_adaptation_to_application_sizes;
+    int32_t stress_regions;
+    int32_t heap_hard_limit;
+    volatile size_t* llc_size;
+    size_t* gen0_min_budget_from_config;
+    size_t* gen0_max_budget_from_config;
+    size_t* dynamic_min_gen0_new_allocation;
+    size_t* dynamic_max_gen0_new_allocation;
+    size_t static_data_size;
+    int32_t total_generation_count;
+    int32_t latency_level_first;
+    int32_t latency_level_last;
+    static_data* static_data_table;
+    size_t gen0_min_size;
+    size_t gen0_max_size;
+    size_t gen1_max_size;
+    size_t gen0_size_before_memory_limit;
+    size_t gen0_size_across_heaps_for_log;
+    uint64_t physical_memory_sixth_for_log;
+    size_t gen0_min_size_before_segment_limit;
+    size_t gen0_min_size_segment_limit;
+    size_t gen0_max_size_before_segment_limit;
+    size_t gen0_max_size_segment_limit;
+    size_t gen1_max_size_before_segment_limit;
+    size_t gen1_max_size_segment_limit;
+    int32_t log_gen0_min_segment_limit;
+};
+
 extern "C" void F_CALL_CONV RhpGCHeapInitializeDynamicData(
     gc_heap_dynamic_data_init_snapshot* snapshot);
+
+extern "C" void F_CALL_CONV RhpGCHeapInitializeStaticData(
+    gc_heap_static_data_init_snapshot* snapshot);
 #endif // FEATURE_NATIVEAOT
 
 #ifdef FEATURE_NATIVEAOT
@@ -315,6 +365,8 @@ static_assert(offsetof(dynamic_data, surv) + sizeof(float) <= sizeof(dynamic_dat
 static_assert(offsetof(dynamic_data, fragmentation) % alignof(size_t) == 0);
 static_assert(offsetof(dynamic_data, fragmentation) + sizeof(size_t) <= sizeof(dynamic_data));
 static_assert(sizeof(static_data) % alignof(static_data) == 0);
+static_assert(offsetof(static_data, min_size) == 0);
+static_assert(offsetof(static_data, max_size) == sizeof(size_t));
 static_assert(offsetof(static_data, max_size) % alignof(size_t) == 0);
 static_assert(offsetof(static_data, max_size) + sizeof(size_t) <= sizeof(static_data));
 static_assert(offsetof(static_data, limit) % alignof(float) == 0);
@@ -2287,6 +2339,114 @@ void gc_heap::set_static_data()
 // Initialize the values that are not const.
 void gc_heap::init_static_data()
 {
+#ifdef FEATURE_NATIVEAOT
+    gc_heap_static_data_init_snapshot snapshot = {};
+    snapshot.gen0_size_config = (size_t)GCConfig::GetGen0Size();
+    snapshot.is_gen0_config_invalid = ((snapshot.gen0_size_config == 0) ||
+        !g_theGCHeap->IsValidGen0MaxSize(snapshot.gen0_size_config));
+    snapshot.total_physical_mem = gc_heap::total_physical_mem;
+    snapshot.soh_segment_size = gc_heap::soh_segment_size;
+    snapshot.min_segment_size_shr = gc_heap::min_segment_size_shr;
+    snapshot.alignment_mask = ALIGNCONST;
+    snapshot.heap_hard_limit = gc_heap::heap_hard_limit != 0;
+    snapshot.llc_size = &gc_heap::llc_size;
+    snapshot.static_data_size = sizeof(static_data);
+    snapshot.total_generation_count = total_generation_count;
+    snapshot.latency_level_first = latency_level_first;
+    snapshot.latency_level_last = latency_level_last;
+    snapshot.static_data_table = &static_data_table[0][0];
+
+#ifdef SERVER_GC
+    snapshot.is_server_gc = 1;
+    snapshot.number_of_heaps = gc_heap::n_heaps;
+#else // SERVER_GC
+    snapshot.number_of_heaps = 1;
+#endif // SERVER_GC
+
+#ifdef MULTIPLE_HEAPS
+    snapshot.multiple_heaps = 1;
+#endif // MULTIPLE_HEAPS
+
+#if !defined(MULTIPLE_HEAPS) && defined(BACKGROUND_GC)
+    snapshot.use_concurrent_gc = gc_can_use_concurrent ? 1 : 0;
+#endif // !MULTIPLE_HEAPS && BACKGROUND_GC
+
+#ifdef HOST_64BIT
+    snapshot.is_host_64bit = 1;
+#endif // HOST_64BIT
+
+#ifdef DYNAMIC_HEAP_COUNT
+    if (gc_heap::dynamic_adaptation_mode == dynamic_adaptation_to_application_sizes)
+    {
+        snapshot.dynamic_adaptation_to_application_sizes = 1;
+        snapshot.dynamic_min_gen0_new_allocation = &gc_heap::dynamic_heap_count_data.min_gen0_new_allocation;
+        snapshot.dynamic_max_gen0_new_allocation = &gc_heap::dynamic_heap_count_data.max_gen0_new_allocation;
+    }
+#endif // DYNAMIC_HEAP_COUNT
+
+#ifdef STRESS_REGIONS
+    snapshot.stress_regions = 1;
+#endif // STRESS_REGIONS
+
+#ifdef FEATURE_EVENT_TRACE
+    snapshot.gen0_min_budget_from_config = &gc_heap::gen0_min_budget_from_config;
+    snapshot.gen0_max_budget_from_config = &gc_heap::gen0_max_budget_from_config;
+#endif // FEATURE_EVENT_TRACE
+
+    if (snapshot.is_gen0_config_invalid)
+    {
+#ifdef SERVER_GC
+        snapshot.gen0_cache_size = GCToOSInterface::GetCacheSizePerLogicalCpu(FALSE);
+        snapshot.true_cache_size = GCToOSInterface::GetCacheSizePerLogicalCpu(TRUE);
+        snapshot.gen0_cache_size_for_log = GCToOSInterface::GetCacheSizePerLogicalCpu(FALSE);
+        snapshot.true_cache_size_for_log = GCToOSInterface::GetCacheSizePerLogicalCpu(TRUE);
+#else // SERVER_GC
+        snapshot.true_cache_size = GCToOSInterface::GetCacheSizePerLogicalCpu(TRUE);
+#endif // SERVER_GC
+    }
+
+    snapshot.gen0_max_size_config = (size_t)GCConfig::GetGCGen0MaxBudget();
+    snapshot.gen1_max_size_config = (size_t)GCConfig::GetGCGen1MaxBudget();
+
+    RhpGCHeapInitializeStaticData(&snapshot);
+
+    if (snapshot.is_gen0_config_invalid)
+    {
+#ifdef SERVER_GC
+        dprintf (1, ("cache: %zd-%zd", snapshot.gen0_cache_size_for_log, snapshot.true_cache_size_for_log));
+#endif // SERVER_GC
+
+        dprintf (1, ("gen0size: %zu * %d = %zu, physical mem: %" PRIu64 " / 6 = %" PRIu64,
+            snapshot.gen0_size_before_memory_limit, snapshot.number_of_heaps,
+            snapshot.gen0_size_across_heaps_for_log, snapshot.total_physical_mem,
+            snapshot.physical_memory_sixth_for_log));
+
+        if (snapshot.log_gen0_min_segment_limit)
+        {
+            dprintf (1, ("gen0 limited by seg size %zd->%zd",
+                snapshot.gen0_min_size_before_segment_limit, snapshot.gen0_min_size_segment_limit));
+        }
+    }
+
+    if ((snapshot.gen0_max_size_config == 0) && snapshot.heap_hard_limit)
+    {
+        dprintf (GTC_LOG, ("limit gen0 max %zd->%zd",
+            snapshot.gen0_max_size_before_segment_limit, snapshot.gen0_max_size_segment_limit));
+    }
+
+    GCConfig::SetGCGen0MaxBudget(snapshot.gen0_max_size);
+
+#ifndef HOST_64BIT
+    if (snapshot.heap_hard_limit)
+    {
+        dprintf (GTC_LOG, ("limit gen1 max %zd->%zd",
+            snapshot.gen1_max_size_before_segment_limit, snapshot.gen1_max_size_segment_limit));
+    }
+#endif //!HOST_64BIT
+
+    dprintf (GTC_LOG, ("gen0 min: %zd, max: %zd, gen1 max: %zd",
+        snapshot.gen0_min_size, snapshot.gen0_max_size, snapshot.gen1_max_size));
+#else // FEATURE_NATIVEAOT
     size_t gen0_min_size = get_gen0_min_size();
 
     size_t gen0_max_size = 0;
@@ -2383,6 +2543,7 @@ void gc_heap::init_static_data()
         }
     }
 #endif //DYNAMIC_HEAP_COUNT
+#endif // FEATURE_NATIVEAOT
 }
 
 bool gc_heap::init_dynamic_data()

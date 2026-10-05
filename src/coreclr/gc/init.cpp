@@ -1217,6 +1217,7 @@ void gc_heap::init_records()
 #endif // _DEBUG && VERIFY_HEAP
 }
 
+#ifndef FEATURE_NATIVEAOT
 size_t gc_heap::get_gen0_min_size()
 {
     size_t gen0size = static_cast<size_t>(GCConfig::GetGen0Size());
@@ -1310,6 +1311,7 @@ size_t gc_heap::get_gen0_min_size()
 
     return gen0size;
 }
+#endif // !FEATURE_NATIVEAOT
 
 #ifndef HOST_64BIT
 // Max size of heap hard limit (2^31) to be able to be aligned and rounded up on power of 2 and not overflow
