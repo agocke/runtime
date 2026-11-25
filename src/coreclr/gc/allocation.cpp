@@ -8,11 +8,40 @@ static_assert(NUM_GEN2_ALIST <= MAX_SOH_BUCKET_COUNT);
 
 extern "C" void F_CALL_CONV RhpGCHeapEnterAllocationCritical();
 extern "C" void F_CALL_CONV RhpGCHeapLeaveAllocationCritical();
-extern "C" uint8_t* RhpGCHeapFindSohFreeListFit(
-    uint8_t** bucket_heads, uint32_t first_bucket, uint32_t bucket_count,
-    size_t size, size_t aligned_min_object_size, size_t free_object_base_size_value,
-    size_t num_components_offset, size_t free_list_slot_offset,
-    uint32_t* bucket_index, uint8_t** previous_item);
+struct soh_free_list_bucket
+{
+    uint8_t** head;
+    uint8_t** tail;
+};
+
+struct soh_free_list_input
+{
+    soh_free_list_bucket* buckets;
+    ptrdiff_t* new_allocation;
+    size_t* free_list_space;
+    size_t* free_obj_space;
+    size_t size;
+    size_t aligned_min_object_size;
+    size_t aligned_min_free_list;
+    size_t allocation_quantum;
+    size_t first_bucket_size;
+    size_t free_object_method_table;
+    size_t num_components_offset;
+    size_t free_object_base_size_value;
+    size_t array_base_size;
+    size_t min_free_list_value;
+    size_t alignment_constant;
+    size_t default_aligned_min_object_size;
+    uint32_t first_bucket;
+    uint32_t bucket_count;
+    uint32_t zeroing_optional;
+    uint32_t is_youngest_generation;
+    uint32_t is_max_generation;
+    uint32_t heap_verify_gc;
+    uint32_t doubly_linked_free_list;
+};
+
+extern "C" uint8_t* RhpGCHeapConsumeSohFreeList(soh_free_list_input* input, size_t* limit);
 #endif // FEATURE_NATIVEAOT
 
 #ifdef SERVER_GC
@@ -2333,22 +2362,23 @@ BOOL gc_heap::a_fit_free_list_p (int gen_number,
                                  uint32_t flags,
                                  int align_const)
 {
-    BOOL can_fit = FALSE;
     generation* gen = generation_of (gen_number);
     allocator* gen_allocator = generation_allocator (gen);
 
     unsigned int a_l_idx = gen_allocator->first_suitable_bucket(size);
-    uint8_t* free_list = nullptr;
-    uint8_t* prev_free_item = nullptr;
 
 #ifdef FEATURE_NATIVEAOT
     assert (gen_allocator->number_of_buckets() <= MAX_SOH_BUCKET_COUNT);
-    uint8_t* bucket_heads[MAX_SOH_BUCKET_COUNT] = {};
+    soh_free_list_bucket buckets[MAX_SOH_BUCKET_COUNT] = {};
     bool has_free_list = false;
-    for (unsigned int i = a_l_idx; i < gen_allocator->number_of_buckets(); i++)
+    for (unsigned int i = 0; i < gen_allocator->number_of_buckets(); i++)
     {
-        bucket_heads[i] = gen_allocator->alloc_list_head_of (i);
-        has_free_list |= (bucket_heads[i] != nullptr);
+        buckets[i].head = &gen_allocator->alloc_list_head_of (i);
+        buckets[i].tail = &gen_allocator->alloc_list_tail_of (i);
+        if (i >= a_l_idx)
+        {
+            has_free_list |= (*buckets[i].head != nullptr);
+        }
     }
 
     if (!has_free_list)
@@ -2356,35 +2386,59 @@ BOOL gc_heap::a_fit_free_list_p (int gen_number,
         return FALSE;
     }
 
-    // The managed scan must not allocate or call native code while the allocation lock is held.
+    soh_free_list_input input = {
+        buckets,
+        &dd_new_allocation (dynamic_data_of (gen_number)),
+        &generation_free_list_space (gen),
+        &generation_free_obj_space (gen),
+        size,
+        Align (min_obj_size, align_const),
+        Align (min_free_list, align_const),
+        allocation_quantum,
+        (gen_allocator->number_of_buckets() > 1) ? gen_allocator->first_bucket_size() : 0,
+        (size_t)g_gc_pFreeObjectMethodTable,
+        ArrayBase::GetOffsetOfNumComponents(),
+        free_object_base_size,
+        sizeof(ArrayBase),
+        min_free_list,
+        (size_t)get_alignment_constant(FALSE),
+        Align (min_obj_size),
+        a_l_idx,
+        gen_allocator->number_of_buckets(),
+        (flags & GC_ALLOC_ZEROING_OPTIONAL) ? 1U : 0U,
+        (gen_number == 0) ? 1U : 0U,
+        (gen_number == max_generation) ? 1U : 0U,
+#ifdef VERIFY_HEAP
+        (GCConfig::GetHeapVerifyLevel() & GCConfig::HEAPVERIFY_GC) ? 1U : 0U,
+#else
+        0,
+#endif // VERIFY_HEAP
+#ifdef DOUBLY_LINKED_FL
+        1,
+#else
+        0,
+#endif // DOUBLY_LINKED_FL
+    };
+
+    size_t limit = 0;
+    // Managed consumption must not allocate or call native code while the allocation lock is held.
     RhpGCHeapEnterAllocationCritical();
-    free_list = RhpGCHeapFindSohFreeListFit(
-        bucket_heads, a_l_idx, gen_allocator->number_of_buckets(),
-        size, Align (min_obj_size, align_const), free_object_base_size,
-        ArrayBase::GetOffsetOfNumComponents(), 2 * sizeof (void*),
-        &a_l_idx, &prev_free_item);
+    uint8_t* free_list = RhpGCHeapConsumeSohFreeList(&input, &limit);
     RhpGCHeapLeaveAllocationCritical();
 
-    if (gen_allocator->discard_if_no_fit_p())
-    {
-        uint8_t* discarded = gen_allocator->alloc_list_head_of (0);
-        while (discarded != free_list)
-        {
-            size_t discarded_size = unused_array_size (discarded);
-            gen_allocator->unlink_item (0, discarded, nullptr, FALSE);
-            generation_free_obj_space (gen) += discarded_size;
-            generation_free_list_space (gen) -= discarded_size;
-            assert ((ptrdiff_t)generation_free_list_space (gen) >= 0);
-            discarded = gen_allocator->alloc_list_head_of (0);
-        }
-        prev_free_item = nullptr;
-    }
-
+    assert ((ptrdiff_t)generation_free_list_space (gen) >= 0);
     if (free_list == nullptr)
     {
         return FALSE;
     }
+
+    adjust_limit_clr (free_list, limit, size, acontext, flags, 0, align_const, gen_number);
+    return TRUE;
 #else // FEATURE_NATIVEAOT
+    BOOL can_fit = FALSE;
+    uint8_t* free_list = nullptr;
+    uint8_t* prev_free_item = nullptr;
+
     for (; a_l_idx < gen_allocator->number_of_buckets(); a_l_idx++)
     {
         free_list = gen_allocator->alloc_list_head_of (a_l_idx);
@@ -2420,11 +2474,7 @@ BOOL gc_heap::a_fit_free_list_p (int gen_number,
     }
 
     return can_fit;
-#endif // FEATURE_NATIVEAOT
-
-#ifndef FEATURE_NATIVEAOT
 found_fit:
-#endif // !FEATURE_NATIVEAOT
     size_t free_list_size = unused_array_size (free_list);
     gen_allocator->unlink_item (a_l_idx, free_list, prev_free_item, FALSE);
     // We ask for more Align (min_obj_size) to make sure that we can insert a free object.
@@ -2451,6 +2501,7 @@ found_fit:
 
     can_fit = TRUE;
     return can_fit;
+#endif // FEATURE_NATIVEAOT
 }
 
 #ifdef BACKGROUND_GC
