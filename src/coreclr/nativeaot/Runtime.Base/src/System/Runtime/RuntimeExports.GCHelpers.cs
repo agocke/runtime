@@ -74,7 +74,7 @@ namespace System.Runtime
 
             if (pEEType->HasComponentSize)
             {
-                if (pEEType->IsSzArray && numElements > MaxArrayLength)
+                if (pEEType->ElementType == EETypeElementType.SzArray && numElements > MaxArrayLength)
                 {
                     return null;
                 }

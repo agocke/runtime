@@ -3,6 +3,18 @@
 
 #include "gcinternal.h"
 
+#ifdef FEATURE_NATIVEAOT
+static_assert(NUM_GEN2_ALIST <= MAX_SOH_BUCKET_COUNT);
+
+extern "C" void F_CALL_CONV RhpGCHeapEnterAllocationCritical();
+extern "C" void F_CALL_CONV RhpGCHeapLeaveAllocationCritical();
+extern "C" uint8_t* RhpGCHeapFindSohFreeListFit(
+    uint8_t** bucket_heads, uint32_t first_bucket, uint32_t bucket_count,
+    size_t size, size_t aligned_min_object_size, size_t free_object_base_size_value,
+    size_t num_components_offset, size_t free_list_slot_offset,
+    uint32_t* bucket_index, uint8_t** previous_item);
+#endif // FEATURE_NATIVEAOT
+
 #ifdef SERVER_GC
 namespace SVR
 {
@@ -2325,10 +2337,58 @@ BOOL gc_heap::a_fit_free_list_p (int gen_number,
     generation* gen = generation_of (gen_number);
     allocator* gen_allocator = generation_allocator (gen);
 
-    for (unsigned int a_l_idx = gen_allocator->first_suitable_bucket(size); a_l_idx < gen_allocator->number_of_buckets(); a_l_idx++)
+    unsigned int a_l_idx = gen_allocator->first_suitable_bucket(size);
+    uint8_t* free_list = nullptr;
+    uint8_t* prev_free_item = nullptr;
+
+#ifdef FEATURE_NATIVEAOT
+    assert (gen_allocator->number_of_buckets() <= MAX_SOH_BUCKET_COUNT);
+    uint8_t* bucket_heads[MAX_SOH_BUCKET_COUNT] = {};
+    bool has_free_list = false;
+    for (unsigned int i = a_l_idx; i < gen_allocator->number_of_buckets(); i++)
     {
-        uint8_t* free_list = gen_allocator->alloc_list_head_of (a_l_idx);
-        uint8_t* prev_free_item = 0;
+        bucket_heads[i] = gen_allocator->alloc_list_head_of (i);
+        has_free_list |= (bucket_heads[i] != nullptr);
+    }
+
+    if (!has_free_list)
+    {
+        return FALSE;
+    }
+
+    // The managed scan must not allocate or call native code while the allocation lock is held.
+    RhpGCHeapEnterAllocationCritical();
+    free_list = RhpGCHeapFindSohFreeListFit(
+        bucket_heads, a_l_idx, gen_allocator->number_of_buckets(),
+        size, Align (min_obj_size, align_const), free_object_base_size,
+        ArrayBase::GetOffsetOfNumComponents(), 2 * sizeof (void*),
+        &a_l_idx, &prev_free_item);
+    RhpGCHeapLeaveAllocationCritical();
+
+    if (gen_allocator->discard_if_no_fit_p())
+    {
+        uint8_t* discarded = gen_allocator->alloc_list_head_of (0);
+        while (discarded != free_list)
+        {
+            size_t discarded_size = unused_array_size (discarded);
+            gen_allocator->unlink_item (0, discarded, nullptr, FALSE);
+            generation_free_obj_space (gen) += discarded_size;
+            generation_free_list_space (gen) -= discarded_size;
+            assert ((ptrdiff_t)generation_free_list_space (gen) >= 0);
+            discarded = gen_allocator->alloc_list_head_of (0);
+        }
+        prev_free_item = nullptr;
+    }
+
+    if (free_list == nullptr)
+    {
+        return FALSE;
+    }
+#else // FEATURE_NATIVEAOT
+    for (; a_l_idx < gen_allocator->number_of_buckets(); a_l_idx++)
+    {
+        free_list = gen_allocator->alloc_list_head_of (a_l_idx);
+        prev_free_item = 0;
 
         while (free_list != 0)
         {
@@ -2339,33 +2399,7 @@ BOOL gc_heap::a_fit_free_list_p (int gen_number,
                 dprintf (3, ("Found adequate unused area: [%zx, size: %zd",
                                 (size_t)free_list, free_list_size));
 
-                gen_allocator->unlink_item (a_l_idx, free_list, prev_free_item, FALSE);
-                // We ask for more Align (min_obj_size)
-                // to make sure that we can insert a free object
-                // in adjust_limit will set the limit lower
-                size_t limit = limit_from_size (size, flags, free_list_size, gen_number, align_const);
-                dd_new_allocation (dynamic_data_of (gen_number)) -= limit;
-
-                uint8_t*  remain = (free_list + limit);
-                size_t remain_size = (free_list_size - limit);
-                if (remain_size >= Align(min_free_list, align_const))
-                {
-                    make_unused_array (remain, remain_size);
-                    gen_allocator->thread_item_front (remain, remain_size);
-                    assert (remain_size >= Align (min_obj_size, align_const));
-                }
-                else
-                {
-                    //absorb the entire free list
-                    limit += remain_size;
-                }
-                generation_free_list_space (gen) -= limit;
-                assert ((ptrdiff_t)generation_free_list_space (gen) >= 0);
-
-                adjust_limit_clr (free_list, limit, size, acontext, flags, 0, align_const, gen_number);
-
-                can_fit = TRUE;
-                goto end;
+                goto found_fit;
             }
             else if (gen_allocator->discard_if_no_fit_p())
             {
@@ -2384,7 +2418,38 @@ BOOL gc_heap::a_fit_free_list_p (int gen_number,
             free_list = free_list_slot (free_list);
         }
     }
-end:
+
+    return can_fit;
+#endif // FEATURE_NATIVEAOT
+
+#ifndef FEATURE_NATIVEAOT
+found_fit:
+#endif // !FEATURE_NATIVEAOT
+    size_t free_list_size = unused_array_size (free_list);
+    gen_allocator->unlink_item (a_l_idx, free_list, prev_free_item, FALSE);
+    // We ask for more Align (min_obj_size) to make sure that we can insert a free object.
+    size_t limit = limit_from_size (size, flags, free_list_size, gen_number, align_const);
+    dd_new_allocation (dynamic_data_of (gen_number)) -= limit;
+
+    uint8_t* remain = free_list + limit;
+    size_t remain_size = free_list_size - limit;
+    if (remain_size >= Align (min_free_list, align_const))
+    {
+        make_unused_array (remain, remain_size);
+        gen_allocator->thread_item_front (remain, remain_size);
+        assert (remain_size >= Align (min_obj_size, align_const));
+    }
+    else
+    {
+        //absorb the entire free list
+        limit += remain_size;
+    }
+    generation_free_list_space (gen) -= limit;
+    assert ((ptrdiff_t)generation_free_list_space (gen) >= 0);
+
+    adjust_limit_clr (free_list, limit, size, acontext, flags, 0, align_const, gen_number);
+
+    can_fit = TRUE;
     return can_fit;
 }
 

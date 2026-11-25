@@ -759,6 +759,16 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapIsThreadDoNotTriggerGc()
     return ThreadStore::GetCurrentThread()->IsDoNotTriggerGcSet() ? 1 : 0;
 }
 
+extern "C" void F_CALL_CONV RhpGCHeapEnterAllocationCritical()
+{
+    ThreadStore::GetCurrentThread()->EnterGCAllocationCritical();
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapLeaveAllocationCritical()
+{
+    ThreadStore::GetCurrentThread()->LeaveGCAllocationCritical();
+}
+
 static Object* GcAllocInternal(MethodTable* pEEType, uint32_t uFlags, uintptr_t numElements, Thread* pThread)
 {
     ASSERT(!pThread->IsDoNotTriggerGcSet());

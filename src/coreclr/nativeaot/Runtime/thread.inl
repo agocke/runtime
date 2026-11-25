@@ -146,6 +146,11 @@ inline bool Thread::IsDoNotTriggerGcSet()
     return IsStateSet(TSF_DoNotTriggerGc);
 }
 
+inline bool Thread::IsGCAllocationCriticalSet()
+{
+    return IsStateSet(TSF_GCAllocationCritical);
+}
+
 inline bool Thread::IsSuspensionTrapped()
 {
     return IsStateSet(TSF_SuspensionTrapped);
@@ -174,6 +179,7 @@ FORCEINLINE void Thread::InlineReversePInvokeReturn(ReversePInvokeFrame* pFrame)
 FORCEINLINE void Thread::InlinePInvoke(PInvokeTransitionFrame* pFrame)
 {
     ASSERT(!IsDoNotTriggerGcSet() || ThreadStore::IsTrapThreadsRequested());
+    ASSERT(!IsGCAllocationCriticalSet());
     pFrame->m_pThread = this;
     // set our mode to preemptive
     VolatileStoreWithoutBarrier(&m_pTransitionFrame, pFrame);
@@ -196,15 +202,12 @@ FORCEINLINE bool Thread::InlineTryFastReversePInvoke(ReversePInvokeFrame* pFrame
     // remember the current transition frame, so it will be restored when we return from reverse pinvoke
     pFrame->m_savedPInvokeTransitionFrame = m_pTransitionFrame;
 
-    // If the thread is already in cooperative mode, this is a bad transition that will be a fail fast unless we are in
-    // a do not trigger mode.  The exception to the rule allows us to have [UnmanagedCallersOnly] methods that are called via
-    // the "restricted GC callouts" as well as from native, which is necessary because the methods are CCW vtable
-    // methods on interfaces passed to native.
-    // We will allow threads in DoNotTriggerGc mode to do reverse PInvoke regardless of their coop state.
-    if (IsDoNotTriggerGcSet())
+    // If the thread is already in cooperative mode, this is a bad transition unless we are in a restricted
+    // GC callout or a GC allocation critical section. Neither may trigger a GC or enter preemptive mode.
+    if (IsDoNotTriggerGcSet() || IsGCAllocationCriticalSet())
     {
-        // We expect this scenario only when EE is stopped or we're on a GC worker thread.
-        ASSERT(ThreadStore::IsTrapThreadsRequested() || IsGCSpecial());
+        // The GC allocation critical section also enters managed code with a native lock held.
+        ASSERT(IsGCAllocationCriticalSet() || ThreadStore::IsTrapThreadsRequested() || IsGCSpecial());
         // no need to do anything
         return true;
     }

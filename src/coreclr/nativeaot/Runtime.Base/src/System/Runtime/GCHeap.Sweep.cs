@@ -432,7 +432,7 @@ namespace System.Runtime
         {
             nuint rawMethodTable = *(nuint*)objectAddress & ~specialHeaderBits;
             Internal.Runtime.MethodTable* methodTable = (Internal.Runtime.MethodTable*)rawMethodTable;
-            nuint objectSize = methodTable->BaseSize;
+            nuint objectSize = methodTable->RawBaseSize;
             if (methodTable->HasComponentSize)
             {
                 objectSize += (nuint)(*(uint*)(objectAddress + (nint)numComponentsOffset)) *

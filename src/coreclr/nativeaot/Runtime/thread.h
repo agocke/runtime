@@ -220,6 +220,7 @@ public:
 
         TSF_SuspensionTrapped   = 0x00000400,       // Set when thread is trapped waiting for suspension to complete
                                                     // (was in managed code).
+        TSF_GCAllocationCritical = 0x00000800,      // A GC allocation lock is held across a managed fit search.
     };
 private:
 
@@ -308,6 +309,9 @@ public:
     bool                IsDoNotTriggerGcSet();
     void                SetDoNotTriggerGc();
     void                ClearDoNotTriggerGc();
+    bool                IsGCAllocationCriticalSet();
+    void                EnterGCAllocationCritical();
+    void                LeaveGCAllocationCritical();
 
     bool                IsDetached();
     void                SetDetached();

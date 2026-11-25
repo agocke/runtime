@@ -685,7 +685,7 @@ void Thread::HijackCallback(NATIVE_CONTEXT* pThreadContext, Thread* pThreadToHij
         return;
     }
 
-    if (pThread->IsDoNotTriggerGcSet())
+    if (pThread->IsDoNotTriggerGcSet() || pThread->IsGCAllocationCriticalSet())
     {
         return;
     }
@@ -776,7 +776,7 @@ void Thread::HijackForGcStress(PAL_LIMITED_CONTEXT * pSuspendCtx)
 // stack be crawlable enough to yield the location of the return address.
 void Thread::HijackReturnAddress(PAL_LIMITED_CONTEXT* pSuspendCtx, HijackFunc* pfnHijackFunction)
 {
-    if (IsDoNotTriggerGcSet())
+    if (IsDoNotTriggerGcSet() || IsGCAllocationCriticalSet())
         return;
 
     StackFrameIterator frameIterator(this, pSuspendCtx);
@@ -1068,7 +1068,7 @@ EXTERN_C void FASTCALL RhpUnsuppressGcStress()
 EXTERN_C NOINLINE void FASTCALL RhpWaitForGC2(PInvokeTransitionFrame * pFrame)
 {
     Thread * pThread = pFrame->m_pThread;
-    if (pThread->IsDoNotTriggerGcSet())
+    if (pThread->IsDoNotTriggerGcSet() || pThread->IsGCAllocationCriticalSet())
         return;
 
     pThread->WaitForGC(pFrame);
@@ -1127,6 +1127,19 @@ void Thread::ClearDoNotTriggerGc()
 {
     // Allowing unmatched clears simplifies the EH dispatch code, so we do not assert anything here.
     ClearState(TSF_DoNotTriggerGc);
+}
+
+void Thread::EnterGCAllocationCritical()
+{
+    ASSERT(IsCurrentThreadInCooperativeMode());
+    ASSERT(!IsGCAllocationCriticalSet());
+    SetState(TSF_GCAllocationCritical);
+}
+
+void Thread::LeaveGCAllocationCritical()
+{
+    ASSERT(IsGCAllocationCriticalSet());
+    ClearState(TSF_GCAllocationCritical);
 }
 
 bool Thread::IsDetached()
