@@ -20,6 +20,11 @@ struct soh_free_list_input
     ptrdiff_t* new_allocation;
     size_t* free_list_space;
     size_t* free_obj_space;
+    uint8_t** alloc_ptr;
+    uint8_t** alloc_limit;
+    int64_t* alloc_bytes;
+    uint64_t* total_alloc_bytes;
+    bool* gen0_allocated_after_gc;
     size_t size;
     size_t aligned_min_object_size;
     size_t aligned_min_free_list;
@@ -37,6 +42,8 @@ struct soh_free_list_input
     uint32_t zeroing_optional;
     uint32_t is_youngest_generation;
     uint32_t is_max_generation;
+    uint32_t is_soh_generation;
+    uint32_t use_regions;
     uint32_t heap_verify_gc;
     uint32_t doubly_linked_free_list;
 };
@@ -956,7 +963,8 @@ uint8_t* gc_heap::pad_for_alignment (uint8_t* newAlloc, int requiredAlignment, s
 {
     uint8_t* alignedPtr = StructAlign (newAlloc, requiredAlignment);
     if (alignedPtr != newAlloc) {
-        make_unused_array (newAlloc, alignedPtr - newAlloc);
+        // Mutator allocation must not enter the managed formatter without a GC-visible transition frame.
+        make_unused_array_native (newAlloc, alignedPtr - newAlloc);
     }
     acontext->alloc_ptr = alignedPtr + Align (size);
     return alignedPtr;
@@ -966,10 +974,10 @@ uint8_t* gc_heap::pad_for_alignment_large (uint8_t* newAlloc, int requiredAlignm
 {
     uint8_t* alignedPtr = StructAlign (newAlloc, requiredAlignment);
     if (alignedPtr != newAlloc) {
-        make_unused_array (newAlloc, alignedPtr - newAlloc);
+        make_unused_array_native (newAlloc, alignedPtr - newAlloc);
     }
     if (alignedPtr < newAlloc + ComputeMaxStructAlignPadLarge (requiredAlignment)) {
-        make_unused_array (alignedPtr + AlignQword (size), newAlloc + ComputeMaxStructAlignPadLarge (requiredAlignment) - alignedPtr);
+        make_unused_array_native (alignedPtr + AlignQword (size), newAlloc + ComputeMaxStructAlignPadLarge (requiredAlignment) - alignedPtr);
     }
     return alignedPtr;
 }
@@ -1803,7 +1811,11 @@ void gc_heap::check_batch_mark_array_bits (uint8_t* start, uint8_t* end)
 
 void gc_heap::adjust_limit_clr (uint8_t* start, size_t limit_size, size_t size,
                                 alloc_context* acontext, uint32_t flags,
-                                heap_segment* seg, int align_const, int gen_number)
+                                heap_segment* seg, int align_const, int gen_number
+#ifdef FEATURE_NATIVEAOT
+                                , bool context_prepared
+#endif // FEATURE_NATIVEAOT
+                                )
 {
     bool uoh_p = (gen_number > 0);
     GCSpinLock* msl = uoh_p ? &more_space_lock_uoh : &more_space_lock_soh;
@@ -1819,7 +1831,11 @@ void gc_heap::adjust_limit_clr (uint8_t* start, size_t limit_size, size_t size,
 #endif //USE_REGIONS
 
 #ifdef MULTIPLE_HEAPS
-    if (gen_number == 0)
+    if (gen_number == 0
+#ifdef FEATURE_NATIVEAOT
+        && !context_prepared
+#endif // FEATURE_NATIVEAOT
+        )
     {
         if (!gen0_allocated_after_gc_p)
         {
@@ -1831,6 +1847,13 @@ void gc_heap::adjust_limit_clr (uint8_t* start, size_t limit_size, size_t size,
     dprintf (3, ("Expanding segment allocation [%zx, %zx[", (size_t)start,
                (size_t)start + limit_size - aligned_min_obj_size));
 
+    size_t added_bytes = limit_size - ((gen_number <= max_generation) ? aligned_min_obj_size : 0);
+#ifdef FEATURE_NATIVEAOT
+    if (context_prepared)
+    {
+        goto context_is_prepared;
+    }
+#endif // FEATURE_NATIVEAOT
     if ((acontext->alloc_limit != start) &&
         (acontext->alloc_limit + aligned_min_obj_size)!= start)
     {
@@ -1844,7 +1867,8 @@ void gc_heap::adjust_limit_clr (uint8_t* start, size_t limit_size, size_t size,
             acontext->alloc_bytes -= ac_size;
             total_alloc_bytes -= ac_size;
             size_t free_obj_size = ac_size + aligned_min_obj_size;
-            make_unused_array (hole, free_obj_size);
+            // This allocation slow path has no GC-visible frame for a direct managed call.
+            make_unused_array_native (hole, free_obj_size);
             generation_free_obj_space (generation_of (gen_number)) += free_obj_size;
         }
         acontext->alloc_ptr = start;
@@ -1864,15 +1888,17 @@ void gc_heap::adjust_limit_clr (uint8_t* start, size_t limit_size, size_t size,
                 size_t pad_size = aligned_min_obj_size;
                 dprintf (3, ("contiguous ac: making min obj gap %p->%p(%zd)",
                     acontext->alloc_ptr, (acontext->alloc_ptr + pad_size), pad_size));
-                make_unused_array (acontext->alloc_ptr, pad_size);
+                make_unused_array_native (acontext->alloc_ptr, pad_size);
                 acontext->alloc_ptr += pad_size;
             }
         }
     }
     acontext->alloc_limit = (start + limit_size - aligned_min_obj_size);
-    size_t added_bytes = limit_size - ((gen_number <= max_generation) ? aligned_min_obj_size : 0);
     acontext->alloc_bytes += added_bytes;
     total_alloc_bytes     += added_bytes;
+#ifdef FEATURE_NATIVEAOT
+context_is_prepared:
+#endif // FEATURE_NATIVEAOT
 
     size_t etw_allocation_amount = 0;
     bool fire_event_p = update_alloc_info (gen_number, added_bytes, &etw_allocation_amount);
@@ -2391,6 +2417,15 @@ BOOL gc_heap::a_fit_free_list_p (int gen_number,
         &dd_new_allocation (dynamic_data_of (gen_number)),
         &generation_free_list_space (gen),
         &generation_free_obj_space (gen),
+        &acontext->alloc_ptr,
+        &acontext->alloc_limit,
+        &acontext->alloc_bytes,
+        (gen_number > 0) ? &total_alloc_bytes_uoh : &total_alloc_bytes_soh,
+#ifdef MULTIPLE_HEAPS
+        (gen_number == 0) ? &gen0_allocated_after_gc_p : nullptr,
+#else
+        nullptr,
+#endif // MULTIPLE_HEAPS
         size,
         Align (min_obj_size, align_const),
         Align (min_free_list, align_const),
@@ -2408,6 +2443,12 @@ BOOL gc_heap::a_fit_free_list_p (int gen_number,
         (flags & GC_ALLOC_ZEROING_OPTIONAL) ? 1U : 0U,
         (gen_number == 0) ? 1U : 0U,
         (gen_number == max_generation) ? 1U : 0U,
+        (gen_number <= max_generation) ? 1U : 0U,
+#ifdef USE_REGIONS
+        1,
+#else
+        0,
+#endif // USE_REGIONS
 #ifdef VERIFY_HEAP
         (GCConfig::GetHeapVerifyLevel() & GCConfig::HEAPVERIFY_GC) ? 1U : 0U,
 #else
@@ -2432,7 +2473,7 @@ BOOL gc_heap::a_fit_free_list_p (int gen_number,
         return FALSE;
     }
 
-    adjust_limit_clr (free_list, limit, size, acontext, flags, 0, align_const, gen_number);
+    adjust_limit_clr (free_list, limit, size, acontext, flags, 0, align_const, gen_number, true);
     return TRUE;
 #else // FEATURE_NATIVEAOT
     BOOL can_fit = FALSE;
@@ -2678,16 +2719,8 @@ found_fit:
 #ifdef FEATURE_LOH_COMPACTION
     if (loh_pad)
     {
-#ifdef BACKGROUND_GC
-        if (cookie != -1)
-        {
-            make_unused_array_native (free_list, loh_pad);
-        }
-        else
-#endif // BACKGROUND_GC
-        {
-            make_unused_array (free_list, loh_pad);
-        }
+        // Even without a pending BGC cookie, this mutator path has no GC-visible transition frame.
+        make_unused_array_native (free_list, loh_pad);
         generation_free_obj_space (gen) += loh_pad;
         limit -= loh_pad;
         free_list += loh_pad;
@@ -2700,16 +2733,7 @@ found_fit:
     if (remain_size != 0)
     {
         assert (remain_size >= Align (min_obj_size, align_const));
-#ifdef BACKGROUND_GC
-        if (cookie != -1)
-        {
-            make_unused_array_native (remain, remain_size);
-        }
-        else
-#endif // BACKGROUND_GC
-        {
-            make_unused_array (remain, remain_size);
-        }
+        make_unused_array_native (remain, remain_size);
     }
     if (remain_size >= Align(min_free_list, align_const))
     {
@@ -2836,16 +2860,8 @@ found_fit:
 #ifdef FEATURE_LOH_COMPACTION
     if (gen_number == loh_generation)
     {
-#ifdef BACKGROUND_GC
-        if (cookie != -1)
-        {
-            make_unused_array_native (allocated, loh_pad);
-        }
-        else
-#endif // BACKGROUND_GC
-        {
-            make_unused_array (allocated, loh_pad);
-        }
+        // Even without a pending BGC cookie, this mutator path has no GC-visible transition frame.
+        make_unused_array_native (allocated, loh_pad);
         generation_free_obj_space (generation_of (gen_number)) += loh_pad;
         allocated += loh_pad;
         limit -= loh_pad;

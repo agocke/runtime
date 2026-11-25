@@ -24,6 +24,11 @@ namespace System.Runtime
             internal nint* NewAllocation;
             internal nuint* FreeListSpace;
             internal nuint* FreeObjectSpace;
+            internal byte** AllocPtr;
+            internal byte** AllocLimit;
+            internal long* AllocBytes;
+            internal ulong* TotalAllocBytes;
+            internal bool* Gen0AllocatedAfterGc;
             internal nuint Size;
             internal nuint AlignedMinObjectSize;
             internal nuint AlignedMinFreeList;
@@ -41,6 +46,8 @@ namespace System.Runtime
             internal uint ZeroingOptional;
             internal uint IsYoungestGeneration;
             internal uint IsMaxGeneration;
+            internal uint IsSohGeneration;
+            internal uint UseRegions;
             internal uint HeapVerifyGc;
             internal uint DoublyLinkedFreeList;
         }
@@ -68,6 +75,60 @@ namespace System.Runtime
             {
                 ((byte**)item)[3] = (byte*)FreeListEmpty;
             }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void MakeSohFreeObject(SohFreeListInput* input, byte* address, nuint size)
+        {
+            RhpGCHeapMakeUnusedArray(
+                address, size, input->FreeObjectMethodTable, input->NumComponentsOffset,
+                input->FreeObjectBaseSize, input->ArrayBaseSize, input->MinFreeList,
+                2 * (nuint)sizeof(byte*), 3 * (nuint)sizeof(byte*), FreeListEmpty,
+                input->AlignmentConstant, input->DefaultAlignedMinObjectSize,
+                input->HeapVerifyGc, input->DoublyLinkedFreeList,
+                sizeof(nuint) == sizeof(ulong) ? 1U : 0U);
+        }
+
+        private static unsafe void PrepareSohAllocationContext(SohFreeListInput* input, byte* start, nuint limitSize)
+        {
+            if (input->Gen0AllocatedAfterGc is not null && !*input->Gen0AllocatedAfterGc)
+            {
+                *input->Gen0AllocatedAfterGc = true;
+            }
+
+            nuint alignedMinObjectSize = input->AlignedMinObjectSize;
+            byte* allocLimit = *input->AllocLimit;
+            if (allocLimit != start && allocLimit + (nint)alignedMinObjectSize != start)
+            {
+                byte* hole = *input->AllocPtr;
+                if (hole is not null)
+                {
+                    nuint acSize = unchecked((nuint)(allocLimit - hole));
+                    *input->AllocBytes = unchecked(*input->AllocBytes - (long)acSize);
+                    *input->TotalAllocBytes = unchecked(*input->TotalAllocBytes - (ulong)acSize);
+                    nuint freeObjectSize = unchecked(acSize + alignedMinObjectSize);
+                    MakeSohFreeObject(input, hole, freeObjectSize);
+                    *input->FreeObjectSpace = unchecked(*input->FreeObjectSpace + freeObjectSize);
+                }
+                *input->AllocPtr = start;
+            }
+            else if (input->IsYoungestGeneration != 0)
+            {
+                if (input->UseRegions != 0 && *input->AllocPtr is null)
+                {
+                    *input->AllocPtr = start;
+                }
+                else
+                {
+                    MakeSohFreeObject(input, *input->AllocPtr, alignedMinObjectSize);
+                    *input->AllocPtr += (nint)alignedMinObjectSize;
+                }
+            }
+
+            *input->AllocLimit = start + (nint)limitSize - (nint)alignedMinObjectSize;
+            nuint addedBytes = unchecked(limitSize - (input->IsSohGeneration != 0 ? alignedMinObjectSize : 0));
+            *input->AllocBytes = unchecked(*input->AllocBytes + (long)addedBytes);
+            *input->TotalAllocBytes = unchecked(*input->TotalAllocBytes + (ulong)addedBytes);
         }
 
         [UnmanagedCallersOnly(EntryPoint = "RhpGCHeapConsumeSohFreeList", CallConvs = [typeof(CallConvCdecl)])]
@@ -104,13 +165,7 @@ namespace System.Runtime
                         nuint remainSize = unchecked(itemSize - allocationLimit);
                         if (remainSize >= input->AlignedMinFreeList)
                         {
-                            RhpGCHeapMakeUnusedArray(
-                                remain, remainSize, input->FreeObjectMethodTable, input->NumComponentsOffset,
-                                input->FreeObjectBaseSize, input->ArrayBaseSize, input->MinFreeList,
-                                2 * (nuint)sizeof(byte*), 3 * (nuint)sizeof(byte*), FreeListEmpty,
-                                input->AlignmentConstant, input->DefaultAlignedMinObjectSize,
-                                input->HeapVerifyGc, input->DoublyLinkedFreeList,
-                                sizeof(nuint) == sizeof(ulong) ? 1U : 0U);
+                            MakeSohFreeObject(input, remain, remainSize);
 
                             uint remainBucket = 0;
                             nuint bucketSize = input->FirstBucketSize;
@@ -149,6 +204,7 @@ namespace System.Runtime
                         }
 
                         *input->FreeListSpace = unchecked(*input->FreeListSpace - allocationLimit);
+                        PrepareSohAllocationContext(input, item, allocationLimit);
                         *limit = allocationLimit;
                         return item;
                     }
