@@ -453,6 +453,21 @@ struct uoh_free_list_input
     size_t loh_pad;
 };
 
+struct uoh_segment_end_input
+{
+    free_list_input common;
+    uint8_t** allocated;
+    uint8_t* committed;
+    uint8_t* reserved;
+    int32_t* background_running;
+    size_t* bgc_uoh_current_size;
+    int32_t* background_gc_state;
+    int32_t* uoh_alloc_thread_count;
+    size_t loh_pad;
+    size_t grown_limit;
+    uint32_t clear_sync_block;
+};
+
 struct uoh_free_list_fit
 {
     uint8_t* item;
@@ -2661,6 +2676,9 @@ private:
     PER_HEAP_METHOD bool init_free_list_input (free_list_input* input, free_list_bucket* buckets,
                                                int gen_number, size_t size, alloc_context* acontext,
                                                uint32_t flags, int align_const, unsigned int first_bucket);
+    PER_HEAP_METHOD BOOL try_uoh_segment_end_fit (int gen_number, heap_segment* seg, size_t size,
+                                                  alloc_context* acontext, uint32_t flags, int align_const,
+                                                  BOOL* commit_failed_p);
 #endif // FEATURE_NATIVEAOT
     PER_HEAP_METHOD void  leave_allocation_segment (generation* gen);
 

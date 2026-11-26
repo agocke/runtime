@@ -66,6 +66,22 @@ namespace System.Runtime
         }
 
         [StructLayout(LayoutKind.Sequential)]
+        internal unsafe struct UohSegmentEndInput
+        {
+            internal FreeListInput Common;
+            internal byte** Allocated;
+            internal byte* Committed;
+            internal byte* Reserved;
+            internal int* BackgroundRunning;
+            internal nuint* BgcUohCurrentSize;
+            internal int* BackgroundGcState;
+            internal int* UohAllocThreadCount;
+            internal nuint LohPad;
+            internal nuint GrownLimit;
+            internal uint ClearSyncBlock;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         internal unsafe struct UohFreeListFit
         {
             internal byte* Item;
@@ -347,6 +363,85 @@ namespace System.Runtime
             }
 
             return null;
+        }
+
+        private static unsafe bool SizeFits(FreeListInput* input, nuint size, byte* allocPointer, byte* allocLimit)
+        {
+            // We could have run into cases where this is true when alloc_allocated is the
+            // the same as the seg committed.
+            if (allocLimit < allocPointer)
+            {
+                return false;
+            }
+
+            return (nuint)(allocLimit - allocPointer) >= unchecked(size + input->AlignedMinObjectSize);
+        }
+
+        // Returns the allocation start, or null. A null result with a nonzero limit asks native code to
+        // grow the segment to cover that limit and call back with GrownLimit set.
+        [UnmanagedCallersOnly(EntryPoint = "RhpGCHeapAllocateUohSegmentEnd", CallConvs = [typeof(CallConvCdecl)])]
+        internal static unsafe byte* RhpGCHeapAllocateUohSegmentEnd(UohSegmentEndInput* uohInput, nuint* limitOut)
+        {
+            FreeListInput* input = &uohInput->Common;
+            *limitOut = 0;
+
+            byte** allocated = uohInput->Allocated;
+            nuint size = input->Size;
+            nuint limit = uohInput->GrownLimit;
+            if (limit == 0)
+            {
+                nuint pad = unchecked(input->AlignedMinObjectSize + uohInput->LohPad);
+
+                byte* end = uohInput->Committed - (nint)pad;
+                if (SizeFits(input, size, *allocated, end))
+                {
+                    limit = LimitFromSize(input, size, (nuint)(end - *allocated));
+                }
+                else
+                {
+                    end = uohInput->Reserved - (nint)pad;
+                    if (uohInput->Reserved != uohInput->Committed && SizeFits(input, size, *allocated, end))
+                    {
+                        *limitOut = LimitFromSize(input, size, (nuint)(end - *allocated));
+                    }
+
+                    return null;
+                }
+            }
+
+            *input->NewAllocation = unchecked(*input->NewAllocation - (nint)limit);
+
+            if (*uohInput->BackgroundGcState == BackgroundGcStatePlanning)
+            {
+                Interlocked.Increment(ref *uohInput->UohAllocThreadCount);
+            }
+
+            nuint lohPad = uohInput->LohPad;
+            if (lohPad != 0)
+            {
+                MakeFreeObject(input, *allocated, lohPad);
+                *input->FreeObjectSpace = unchecked(*input->FreeObjectSpace + lohPad);
+                *allocated += (nint)lohPad;
+                limit = unchecked(limit - lohPad);
+            }
+
+            if (uohInput->ClearSyncBlock != 0)
+            {
+                // Make sure heap verification sees the cleared sync block before allocated moves.
+                ((void**)*allocated)[-1] = null;
+                Interlocked.MemoryBarrier();
+            }
+
+            byte* oldAllocated = *allocated;
+            if (*uohInput->BackgroundRunning != 0)
+            {
+                *uohInput->BgcUohCurrentSize = unchecked(*uohInput->BgcUohCurrentSize + limit);
+            }
+
+            *allocated += (nint)limit;
+            PrepareAllocationContext(input, oldAllocated, limit);
+            *limitOut = limit;
+            return oldAllocated;
         }
     }
 }
