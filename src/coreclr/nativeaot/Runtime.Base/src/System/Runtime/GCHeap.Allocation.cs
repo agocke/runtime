@@ -79,6 +79,10 @@ namespace System.Runtime
             internal nuint LohPad;
             internal nuint GrownLimit;
             internal uint ClearSyncBlock;
+            internal HeapSegmentPrefix* Segment;
+            internal nuint UohDeleteFlag;
+            internal uint* ConcurrentMarkInProgress;
+            internal uint NativeFallback;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -381,6 +385,66 @@ namespace System.Runtime
         // grow the segment to cover that limit and call back with GrownLimit set.
         [UnmanagedCallersOnly(EntryPoint = "RhpGCHeapAllocateUohSegmentEnd", CallConvs = [typeof(CallConvCdecl)])]
         internal static unsafe byte* RhpGCHeapAllocateUohSegmentEnd(UohSegmentEndInput* uohInput, nuint* limitOut)
+        {
+            return AllocateUohSegmentEnd(uohInput, limitOut);
+        }
+
+        // Native code handles segment growth, or resumes the search natively during a concurrent mark.
+        [UnmanagedCallersOnly(EntryPoint = "RhpGCHeapFindUohSegmentEnd", CallConvs = [typeof(CallConvCdecl)])]
+        internal static unsafe byte* RhpGCHeapFindUohSegmentEnd(UohSegmentEndInput* uohInput, nuint* limitOut)
+        {
+            *limitOut = 0;
+            uohInput->NativeFallback = 0;
+
+            if (uohInput->GrownLimit != 0)
+            {
+                if (uohInput->ConcurrentMarkInProgress is not null && *uohInput->ConcurrentMarkInProgress != 0)
+                {
+                    uohInput->NativeFallback = 1;
+                    return null;
+                }
+
+                HeapSegmentPrefix* grownSegment = uohInput->Segment;
+                uohInput->Allocated = &grownSegment->Allocated;
+                uohInput->Committed = grownSegment->Committed;
+                uohInput->Reserved = grownSegment->Reserved;
+                return AllocateUohSegmentEnd(uohInput, limitOut);
+            }
+
+            HeapSegmentPrefix* segment = HeapSegmentReadWrite(uohInput->Segment);
+            while (segment is not null)
+            {
+                uohInput->Segment = segment;
+                if ((segment->Flags & uohInput->UohDeleteFlag) != 0)
+                {
+                    segment = HeapSegmentNextReadWrite(segment);
+                    continue;
+                }
+
+                if (uohInput->ConcurrentMarkInProgress is not null && *uohInput->ConcurrentMarkInProgress != 0)
+                {
+                    uohInput->NativeFallback = 1;
+                    return null;
+                }
+
+                uohInput->Allocated = &segment->Allocated;
+                uohInput->Committed = segment->Committed;
+                uohInput->Reserved = segment->Reserved;
+
+                byte* start = AllocateUohSegmentEnd(uohInput, limitOut);
+                if (start is not null || *limitOut != 0)
+                {
+                    return start;
+                }
+
+                segment = HeapSegmentNextReadWrite(segment);
+            }
+
+            uohInput->Segment = null;
+            return null;
+        }
+
+        private static unsafe byte* AllocateUohSegmentEnd(UohSegmentEndInput* uohInput, nuint* limitOut)
         {
             FreeListInput* input = &uohInput->Common;
             *limitOut = 0;

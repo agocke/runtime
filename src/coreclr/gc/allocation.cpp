@@ -24,6 +24,7 @@ namespace WKS
 extern "C" uint8_t* RhpGCHeapConsumeSohFreeList(free_list_input* input, size_t* limit);
 extern "C" uint8_t* RhpGCHeapConsumeUohFreeList(uoh_free_list_input* input, size_t* limit, uoh_free_list_fit* fit);
 extern "C" uint8_t* RhpGCHeapAllocateUohSegmentEnd(uoh_segment_end_input* input, size_t* limit);
+extern "C" uint8_t* RhpGCHeapFindUohSegmentEnd(uoh_segment_end_input* input, size_t* limit);
 #endif // FEATURE_NATIVEAOT
 
 allocator::allocator (unsigned int num_b, int fbb, alloc_list* b, int gen)
@@ -3075,6 +3076,118 @@ BOOL gc_heap::uoh_a_fit_segment_end_p (int gen_number,
     generation* gen = generation_of (gen_number);
     heap_segment* seg = generation_allocation_segment (gen);
     BOOL can_allocate_p = FALSE;
+
+#ifdef FEATURE_NATIVEAOT
+#ifdef BACKGROUND_GC
+    if (!cm_in_progress)
+#endif //BACKGROUND_GC
+    {
+        uoh_segment_end_input input;
+        size_t limit = 0;
+        init_free_list_input (&input.common, nullptr, gen_number,
+                              (size - Align (min_obj_size, align_const)), acontext, flags, align_const, 0);
+        input.allocated = nullptr;
+        input.committed = nullptr;
+        input.reserved = nullptr;
+#ifdef BACKGROUND_GC
+        input.background_running = (int32_t*)&gc_background_running;
+        input.bgc_uoh_current_size = &bgc_uoh_current_size[gen_number - uoh_start_generation];
+        input.background_gc_state = (int32_t*)&current_c_gc_state;
+        input.uoh_alloc_thread_count = (int32_t*)&uoh_alloc_thread_count;
+        input.uoh_delete_flag = heap_segment_flags_uoh_delete;
+        input.concurrent_mark_in_progress = &cm_in_progress;
+#else
+        int32_t no_background_running = 0;
+        size_t no_bgc_uoh_current_size = 0;
+        int32_t no_background_gc_state = c_gc_state_free;
+        int32_t no_uoh_alloc_thread_count = 0;
+        input.background_running = &no_background_running;
+        input.bgc_uoh_current_size = &no_bgc_uoh_current_size;
+        input.background_gc_state = &no_background_gc_state;
+        input.uoh_alloc_thread_count = &no_uoh_alloc_thread_count;
+        input.uoh_delete_flag = 0;
+        input.concurrent_mark_in_progress = nullptr;
+#endif //BACKGROUND_GC
+#ifdef FEATURE_LOH_COMPACTION
+        input.loh_pad = (gen_number == loh_generation) ? Align (loh_padding_obj_size, align_const) : 0;
+#else
+        input.loh_pad = 0;
+#endif //FEATURE_LOH_COMPACTION
+        input.grown_limit = 0;
+#if defined (VERIFY_HEAP) && defined (_DEBUG)
+        input.clear_sync_block = 1;
+#else
+        input.clear_sync_block = 0;
+#endif //VERIFY_HEAP && _DEBUG
+        input.segment = seg;
+        input.native_fallback = 0;
+
+        while (true)
+        {
+            BOOL grown_segment_p = (input.grown_limit != 0);
+            RhpGCHeapEnterAllocationCritical();
+            uint8_t* start = RhpGCHeapFindUohSegmentEnd (&input, &limit);
+            RhpGCHeapLeaveAllocationCritical();
+
+            if (start != nullptr)
+            {
+                adjust_limit_clr (start, limit, input.common.size, acontext, flags,
+                                  input.segment, align_const, gen_number, true);
+                acontext->alloc_limit += Align (min_obj_size, align_const);
+                generation_end_seg_allocated (gen) += size;
+                return TRUE;
+            }
+
+            if (input.native_fallback)
+            {
+                seg = input.segment;
+                break;
+            }
+
+            if (grown_segment_p)
+            {
+                assert (start != nullptr);
+                return FALSE;
+            }
+
+            if (limit == 0)
+            {
+                return FALSE;
+            }
+
+            seg = input.segment;
+            bool hard_limit_short_seg_end_p = false;
+            if (!grow_heap_segment (seg, (heap_segment_allocated (seg) + limit), &hard_limit_short_seg_end_p))
+            {
+#ifdef USE_REGIONS
+                *commit_failed_p = TRUE;
+#else
+                if (!hard_limit_short_seg_end_p)
+                {
+                    dprintf (2, ("can't grow segment, doing a full gc"));
+                    *commit_failed_p = TRUE;
+                }
+                else
+                {
+                    assert (heap_hard_limit);
+                }
+#endif // USE_REGIONS
+                if (*commit_failed_p)
+                {
+                    *oom_r = oom_cant_commit;
+                    return FALSE;
+                }
+
+                input.segment = heap_segment_next_rw (seg);
+                input.grown_limit = 0;
+                continue;
+            }
+
+            input.grown_limit = limit;
+            limit = 0;
+        }
+    }
+#endif // FEATURE_NATIVEAOT
 
     while (seg)
     {

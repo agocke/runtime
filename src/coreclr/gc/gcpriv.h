@@ -466,6 +466,10 @@ struct uoh_segment_end_input
     size_t loh_pad;
     size_t grown_limit;
     uint32_t clear_sync_block;
+    heap_segment* segment;
+    size_t uoh_delete_flag;
+    uint32_t* concurrent_mark_in_progress;
+    uint32_t native_fallback;
 };
 
 struct uoh_free_list_fit
