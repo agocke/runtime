@@ -3,24 +3,26 @@
 
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace System.Runtime
 {
     internal static partial class RuntimeExports
     {
         private const nuint FreeListEmpty = 1;
+        private const int BackgroundGcStatePlanning = 1;
 
         [StructLayout(LayoutKind.Sequential)]
-        internal unsafe struct SohFreeListBucket
+        internal unsafe struct FreeListBucket
         {
             internal byte** Head;
             internal byte** Tail;
         }
 
         [StructLayout(LayoutKind.Sequential)]
-        internal unsafe struct SohFreeListInput
+        internal unsafe struct FreeListInput
         {
-            internal SohFreeListBucket* Buckets;
+            internal FreeListBucket* Buckets;
             internal nint* NewAllocation;
             internal nuint* FreeListSpace;
             internal nuint* FreeObjectSpace;
@@ -52,9 +54,28 @@ namespace System.Runtime
             internal uint DoublyLinkedFreeList;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        internal unsafe struct UohFreeListInput
+        {
+            internal FreeListInput Common;
+            internal nuint* FreeListAllocated;
+            internal uint* ConcurrentMarkInProgress;
+            internal int* BackgroundGcState;
+            internal int* UohAllocThreadCount;
+            internal nuint LohPad;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal unsafe struct UohFreeListFit
+        {
+            internal byte* Item;
+            internal byte* Previous;
+            internal uint Bucket;
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe void UnlinkSohFreeListItem(
-            SohFreeListBucket* bucket, byte* item, byte* previous, bool repairList)
+        private static unsafe void UnlinkFreeListItem(
+            FreeListBucket* bucket, byte* item, byte* previous, bool repairList)
         {
             byte* next = ((byte**)item)[2];
             if (previous is not null)
@@ -78,7 +99,7 @@ namespace System.Runtime
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe void MakeSohFreeObject(SohFreeListInput* input, byte* address, nuint size)
+        private static unsafe void MakeFreeObject(FreeListInput* input, byte* address, nuint size)
         {
             RhpGCHeapMakeUnusedArray(
                 address, size, input->FreeObjectMethodTable, input->NumComponentsOffset,
@@ -89,7 +110,7 @@ namespace System.Runtime
                 sizeof(nuint) == sizeof(ulong) ? 1U : 0U);
         }
 
-        private static unsafe void PrepareSohAllocationContext(SohFreeListInput* input, byte* start, nuint limitSize)
+        private static unsafe void PrepareAllocationContext(FreeListInput* input, byte* start, nuint limitSize)
         {
             if (input->Gen0AllocatedAfterGc is not null && !*input->Gen0AllocatedAfterGc)
             {
@@ -107,7 +128,7 @@ namespace System.Runtime
                     *input->AllocBytes = unchecked(*input->AllocBytes - (long)acSize);
                     *input->TotalAllocBytes = unchecked(*input->TotalAllocBytes - (ulong)acSize);
                     nuint freeObjectSize = unchecked(acSize + alignedMinObjectSize);
-                    MakeSohFreeObject(input, hole, freeObjectSize);
+                    MakeFreeObject(input, hole, freeObjectSize);
                     *input->FreeObjectSpace = unchecked(*input->FreeObjectSpace + freeObjectSize);
                 }
                 *input->AllocPtr = start;
@@ -120,7 +141,7 @@ namespace System.Runtime
                 }
                 else
                 {
-                    MakeSohFreeObject(input, *input->AllocPtr, alignedMinObjectSize);
+                    MakeFreeObject(input, *input->AllocPtr, alignedMinObjectSize);
                     *input->AllocPtr += (nint)alignedMinObjectSize;
                 }
             }
@@ -131,15 +152,61 @@ namespace System.Runtime
             *input->TotalAllocBytes = unchecked(*input->TotalAllocBytes + (ulong)addedBytes);
         }
 
+        private static unsafe nuint LimitFromSize(FreeListInput* input, nuint size, nuint physicalLimit)
+        {
+            nuint paddedSize = unchecked(size + input->AlignedMinObjectSize);
+            nuint minimumSize = input->ZeroingOptional == 0 && input->IsYoungestGeneration != 0
+                ? input->AllocationQuantum : 0;
+            nuint desiredSize = paddedSize > minimumSize ? paddedSize : minimumSize;
+            nuint newPhysicalLimit = physicalLimit < desiredSize ? physicalLimit : desiredSize;
+            nint logicalLimit = *input->NewAllocation > (nint)paddedSize
+                ? *input->NewAllocation : (nint)paddedSize;
+            return (nuint)(logicalLimit < (nint)newPhysicalLimit ? logicalLimit : (nint)newPhysicalLimit);
+        }
+
+        private static unsafe void ThreadFreeListItemFront(FreeListInput* input, byte* item, nuint size)
+        {
+            uint bucketIndex = 0;
+            nuint bucketSize = input->FirstBucketSize;
+            while (bucketIndex + 1 < input->BucketCount && size >= bucketSize)
+            {
+                bucketIndex++;
+                bucketSize <<= 1;
+            }
+
+            FreeListBucket* bucket = input->Buckets + bucketIndex;
+            byte* head = *bucket->Head;
+            ((byte**)item)[2] = head;
+            ((byte**)item)[-1] = (byte*)FreeListEmpty;
+            if (*bucket->Tail is null)
+            {
+                *bucket->Tail = head;
+            }
+            if (input->DoublyLinkedFreeList != 0 && input->IsMaxGeneration != 0)
+            {
+                if (head is not null)
+                {
+                    ((byte**)head)[3] = item;
+                }
+                ((byte**)item)[3] = null;
+            }
+
+            *bucket->Head = item;
+            if (*bucket->Tail is null)
+            {
+                *bucket->Tail = item;
+            }
+        }
+
         [UnmanagedCallersOnly(EntryPoint = "RhpGCHeapConsumeSohFreeList", CallConvs = [typeof(CallConvCdecl)])]
-        internal static unsafe byte* RhpGCHeapConsumeSohFreeList(SohFreeListInput* input, nuint* limit)
+        internal static unsafe byte* RhpGCHeapConsumeSohFreeList(FreeListInput* input, nuint* limit)
         {
             *limit = 0;
             bool discardIfNoFit = input->BucketCount == 1;
             nuint paddedSize = unchecked(input->Size + input->AlignedMinObjectSize);
             for (uint bucketIndex = input->FirstBucket; bucketIndex < input->BucketCount; bucketIndex++)
             {
-                SohFreeListBucket* bucket = input->Buckets + bucketIndex;
+                FreeListBucket* bucket = input->Buckets + bucketIndex;
                 byte* previous = null;
                 byte* item = *bucket->Head;
                 while (item is not null)
@@ -148,55 +215,18 @@ namespace System.Runtime
                         input->FreeObjectBaseSize + *(nuint*)(item + (nint)input->NumComponentsOffset));
                     if (paddedSize <= itemSize)
                     {
-                        UnlinkSohFreeListItem(bucket, item, previous,
+                        UnlinkFreeListItem(bucket, item, previous,
                             input->DoublyLinkedFreeList != 0 && !discardIfNoFit);
 
-                        nuint minimumSize = input->ZeroingOptional == 0 && input->IsYoungestGeneration != 0
-                            ? input->AllocationQuantum : 0;
-                        nuint desiredSize = paddedSize > minimumSize ? paddedSize : minimumSize;
-                        nuint physicalLimit = itemSize < desiredSize ? itemSize : desiredSize;
-                        nint logicalLimit = *input->NewAllocation > (nint)paddedSize
-                            ? *input->NewAllocation : (nint)paddedSize;
-                        nuint allocationLimit = (nuint)(logicalLimit < (nint)physicalLimit
-                            ? logicalLimit : (nint)physicalLimit);
+                        nuint allocationLimit = LimitFromSize(input, input->Size, itemSize);
                         *input->NewAllocation = unchecked(*input->NewAllocation - (nint)allocationLimit);
 
                         byte* remain = item + (nint)allocationLimit;
                         nuint remainSize = unchecked(itemSize - allocationLimit);
                         if (remainSize >= input->AlignedMinFreeList)
                         {
-                            MakeSohFreeObject(input, remain, remainSize);
-
-                            uint remainBucket = 0;
-                            nuint bucketSize = input->FirstBucketSize;
-                            while (remainBucket + 1 < input->BucketCount && remainSize >= bucketSize)
-                            {
-                                remainBucket++;
-                                bucketSize <<= 1;
-                            }
-
-                            SohFreeListBucket* target = input->Buckets + remainBucket;
-                            byte* head = *target->Head;
-                            ((byte**)remain)[2] = head;
-                            ((byte**)remain)[-1] = (byte*)FreeListEmpty;
-                            if (*target->Tail is null)
-                            {
-                                *target->Tail = head;
-                            }
-                            if (input->DoublyLinkedFreeList != 0 && input->IsMaxGeneration != 0)
-                            {
-                                if (head is not null)
-                                {
-                                    ((byte**)head)[3] = remain;
-                                }
-                                ((byte**)remain)[3] = null;
-                            }
-
-                            *target->Head = remain;
-                            if (*target->Tail is null)
-                            {
-                                *target->Tail = remain;
-                            }
+                            MakeFreeObject(input, remain, remainSize);
+                            ThreadFreeListItemFront(input, remain, remainSize);
                         }
                         else
                         {
@@ -204,7 +234,7 @@ namespace System.Runtime
                         }
 
                         *input->FreeListSpace = unchecked(*input->FreeListSpace - allocationLimit);
-                        PrepareSohAllocationContext(input, item, allocationLimit);
+                        PrepareAllocationContext(input, item, allocationLimit);
                         *limit = allocationLimit;
                         return item;
                     }
@@ -213,7 +243,7 @@ namespace System.Runtime
                     if (discardIfNoFit)
                     {
                         *input->FreeObjectSpace = unchecked(*input->FreeObjectSpace + itemSize);
-                        UnlinkSohFreeListItem(bucket, item, previous, false);
+                        UnlinkFreeListItem(bucket, item, previous, false);
                         *input->FreeListSpace = unchecked(*input->FreeListSpace - itemSize);
                     }
                     else
@@ -221,6 +251,98 @@ namespace System.Runtime
                         previous = item;
                     }
                     item = next;
+                }
+            }
+
+            return null;
+        }
+
+        [UnmanagedCallersOnly(EntryPoint = "RhpGCHeapConsumeUohFreeList", CallConvs = [typeof(CallConvCdecl)])]
+        internal static unsafe byte* RhpGCHeapConsumeUohFreeList(
+            UohFreeListInput* uohInput, nuint* limit, UohFreeListFit* fit)
+        {
+            FreeListInput* input = &uohInput->Common;
+            *limit = 0;
+            fit->Item = null;
+            fit->Previous = null;
+            fit->Bucket = 0;
+
+            nuint size = input->Size;
+            for (uint bucketIndex = input->FirstBucket; bucketIndex < input->BucketCount; bucketIndex++)
+            {
+                FreeListBucket* bucket = input->Buckets + bucketIndex;
+                byte* previous = null;
+                byte* item = *bucket->Head;
+                while (item is not null)
+                {
+                    nuint itemSize = unchecked(
+                        input->FreeObjectBaseSize + *(nuint*)(item + (nint)input->NumComponentsOffset));
+                    nint diff = unchecked((nint)(itemSize - size) - (nint)uohInput->LohPad);
+
+                    // must fit exactly or leave formattable space
+                    if (diff == 0 || diff >= (nint)input->AlignedMinObjectSize)
+                    {
+                        // A concurrent mark makes uoh_alloc_set publish a BGC cookie, which native code must own.
+                        if (*uohInput->ConcurrentMarkInProgress != 0)
+                        {
+                            fit->Item = item;
+                            fit->Previous = previous;
+                            fit->Bucket = bucketIndex;
+                            return null;
+                        }
+
+                        if (*uohInput->BackgroundGcState == BackgroundGcStatePlanning)
+                        {
+                            Interlocked.Increment(ref *uohInput->UohAllocThreadCount);
+                        }
+
+                        UnlinkFreeListItem(bucket, item, previous,
+                            input->DoublyLinkedFreeList != 0 && input->BucketCount != 1);
+
+                        // Subtract min obj size because limit_from_size adds it. Not needed for LOH
+                        nuint allocationLimit = LimitFromSize(
+                            input, unchecked(size - input->AlignedMinObjectSize), itemSize);
+                        *input->NewAllocation = unchecked(*input->NewAllocation - (nint)allocationLimit);
+
+                        nuint savedItemSize = itemSize;
+                        nuint lohPad = uohInput->LohPad;
+                        if (lohPad != 0)
+                        {
+                            MakeFreeObject(input, item, lohPad);
+                            *input->FreeObjectSpace = unchecked(*input->FreeObjectSpace + lohPad);
+                            allocationLimit = unchecked(allocationLimit - lohPad);
+                            item += (nint)lohPad;
+                            itemSize = unchecked(itemSize - lohPad);
+                        }
+
+                        byte* remain = item + (nint)allocationLimit;
+                        nuint remainSize = unchecked(itemSize - allocationLimit);
+                        if (remainSize != 0)
+                        {
+                            MakeFreeObject(input, remain, remainSize);
+                        }
+                        if (remainSize >= input->AlignedMinFreeList)
+                        {
+                            if (remainSize >= input->MinFreeList)
+                            {
+                                *input->FreeListSpace = unchecked(*input->FreeListSpace + remainSize);
+                                ThreadFreeListItemFront(input, remain, remainSize);
+                            }
+                        }
+                        else
+                        {
+                            *input->FreeObjectSpace = unchecked(*input->FreeObjectSpace + remainSize);
+                        }
+                        *input->FreeListSpace = unchecked(*input->FreeListSpace - savedItemSize);
+                        *uohInput->FreeListAllocated = unchecked(*uohInput->FreeListAllocated + allocationLimit);
+
+                        PrepareAllocationContext(input, item, allocationLimit);
+                        *limit = allocationLimit;
+                        return item;
+                    }
+
+                    previous = item;
+                    item = ((byte**)item)[2];
                 }
             }
 

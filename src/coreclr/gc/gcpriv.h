@@ -402,6 +402,65 @@ class sorted_table;
 class seg_free_spaces;
 class gc_heap;
 
+#ifdef FEATURE_NATIVEAOT
+struct free_list_bucket
+{
+    uint8_t** head;
+    uint8_t** tail;
+};
+
+struct free_list_input
+{
+    free_list_bucket* buckets;
+    ptrdiff_t* new_allocation;
+    size_t* free_list_space;
+    size_t* free_obj_space;
+    uint8_t** alloc_ptr;
+    uint8_t** alloc_limit;
+    int64_t* alloc_bytes;
+    uint64_t* total_alloc_bytes;
+    bool* gen0_allocated_after_gc;
+    size_t size;
+    size_t aligned_min_object_size;
+    size_t aligned_min_free_list;
+    size_t allocation_quantum;
+    size_t first_bucket_size;
+    size_t free_object_method_table;
+    size_t num_components_offset;
+    size_t free_object_base_size_value;
+    size_t array_base_size;
+    size_t min_free_list_value;
+    size_t alignment_constant;
+    size_t default_aligned_min_object_size;
+    uint32_t first_bucket;
+    uint32_t bucket_count;
+    uint32_t zeroing_optional;
+    uint32_t is_youngest_generation;
+    uint32_t is_max_generation;
+    uint32_t is_soh_generation;
+    uint32_t use_regions;
+    uint32_t heap_verify_gc;
+    uint32_t doubly_linked_free_list;
+};
+
+struct uoh_free_list_input
+{
+    free_list_input common;
+    size_t* free_list_allocated;
+    uint32_t* concurrent_mark_in_progress;
+    int32_t* background_gc_state;
+    int32_t* uoh_alloc_thread_count;
+    size_t loh_pad;
+};
+
+struct uoh_free_list_fit
+{
+    uint8_t* item;
+    uint8_t* previous;
+    uint32_t bucket;
+};
+#endif // FEATURE_NATIVEAOT
+
 #define youngest_generation (generation_of (0))
 #define large_object_generation (generation_of (loh_generation))
 #define pinned_object_generation (generation_of (poh_generation))
@@ -2598,6 +2657,11 @@ private:
                            , bool context_prepared = false
 #endif // FEATURE_NATIVEAOT
                            );
+#ifdef FEATURE_NATIVEAOT
+    PER_HEAP_METHOD bool init_free_list_input (free_list_input* input, free_list_bucket* buckets,
+                                               int gen_number, size_t size, alloc_context* acontext,
+                                               uint32_t flags, int align_const, unsigned int first_bucket);
+#endif // FEATURE_NATIVEAOT
     PER_HEAP_METHOD void  leave_allocation_segment (generation* gen);
 
     PER_HEAP_METHOD void init_free_and_plug();

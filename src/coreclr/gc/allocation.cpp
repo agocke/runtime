@@ -5,50 +5,11 @@
 
 #ifdef FEATURE_NATIVEAOT
 static_assert(NUM_GEN2_ALIST <= MAX_SOH_BUCKET_COUNT);
+static_assert(NUM_LOH_ALIST <= MAX_BUCKET_COUNT);
+static_assert(NUM_POH_ALIST <= MAX_BUCKET_COUNT);
 
 extern "C" void F_CALL_CONV RhpGCHeapEnterAllocationCritical();
 extern "C" void F_CALL_CONV RhpGCHeapLeaveAllocationCritical();
-struct soh_free_list_bucket
-{
-    uint8_t** head;
-    uint8_t** tail;
-};
-
-struct soh_free_list_input
-{
-    soh_free_list_bucket* buckets;
-    ptrdiff_t* new_allocation;
-    size_t* free_list_space;
-    size_t* free_obj_space;
-    uint8_t** alloc_ptr;
-    uint8_t** alloc_limit;
-    int64_t* alloc_bytes;
-    uint64_t* total_alloc_bytes;
-    bool* gen0_allocated_after_gc;
-    size_t size;
-    size_t aligned_min_object_size;
-    size_t aligned_min_free_list;
-    size_t allocation_quantum;
-    size_t first_bucket_size;
-    size_t free_object_method_table;
-    size_t num_components_offset;
-    size_t free_object_base_size_value;
-    size_t array_base_size;
-    size_t min_free_list_value;
-    size_t alignment_constant;
-    size_t default_aligned_min_object_size;
-    uint32_t first_bucket;
-    uint32_t bucket_count;
-    uint32_t zeroing_optional;
-    uint32_t is_youngest_generation;
-    uint32_t is_max_generation;
-    uint32_t is_soh_generation;
-    uint32_t use_regions;
-    uint32_t heap_verify_gc;
-    uint32_t doubly_linked_free_list;
-};
-
-extern "C" uint8_t* RhpGCHeapConsumeSohFreeList(soh_free_list_input* input, size_t* limit);
 #endif // FEATURE_NATIVEAOT
 
 #ifdef SERVER_GC
@@ -58,6 +19,11 @@ namespace SVR
 namespace WKS
 {
 #endif // SERVER_GC
+
+#ifdef FEATURE_NATIVEAOT
+extern "C" uint8_t* RhpGCHeapConsumeSohFreeList(free_list_input* input, size_t* limit);
+extern "C" uint8_t* RhpGCHeapConsumeUohFreeList(uoh_free_list_input* input, size_t* limit, uoh_free_list_fit* fit);
+#endif // FEATURE_NATIVEAOT
 
 allocator::allocator (unsigned int num_b, int fbb, alloc_list* b, int gen)
 {
@@ -2381,21 +2347,13 @@ BOOL gc_heap::short_on_end_of_seg (heap_segment* seg)
     return !sufficient_p;
 }
 
-inline
-BOOL gc_heap::a_fit_free_list_p (int gen_number,
-                                 size_t size,
-                                 alloc_context* acontext,
-                                 uint32_t flags,
-                                 int align_const)
+#ifdef FEATURE_NATIVEAOT
+bool gc_heap::init_free_list_input (free_list_input* input, free_list_bucket* buckets,
+                                    int gen_number, size_t size, alloc_context* acontext,
+                                    uint32_t flags, int align_const, unsigned int a_l_idx)
 {
     generation* gen = generation_of (gen_number);
     allocator* gen_allocator = generation_allocator (gen);
-
-    unsigned int a_l_idx = gen_allocator->first_suitable_bucket(size);
-
-#ifdef FEATURE_NATIVEAOT
-    assert (gen_allocator->number_of_buckets() <= MAX_SOH_BUCKET_COUNT);
-    soh_free_list_bucket buckets[MAX_SOH_BUCKET_COUNT] = {};
     bool has_free_list = false;
     for (unsigned int i = 0; i < gen_allocator->number_of_buckets(); i++)
     {
@@ -2407,12 +2365,7 @@ BOOL gc_heap::a_fit_free_list_p (int gen_number,
         }
     }
 
-    if (!has_free_list)
-    {
-        return FALSE;
-    }
-
-    soh_free_list_input input = {
+    *input = {
         buckets,
         &dd_new_allocation (dynamic_data_of (gen_number)),
         &generation_free_list_space (gen),
@@ -2460,6 +2413,31 @@ BOOL gc_heap::a_fit_free_list_p (int gen_number,
         0,
 #endif // DOUBLY_LINKED_FL
     };
+
+    return has_free_list;
+}
+#endif // FEATURE_NATIVEAOT
+
+inline
+BOOL gc_heap::a_fit_free_list_p (int gen_number,
+                                 size_t size,
+                                 alloc_context* acontext,
+                                 uint32_t flags,
+                                 int align_const)
+{
+    generation* gen = generation_of (gen_number);
+    allocator* gen_allocator = generation_allocator (gen);
+
+    unsigned int a_l_idx = gen_allocator->first_suitable_bucket(size);
+
+#ifdef FEATURE_NATIVEAOT
+    assert (gen_allocator->number_of_buckets() <= MAX_SOH_BUCKET_COUNT);
+    free_list_bucket buckets[MAX_SOH_BUCKET_COUNT] = {};
+    free_list_input input;
+    if (!init_free_list_input (&input, buckets, gen_number, size, acontext, flags, align_const, a_l_idx))
+    {
+        return FALSE;
+    }
 
     size_t limit = 0;
     // Managed consumption must not allocate or call native code while the allocation lock is held.
@@ -2667,6 +2645,62 @@ BOOL gc_heap::a_fit_free_list_uoh_p (size_t size,
     unsigned int a_l_idx = 0;
     uint8_t* free_list = nullptr;
     uint8_t* prev_free_item = nullptr;
+
+#ifdef FEATURE_NATIVEAOT
+    {
+        assert (allocator->number_of_buckets() <= MAX_BUCKET_COUNT);
+        free_list_bucket buckets[MAX_BUCKET_COUNT] = {};
+        uoh_free_list_input input;
+        if (!init_free_list_input (&input.common, buckets, gen_number, size, acontext, flags, align_const,
+                                   allocator->first_suitable_bucket(size)))
+        {
+            return FALSE;
+        }
+
+        input.free_list_allocated = &generation_free_list_allocated (gen);
+#ifdef BACKGROUND_GC
+        input.concurrent_mark_in_progress = &cm_in_progress;
+        input.background_gc_state = (int32_t*)&current_c_gc_state;
+        input.uoh_alloc_thread_count = (int32_t*)&uoh_alloc_thread_count;
+#else
+        uint32_t no_concurrent_mark = 0;
+        int32_t no_background_gc_state = c_gc_state_free;
+        int32_t no_uoh_alloc_thread_count = 0;
+        input.concurrent_mark_in_progress = &no_concurrent_mark;
+        input.background_gc_state = &no_background_gc_state;
+        input.uoh_alloc_thread_count = &no_uoh_alloc_thread_count;
+#endif //BACKGROUND_GC
+        input.loh_pad = loh_pad;
+
+        size_t limit = 0;
+        uoh_free_list_fit fit = {};
+        // Managed consumption must not allocate or call native code while the allocation lock is held.
+        RhpGCHeapEnterAllocationCritical();
+        uint8_t* consumed = RhpGCHeapConsumeUohFreeList(&input, &limit, &fit);
+        RhpGCHeapLeaveAllocationCritical();
+
+        assert ((ptrdiff_t)generation_free_list_space (gen) >= 0);
+        if (consumed != nullptr)
+        {
+            adjust_limit_clr (consumed, limit, size, acontext, flags, 0, align_const, gen_number, true);
+
+            //fix the limit to compensate for adjust_limit_clr making it too short
+            acontext->alloc_limit += Align (min_obj_size, align_const);
+            return TRUE;
+        }
+
+        if (fit.item == nullptr)
+        {
+            return can_fit;
+        }
+
+        // A concurrent mark needs a BGC cookie, which must not be pending across a managed transition.
+        free_list = fit.item;
+        prev_free_item = fit.previous;
+        a_l_idx = fit.bucket;
+        goto found_fit;
+    }
+#endif // FEATURE_NATIVEAOT
 
     for (a_l_idx = allocator->first_suitable_bucket(size); a_l_idx < allocator->number_of_buckets(); a_l_idx++)
     {
