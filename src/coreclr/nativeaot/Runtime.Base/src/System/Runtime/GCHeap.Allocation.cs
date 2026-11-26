@@ -55,42 +55,48 @@ namespace System.Runtime
         }
 
         [StructLayout(LayoutKind.Sequential)]
-        internal unsafe struct UohFreeListInput
+        internal unsafe struct ExclusiveSyncView
+        {
+            internal byte** RwpObject;
+            internal int* NeedsChecking;
+            internal byte** AllocObjects;
+            internal int SpinCount;
+            internal int PendingAllocCount;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal unsafe struct UohTryFitInput
         {
             internal FreeListInput Common;
             internal nuint* FreeListAllocated;
             internal uint* ConcurrentMarkInProgress;
-            internal int* BackgroundGcState;
-            internal int* UohAllocThreadCount;
-            internal nuint LohPad;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        internal unsafe struct UohSegmentEndInput
-        {
-            internal FreeListInput Common;
-            internal byte** Allocated;
-            internal byte* Committed;
-            internal byte* Reserved;
             internal int* BackgroundRunning;
             internal nuint* BgcUohCurrentSize;
             internal int* BackgroundGcState;
             internal int* UohAllocThreadCount;
+            internal ExclusiveSyncView* BgcAllocLock;
             internal nuint LohPad;
-            internal nuint GrownLimit;
-            internal uint ClearSyncBlock;
-            internal HeapSegmentPrefix* Segment;
             internal nuint UohDeleteFlag;
-            internal uint* ConcurrentMarkInProgress;
-            internal uint NativeFallback;
+            internal uint ClearSyncBlock;
+            internal uint HasFreeList;
+            internal uint SearchSegments;
+            internal HeapSegmentPrefix* Segment;
+            internal nuint GrownLimit;
         }
 
+        private const uint UohTryFitNone = 0;
+        private const uint UohTryFitFreeList = 1;
+        private const uint UohTryFitSegmentEnd = 2;
+        private const uint UohTryFitGrowSegment = 3;
+
         [StructLayout(LayoutKind.Sequential)]
-        internal unsafe struct UohFreeListFit
+        internal unsafe struct UohTryFitResult
         {
-            internal byte* Item;
-            internal byte* Previous;
-            internal uint Bucket;
+            internal byte* Start;
+            internal nuint Limit;
+            internal HeapSegmentPrefix* Segment;
+            internal int Cookie;
+            internal uint Status;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -277,16 +283,71 @@ namespace System.Runtime
             return null;
         }
 
-        [UnmanagedCallersOnly(EntryPoint = "RhpGCHeapConsumeUohFreeList", CallConvs = [typeof(CallConvCdecl)])]
-        internal static unsafe byte* RhpGCHeapConsumeUohFreeList(
-            UohFreeListInput* uohInput, nuint* limit, UohFreeListFit* fit)
+        // Mirrors gc_heap::uoh_try_fit while the allocation lock is held. Native code grows segments, and
+        // finishes the allocation after the lock is released. A BGC cookie taken here is released before
+        // returning, so it is never pending across the native/managed boundary.
+        [UnmanagedCallersOnly(EntryPoint = "RhpGCHeapUohTryFit", CallConvs = [typeof(CallConvCdecl)])]
+        internal static unsafe void RhpGCHeapUohTryFit(UohTryFitInput* uohInput, UohTryFitResult* result)
+        {
+            result->Start = null;
+            result->Limit = 0;
+            result->Segment = null;
+            result->Cookie = -1;
+            result->Status = UohTryFitNone;
+
+            FreeListInput* input = &uohInput->Common;
+            if (uohInput->SearchSegments == 0)
+            {
+                if (uohInput->HasFreeList != 0 && TryFitUohFreeList(uohInput, result))
+                {
+                    return;
+                }
+
+                // Segment-end allocation reserves room for a trailing free object, which the caller adds back.
+                uohInput->SearchSegments = 1;
+                input->Size = unchecked(input->Size - input->AlignedMinObjectSize);
+            }
+
+            if (uohInput->GrownLimit != 0)
+            {
+                AllocateUohSegmentEnd(uohInput, uohInput->Segment, uohInput->GrownLimit, result);
+                return;
+            }
+
+            nuint size = input->Size;
+            nuint pad = unchecked(input->AlignedMinObjectSize + uohInput->LohPad);
+            for (HeapSegmentPrefix* segment = HeapSegmentReadWrite(uohInput->Segment);
+                segment is not null;
+                segment = HeapSegmentNextReadWrite(segment))
+            {
+                if ((segment->Flags & uohInput->UohDeleteFlag) != 0)
+                {
+                    continue;
+                }
+
+                byte* allocated = segment->Allocated;
+                byte* end = segment->Committed - (nint)pad;
+                if (SizeFits(input, size, allocated, end))
+                {
+                    AllocateUohSegmentEnd(
+                        uohInput, segment, LimitFromSize(input, size, (nuint)(end - allocated)), result);
+                    return;
+                }
+
+                end = segment->Reserved - (nint)pad;
+                if (segment->Reserved != segment->Committed && SizeFits(input, size, allocated, end))
+                {
+                    result->Segment = segment;
+                    result->Limit = LimitFromSize(input, size, (nuint)(end - allocated));
+                    result->Status = UohTryFitGrowSegment;
+                    return;
+                }
+            }
+        }
+
+        private static unsafe bool TryFitUohFreeList(UohTryFitInput* uohInput, UohTryFitResult* result)
         {
             FreeListInput* input = &uohInput->Common;
-            *limit = 0;
-            fit->Item = null;
-            fit->Previous = null;
-            fit->Bucket = 0;
-
             nuint size = input->Size;
             for (uint bucketIndex = input->FirstBucket; bucketIndex < input->BucketCount; bucketIndex++)
             {
@@ -302,19 +363,8 @@ namespace System.Runtime
                     // must fit exactly or leave formattable space
                     if (diff == 0 || diff >= (nint)input->AlignedMinObjectSize)
                     {
-                        // A concurrent mark makes uoh_alloc_set publish a BGC cookie, which native code must own.
-                        if (*uohInput->ConcurrentMarkInProgress != 0)
-                        {
-                            fit->Item = item;
-                            fit->Previous = previous;
-                            fit->Bucket = bucketIndex;
-                            return null;
-                        }
-
-                        if (*uohInput->BackgroundGcState == BackgroundGcStatePlanning)
-                        {
-                            Interlocked.Increment(ref *uohInput->UohAllocThreadCount);
-                        }
+                        int cookie = UohAllocSet(uohInput, item);
+                        TrackUohAllocation(uohInput);
 
                         UnlinkFreeListItem(bucket, item, previous,
                             input->DoublyLinkedFreeList != 0 && input->BucketCount != 1);
@@ -356,9 +406,12 @@ namespace System.Runtime
                         *input->FreeListSpace = unchecked(*input->FreeListSpace - savedItemSize);
                         *uohInput->FreeListAllocated = unchecked(*uohInput->FreeListAllocated + allocationLimit);
 
-                        PrepareAllocationContext(input, item, allocationLimit);
-                        *limit = allocationLimit;
-                        return item;
+                        FinishUohAllocation(uohInput, item, allocationLimit, cookie);
+                        result->Start = item;
+                        result->Limit = allocationLimit;
+                        result->Cookie = cookie;
+                        result->Status = UohTryFitFreeList;
+                        return true;
                     }
 
                     previous = item;
@@ -366,7 +419,7 @@ namespace System.Runtime
                 }
             }
 
-            return null;
+            return false;
         }
 
         private static unsafe bool SizeFits(FreeListInput* input, nuint size, byte* allocPointer, byte* allocLimit)
@@ -381,131 +434,171 @@ namespace System.Runtime
             return (nuint)(allocLimit - allocPointer) >= unchecked(size + input->AlignedMinObjectSize);
         }
 
-        // Returns the allocation start, or null. A null result with a nonzero limit asks native code to
-        // grow the segment to cover that limit and call back with GrownLimit set.
-        [UnmanagedCallersOnly(EntryPoint = "RhpGCHeapAllocateUohSegmentEnd", CallConvs = [typeof(CallConvCdecl)])]
-        internal static unsafe byte* RhpGCHeapAllocateUohSegmentEnd(UohSegmentEndInput* uohInput, nuint* limitOut)
-        {
-            return AllocateUohSegmentEnd(uohInput, limitOut);
-        }
-
-        // Native code handles segment growth, or resumes the search natively during a concurrent mark.
-        [UnmanagedCallersOnly(EntryPoint = "RhpGCHeapFindUohSegmentEnd", CallConvs = [typeof(CallConvCdecl)])]
-        internal static unsafe byte* RhpGCHeapFindUohSegmentEnd(UohSegmentEndInput* uohInput, nuint* limitOut)
-        {
-            *limitOut = 0;
-            uohInput->NativeFallback = 0;
-
-            if (uohInput->GrownLimit != 0)
-            {
-                if (uohInput->ConcurrentMarkInProgress is not null && *uohInput->ConcurrentMarkInProgress != 0)
-                {
-                    uohInput->NativeFallback = 1;
-                    return null;
-                }
-
-                HeapSegmentPrefix* grownSegment = uohInput->Segment;
-                uohInput->Allocated = &grownSegment->Allocated;
-                uohInput->Committed = grownSegment->Committed;
-                uohInput->Reserved = grownSegment->Reserved;
-                return AllocateUohSegmentEnd(uohInput, limitOut);
-            }
-
-            HeapSegmentPrefix* segment = HeapSegmentReadWrite(uohInput->Segment);
-            while (segment is not null)
-            {
-                uohInput->Segment = segment;
-                if ((segment->Flags & uohInput->UohDeleteFlag) != 0)
-                {
-                    segment = HeapSegmentNextReadWrite(segment);
-                    continue;
-                }
-
-                if (uohInput->ConcurrentMarkInProgress is not null && *uohInput->ConcurrentMarkInProgress != 0)
-                {
-                    uohInput->NativeFallback = 1;
-                    return null;
-                }
-
-                uohInput->Allocated = &segment->Allocated;
-                uohInput->Committed = segment->Committed;
-                uohInput->Reserved = segment->Reserved;
-
-                byte* start = AllocateUohSegmentEnd(uohInput, limitOut);
-                if (start is not null || *limitOut != 0)
-                {
-                    return start;
-                }
-
-                segment = HeapSegmentNextReadWrite(segment);
-            }
-
-            uohInput->Segment = null;
-            return null;
-        }
-
-        private static unsafe byte* AllocateUohSegmentEnd(UohSegmentEndInput* uohInput, nuint* limitOut)
+        private static unsafe void AllocateUohSegmentEnd(
+            UohTryFitInput* uohInput, HeapSegmentPrefix* segment, nuint limit, UohTryFitResult* result)
         {
             FreeListInput* input = &uohInput->Common;
-            *limitOut = 0;
-
-            byte** allocated = uohInput->Allocated;
-            nuint size = input->Size;
-            nuint limit = uohInput->GrownLimit;
-            if (limit == 0)
-            {
-                nuint pad = unchecked(input->AlignedMinObjectSize + uohInput->LohPad);
-
-                byte* end = uohInput->Committed - (nint)pad;
-                if (SizeFits(input, size, *allocated, end))
-                {
-                    limit = LimitFromSize(input, size, (nuint)(end - *allocated));
-                }
-                else
-                {
-                    end = uohInput->Reserved - (nint)pad;
-                    if (uohInput->Reserved != uohInput->Committed && SizeFits(input, size, *allocated, end))
-                    {
-                        *limitOut = LimitFromSize(input, size, (nuint)(end - *allocated));
-                    }
-
-                    return null;
-                }
-            }
-
             *input->NewAllocation = unchecked(*input->NewAllocation - (nint)limit);
 
-            if (*uohInput->BackgroundGcState == BackgroundGcStatePlanning)
-            {
-                Interlocked.Increment(ref *uohInput->UohAllocThreadCount);
-            }
+            int cookie = UohAllocSet(uohInput, segment->Allocated);
+            TrackUohAllocation(uohInput);
 
             nuint lohPad = uohInput->LohPad;
             if (lohPad != 0)
             {
-                MakeFreeObject(input, *allocated, lohPad);
+                MakeFreeObject(input, segment->Allocated, lohPad);
                 *input->FreeObjectSpace = unchecked(*input->FreeObjectSpace + lohPad);
-                *allocated += (nint)lohPad;
+                segment->Allocated += (nint)lohPad;
                 limit = unchecked(limit - lohPad);
             }
 
             if (uohInput->ClearSyncBlock != 0)
             {
                 // Make sure heap verification sees the cleared sync block before allocated moves.
-                ((void**)*allocated)[-1] = null;
+                ((void**)segment->Allocated)[-1] = null;
                 Interlocked.MemoryBarrier();
             }
 
-            byte* oldAllocated = *allocated;
+            byte* oldAllocated = segment->Allocated;
             if (*uohInput->BackgroundRunning != 0)
             {
                 *uohInput->BgcUohCurrentSize = unchecked(*uohInput->BgcUohCurrentSize + limit);
             }
 
-            *allocated += (nint)limit;
-            PrepareAllocationContext(input, oldAllocated, limit);
-            *limitOut = limit;
-            return oldAllocated;
+            segment->Allocated += (nint)limit;
+            FinishUohAllocation(uohInput, oldAllocated, limit, cookie);
+            result->Start = oldAllocated;
+            result->Limit = limit;
+            result->Segment = segment;
+            result->Cookie = cookie;
+            result->Status = UohTryFitSegmentEnd;
+        }
+
+        // bgc_track_uoh_alloc
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void TrackUohAllocation(UohTryFitInput* uohInput)
+        {
+            if (*uohInput->BackgroundGcState == BackgroundGcStatePlanning)
+            {
+                Interlocked.Increment(ref *uohInput->UohAllocThreadCount);
+            }
+        }
+
+        // Without a BGC cookie the allocation context is prepared here. With one, this is the locked prefix of
+        // bgc_uoh_alloc_clr: format the block so a concurrent mark can walk it, then release the cookie.
+        private static unsafe void FinishUohAllocation(UohTryFitInput* uohInput, byte* start, nuint limit, int cookie)
+        {
+            FreeListInput* input = &uohInput->Common;
+            if (cookie == -1)
+            {
+                PrepareAllocationContext(input, start, limit);
+                return;
+            }
+
+            MakeFreeObject(input, start, limit);
+
+            // clear_prev_bit: this is a temporary free object, not a free list item.
+            if (input->DoublyLinkedFreeList != 0 && limit >= input->MinFreeList)
+            {
+                ((byte**)start)[3] = null;
+            }
+
+            UohAllocDone(uohInput->BgcAllocLock, cookie);
+        }
+
+        // exclusive_sync::uoh_alloc_set
+        private static unsafe int UohAllocSet(UohTryFitInput* uohInput, byte* obj)
+        {
+            ExclusiveSyncView* view = uohInput->BgcAllocLock;
+            if (view is null || *uohInput->ConcurrentMarkInProgress == 0)
+            {
+                return -1;
+            }
+
+            while (true)
+            {
+                if (Interlocked.CompareExchange(ref *view->NeedsChecking, 1, 0) == 0)
+                {
+                    if (ReadRwpObject(view) == obj)
+                    {
+                        Volatile.Write(ref *view->NeedsChecking, 0);
+                        SpinAndSwitch(view, SpinUntilRwpObjectChanges, obj);
+                        continue;
+                    }
+
+                    int cookie = FindFreeAllocIndex(view);
+                    if (cookie != -1)
+                    {
+                        Volatile.Write(ref *(nint*)&view->AllocObjects[cookie], (nint)obj);
+                        Volatile.Write(ref *view->NeedsChecking, 0);
+                        return cookie;
+                    }
+
+                    Volatile.Write(ref *view->NeedsChecking, 0);
+                    SpinAndSwitch(view, SpinUntilFreeAllocIndex, null);
+                }
+                else
+                {
+                    SpinAndSwitch(view, SpinUntilNotChecking, null);
+                }
+            }
+        }
+
+        // exclusive_sync::uoh_alloc_done_with_index
+        private static unsafe void UohAllocDone(ExclusiveSyncView* view, int cookie)
+        {
+            Volatile.Write(ref *(nint*)&view->AllocObjects[cookie], 0);
+        }
+
+        private static unsafe byte* ReadRwpObject(ExclusiveSyncView* view)
+        {
+            return (byte*)Volatile.Read(ref *(nint*)view->RwpObject);
+        }
+
+        private static unsafe int FindFreeAllocIndex(ExclusiveSyncView* view)
+        {
+            for (int i = 0; i < view->PendingAllocCount; i++)
+            {
+                if (Volatile.Read(ref *(nint*)&view->AllocObjects[i]) == 0)
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+
+        private const int SpinUntilRwpObjectChanges = 0;
+        private const int SpinUntilFreeAllocIndex = 1;
+        private const int SpinUntilNotChecking = 2;
+
+        private static unsafe bool SpinConditionMet(ExclusiveSyncView* view, int condition, byte* obj)
+        {
+            return condition switch
+            {
+                SpinUntilRwpObjectChanges => ReadRwpObject(view) != obj,
+                SpinUntilFreeAllocIndex => FindFreeAllocIndex(view) != -1,
+                _ => Volatile.Read(ref *view->NeedsChecking) == 0,
+            };
+        }
+
+        // spin_and_switch. Both yields are direct calls, so the allocation critical section stays intact.
+        private static unsafe void SpinAndSwitch(ExclusiveSyncView* view, int condition, byte* obj)
+        {
+            for (int j = 0; j < view->SpinCount; j++)
+            {
+                if (SpinConditionMet(view, condition, obj))
+                {
+                    break;
+                }
+
+                InternalCalls.RhpGCHeapYieldProcessor();
+            }
+
+            if (!SpinConditionMet(view, condition, obj))
+            {
+                InternalCalls.RhpGCHeapYieldThread();
+            }
         }
     }
 }

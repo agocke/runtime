@@ -711,6 +711,17 @@ public:
         }
     }
 
+#ifdef FEATURE_NATIVEAOT
+    void get_view (exclusive_sync_view* view)
+    {
+        view->rwp_object = (uint8_t**)&rwp_object;
+        view->needs_checking = (int32_t*)&needs_checking;
+        view->alloc_objects = (uint8_t**)alloc_objects;
+        view->spin_count = spin_count;
+        view->pending_alloc_count = max_pending_allocs;
+    }
+#endif // FEATURE_NATIVEAOT
+
     void check()
     {
         for (int i = 0; i < max_pending_allocs; i++)

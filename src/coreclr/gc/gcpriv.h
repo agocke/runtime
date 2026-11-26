@@ -443,40 +443,49 @@ struct free_list_input
     uint32_t doubly_linked_free_list;
 };
 
-struct uoh_free_list_input
+struct exclusive_sync_view
+{
+    uint8_t** rwp_object;
+    int32_t* needs_checking;
+    uint8_t** alloc_objects;
+    int32_t spin_count;
+    int32_t pending_alloc_count;
+};
+
+struct uoh_try_fit_input
 {
     free_list_input common;
     size_t* free_list_allocated;
     uint32_t* concurrent_mark_in_progress;
-    int32_t* background_gc_state;
-    int32_t* uoh_alloc_thread_count;
-    size_t loh_pad;
-};
-
-struct uoh_segment_end_input
-{
-    free_list_input common;
-    uint8_t** allocated;
-    uint8_t* committed;
-    uint8_t* reserved;
     int32_t* background_running;
     size_t* bgc_uoh_current_size;
     int32_t* background_gc_state;
     int32_t* uoh_alloc_thread_count;
+    exclusive_sync_view* bgc_alloc_lock;
     size_t loh_pad;
-    size_t grown_limit;
-    uint32_t clear_sync_block;
-    heap_segment* segment;
     size_t uoh_delete_flag;
-    uint32_t* concurrent_mark_in_progress;
-    uint32_t native_fallback;
+    uint32_t clear_sync_block;
+    uint32_t has_free_list;
+    uint32_t search_segments;
+    heap_segment* segment;
+    size_t grown_limit;
 };
 
-struct uoh_free_list_fit
+enum uoh_try_fit_status : uint32_t
 {
-    uint8_t* item;
-    uint8_t* previous;
-    uint32_t bucket;
+    uoh_try_fit_none = 0,
+    uoh_try_fit_free_list = 1,
+    uoh_try_fit_segment_end = 2,
+    uoh_try_fit_grow_segment = 3,
+};
+
+struct uoh_try_fit_result
+{
+    uint8_t* start;
+    size_t limit;
+    heap_segment* segment;
+    int32_t cookie;
+    uint32_t status;
 };
 #endif // FEATURE_NATIVEAOT
 
@@ -2406,7 +2415,11 @@ private:
                             int align_const,
                             int lock_index,
                             BOOL check_used_p,
-                            heap_segment* seg);
+                            heap_segment* seg
+#ifdef FEATURE_NATIVEAOT
+                            , bool formatted_and_released = false
+#endif // FEATURE_NATIVEAOT
+                            );
 
     PER_HEAP_METHOD void bgc_track_uoh_alloc();
 
@@ -2680,9 +2693,6 @@ private:
     PER_HEAP_METHOD bool init_free_list_input (free_list_input* input, free_list_bucket* buckets,
                                                int gen_number, size_t size, alloc_context* acontext,
                                                uint32_t flags, int align_const, unsigned int first_bucket);
-    PER_HEAP_METHOD BOOL try_uoh_segment_end_fit (int gen_number, heap_segment* seg, size_t size,
-                                                  alloc_context* acontext, uint32_t flags, int align_const,
-                                                  BOOL* commit_failed_p);
 #endif // FEATURE_NATIVEAOT
     PER_HEAP_METHOD void  leave_allocation_segment (generation* gen);
 

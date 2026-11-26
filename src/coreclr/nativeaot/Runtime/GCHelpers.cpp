@@ -769,6 +769,17 @@ extern "C" void F_CALL_CONV RhpGCHeapLeaveAllocationCritical()
     ThreadStore::GetCurrentThread()->LeaveGCAllocationCritical();
 }
 
+// Called without a transition while a GC allocation critical section holds an allocation lock, as native spin_and_switch does.
+extern "C" void F_CALL_CONV RhpGCHeapYieldProcessor()
+{
+    PalYieldProcessor();
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapYieldThread()
+{
+    GCToOSInterface::YieldThread(0);
+}
+
 static Object* GcAllocInternal(MethodTable* pEEType, uint32_t uFlags, uintptr_t numElements, Thread* pThread)
 {
     ASSERT(!pThread->IsDoNotTriggerGcSet());

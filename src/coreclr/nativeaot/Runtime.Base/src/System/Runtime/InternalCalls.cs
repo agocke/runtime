@@ -98,6 +98,14 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern uint RhpGCHeapIsThreadDoNotTriggerGc();
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapYieldProcessor")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern void RhpGCHeapYieldProcessor();
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapYieldThread")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern void RhpGCHeapYieldThread();
+
         // These calls need a fresh P/Invoke transition frame before native code can block or trigger GC.
         [DllImport(RuntimeLibrary)]
         internal static extern void RhpGCHeapWaitForBackground();

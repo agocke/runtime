@@ -19,6 +19,10 @@ namespace System.Threading
             Unsafe.As<nint, VolatileIntPtr>(ref Unsafe.AsRef(in location)).Value;
 
         [Intrinsic]
+        public static void Write(ref int location, int value) =>
+            Unsafe.As<int, VolatileInt32>(ref location).Value = value;
+
+        [Intrinsic]
         public static void Write(ref nint location, nint value) =>
             Unsafe.As<nint, VolatileIntPtr>(ref location).Value = value;
     }
