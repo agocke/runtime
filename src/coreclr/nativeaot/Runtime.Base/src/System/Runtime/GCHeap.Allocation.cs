@@ -82,6 +82,14 @@ namespace System.Runtime
             internal uint SearchSegments;
             internal HeapSegmentPrefix* Segment;
             internal nuint GrownLimit;
+            internal nuint* BgcBeginUohSize;
+            internal nuint* EndUohSize;
+            internal nuint* BgcPlanningAllocation;
+            internal nuint* BgcMarkingAllocation;
+            internal nuint* NoBgcAllocation;
+            internal nuint MinUohSize;
+            internal float BgcNormalRatio;
+            internal float BgcWaitRatio;
         }
 
         private const uint UohTryFitNone = 0;
@@ -289,6 +297,363 @@ namespace System.Runtime
         [UnmanagedCallersOnly(EntryPoint = "RhpGCHeapUohTryFit", CallConvs = [typeof(CallConvCdecl)])]
         internal static unsafe void RhpGCHeapUohTryFit(UohTryFitInput* uohInput, UohTryFitResult* result)
         {
+            TryFitUoh(uohInput, result);
+        }
+
+        [UnmanagedCallersOnly(EntryPoint = "RhpGCHeapAllocateUoh", CallConvs = [typeof(CallConvCdecl)])]
+        internal static unsafe int RhpGCHeapAllocateUoh(
+            void* heap, int generation, nuint size, void* allocationContext, uint flags, int alignmentConstant,
+            UohTryFitResult* result, int* oomReason)
+        {
+            // The native caller sets this flag before the UCO transition. Clear it before any state-machine
+            // operation that can transition back to native; try-fit scopes the flag around its own critical work.
+            InternalCalls.RhpGCHeapLeaveAllocationCritical();
+
+            int bucketCount = InternalCalls.RhpGCHeapUohGetBucketCount(heap, generation);
+            FreeListBucket* buckets = stackalloc FreeListBucket[bucketCount];
+            UohTryFitInput* input = stackalloc UohTryFitInput[1];
+            ExclusiveSyncView* bgcAllocLockView = stackalloc ExclusiveSyncView[1];
+            *input = default;
+            *bgcAllocLockView = default;
+            *result = default;
+            *oomReason = 0;
+
+            InternalCalls.RhpGCHeapUohInitializeTryFitInput(
+                heap, generation, size, allocationContext, flags, alignmentConstant, input, buckets, bgcAllocLockView);
+
+            int state = UohAllocationStateStart;
+            nuint currentFullCompactGcCount = 0;
+
+            if (input->BackgroundRunning != null)
+            {
+                if (*input->BackgroundRunning != 0)
+                {
+                    if (*input->BackgroundGcState == BackgroundGcStatePlanning)
+                    {
+                        *input->BgcPlanningAllocation = unchecked(*input->BgcPlanningAllocation + size);
+                    }
+                    else
+                    {
+                        *input->BgcMarkingAllocation = unchecked(*input->BgcMarkingAllocation + size);
+                    }
+                }
+                else
+                {
+                    *input->NoBgcAllocation = unchecked(*input->NoBgcAllocation + size);
+                }
+            }
+
+            if (input->BackgroundRunning is not null && *input->BackgroundRunning != 0)
+            {
+                int bgcAction = GetInitialUohBackgroundAction(input);
+                // QCALLTYPE calls below enter a P/Invoke frame only after no allocation-critical flag or
+                // BGC cookie is active; the native helpers release and reacquire more_space_lock_uoh.
+                if (bgcAction == UohBackgroundActionYield)
+                {
+                    int mslStatus = InternalCalls.RhpGCHeapUohYield(heap);
+                    if (mslStatus == UohMslRetryDifferentHeap)
+                    {
+                        return UohAllocationStateRetry;
+                    }
+                }
+                else if (bgcAction == UohBackgroundActionWait)
+                {
+                    int mslStatus = InternalCalls.RhpGCHeapUohWaitForBackground(heap);
+                    if (mslStatus == UohMslRetryDifferentHeap)
+                    {
+                        return UohAllocationStateRetry;
+                    }
+                }
+            }
+
+            while (true)
+            {
+                InternalCalls.RhpGCHeapUohUpdateState(heap, state);
+
+                switch (state)
+                {
+                    case UohAllocationStateStart:
+                        state = UohAllocationStateTryFit;
+                        break;
+
+                    case UohAllocationStateTryFit:
+                    case UohAllocationStateTryFitNewSegment:
+                    case UohAllocationStateTryFitAfterCompactGc:
+                    case UohAllocationStateTryFitAfterBackgroundGc:
+                    {
+                        int commitFailed;
+                        bool canUseExisting = TryFitUohWithGrowth(heap, input, result, generation, size, out commitFailed);
+                        if (commitFailed != 0)
+                        {
+                            *oomReason = OomReasonCantCommit;
+                        }
+
+                        // TryFitUohWithGrowth has left the allocation-critical region before any wait or GC
+                        // transition in the state machine can run.
+                        state = state switch
+                        {
+                            UohAllocationStateTryFit =>
+                                canUseExisting ? UohAllocationStateCanAllocate :
+                                commitFailed != 0 ? UohAllocationStateTriggerFullCompactGc : UohAllocationStateAcquireSegment,
+                            UohAllocationStateTryFitNewSegment =>
+                                canUseExisting ? UohAllocationStateCanAllocate : UohAllocationStateTryFit,
+                            UohAllocationStateTryFitAfterCompactGc =>
+                                canUseExisting ? UohAllocationStateCanAllocate :
+                                commitFailed != 0 ? UohAllocationStateCantAllocate : UohAllocationStateAcquireAfterCompactGc,
+                            _ =>
+                                canUseExisting ? UohAllocationStateCanAllocate :
+                                commitFailed != 0 ? UohAllocationStateTriggerFullCompactGc : UohAllocationStateAcquireAfterBackgroundGc,
+                        };
+                        break;
+                    }
+
+                    case UohAllocationStateAcquireSegment:
+                    {
+                        currentFullCompactGcCount = InternalCalls.RhpGCHeapUohGetFullCompactGcCount(heap);
+                        int didFullCompactGc;
+                        int mslStatus;
+                        int canGetNewSegment = InternalCalls.RhpGCHeapUohAcquireSegment(
+                            heap, generation, size, oomReason, &didFullCompactGc, &mslStatus);
+                        if (mslStatus == UohMslRetryDifferentHeap)
+                        {
+                            return UohAllocationStateRetry;
+                        }
+
+                        state = canGetNewSegment != 0 ? UohAllocationStateTryFitNewSegment :
+                            didFullCompactGc != 0 ? UohAllocationStateCheckRetrySegment :
+                            UohAllocationStateCheckAndWaitForBackground;
+                        break;
+                    }
+
+                    case UohAllocationStateAcquireAfterCompactGc:
+                    {
+                        currentFullCompactGcCount = InternalCalls.RhpGCHeapUohGetFullCompactGcCount(heap);
+                        int didFullCompactGc;
+                        int mslStatus;
+                        int canGetNewSegment = InternalCalls.RhpGCHeapUohAcquireSegment(
+                            heap, generation, size, oomReason, &didFullCompactGc, &mslStatus);
+                        if (mslStatus == UohMslRetryDifferentHeap)
+                        {
+                            return UohAllocationStateRetry;
+                        }
+
+                        state = canGetNewSegment != 0 ? UohAllocationStateTryFitAfterCompactGc :
+                            UohAllocationStateCheckRetrySegment;
+                        break;
+                    }
+
+                    case UohAllocationStateAcquireAfterBackgroundGc:
+                    {
+                        currentFullCompactGcCount = InternalCalls.RhpGCHeapUohGetFullCompactGcCount(heap);
+                        int didFullCompactGc;
+                        int mslStatus;
+                        int canGetNewSegment = InternalCalls.RhpGCHeapUohAcquireSegment(
+                            heap, generation, size, oomReason, &didFullCompactGc, &mslStatus);
+                        if (mslStatus == UohMslRetryDifferentHeap)
+                        {
+                            return UohAllocationStateRetry;
+                        }
+
+                        state = canGetNewSegment != 0 ? UohAllocationStateTryFitNewSegment :
+                            didFullCompactGc != 0 ? UohAllocationStateCheckRetrySegment :
+                            UohAllocationStateTriggerFullCompactGc;
+                        break;
+                    }
+
+                    case UohAllocationStateCheckAndWaitForBackground:
+                    {
+                        int didFullCompactGc;
+                        int mslStatus;
+                        int bgcInProgress = InternalCalls.RhpGCHeapUohCheckAndWaitForBackground(
+                            heap, &didFullCompactGc, &mslStatus);
+                        if (mslStatus == UohMslRetryDifferentHeap)
+                        {
+                            return UohAllocationStateRetry;
+                        }
+
+                        state = bgcInProgress == 0 ? UohAllocationStateTriggerFullCompactGc :
+                            didFullCompactGc != 0 ? UohAllocationStateTryFitAfterCompactGc :
+                            UohAllocationStateTryFitAfterBackgroundGc;
+                        break;
+                    }
+
+                    case UohAllocationStateTriggerFullCompactGc:
+                    {
+                        int oom = *oomReason;
+                        int mslStatus;
+                        int gotFullCompactGc = InternalCalls.RhpGCHeapUohTriggerFullCompactGc(
+                            heap, &oom, &mslStatus);
+                        if (mslStatus == UohMslRetryDifferentHeap)
+                        {
+                            return UohAllocationStateRetry;
+                        }
+
+                        if (gotFullCompactGc != 0)
+                        {
+                            state = UohAllocationStateTryFitAfterCompactGc;
+                        }
+                        else
+                        {
+                            *oomReason = oom;
+                            state = UohAllocationStateCantAllocate;
+                        }
+                        break;
+                    }
+
+                    case UohAllocationStateCheckRetrySegment:
+                    {
+                        nuint segmentSize;
+                        ulong allocatedSinceCompactGc;
+                        ulong totalAllocatedSinceCompactGc;
+                        InternalCalls.RhpGCHeapUohGetRetryMetrics(
+                            heap, size, &segmentSize, &allocatedSinceCompactGc, &totalAllocatedSinceCompactGc);
+                        ulong retryThreshold = unchecked(2 * (ulong)segmentSize);
+                        bool shouldRetryGc = allocatedSinceCompactGc >= retryThreshold ||
+                            totalAllocatedSinceCompactGc >= retryThreshold;
+                        bool shouldRetryGetSegment = false;
+                        if (!shouldRetryGc)
+                        {
+                            nuint lastFullCompactGcCount = currentFullCompactGcCount;
+                            currentFullCompactGcCount = InternalCalls.RhpGCHeapUohGetFullCompactGcCount(heap);
+                            shouldRetryGetSegment = currentFullCompactGcCount > lastFullCompactGcCount;
+                        }
+
+                        state = shouldRetryGc ? UohAllocationStateTriggerFullCompactGc :
+                            shouldRetryGetSegment ? UohAllocationStateTryFitAfterCompactGc :
+                            UohAllocationStateCantAllocate;
+                        break;
+                    }
+
+                    case UohAllocationStateCanAllocate:
+                        return state;
+
+                    case UohAllocationStateCantAllocate:
+                    {
+                        int retryEnabled;
+                        nuint hardLimit;
+                        nuint currentTotalCommitted;
+                        nuint slackSpace;
+                        bool shouldRetryOtherHeap = false;
+                        if (*oomReason != OomReasonCantCommit)
+                        {
+                            InternalCalls.RhpGCHeapUohGetOtherHeapRetryData(
+                                heap, generation, &retryEnabled, &hardLimit, &currentTotalCommitted, &slackSpace);
+                            shouldRetryOtherHeap = retryEnabled != 0 &&
+                                unchecked(currentTotalCommitted + size) < unchecked(hardLimit - slackSpace);
+                        }
+
+                        if (shouldRetryOtherHeap)
+                        {
+                            state = UohAllocationStateRetry;
+                        }
+                        else
+                        {
+                            InternalCalls.RhpGCHeapUohFinishFailure(heap, size, *oomReason);
+                            return state;
+                        }
+
+                        InternalCalls.RhpGCHeapUohFinishFailure(heap, size, 0);
+                        return state;
+                    }
+
+                    default:
+                        *oomReason = OomReasonUnproductiveFullGc;
+                        state = UohAllocationStateCantAllocate;
+                        break;
+                }
+            }
+        }
+
+        private const int UohAllocationStateStart = 0;
+        private const int UohAllocationStateCanAllocate = 1;
+        private const int UohAllocationStateCantAllocate = 2;
+        private const int UohAllocationStateRetry = 3;
+        private const int UohAllocationStateTryFit = 4;
+        private const int UohAllocationStateTryFitNewSegment = 5;
+        private const int UohAllocationStateTryFitAfterCompactGc = 6;
+        private const int UohAllocationStateTryFitAfterBackgroundGc = 7;
+        private const int UohAllocationStateAcquireSegment = 11;
+        private const int UohAllocationStateAcquireAfterCompactGc = 12;
+        private const int UohAllocationStateAcquireAfterBackgroundGc = 13;
+        private const int UohAllocationStateCheckAndWaitForBackground = 14;
+        private const int UohAllocationStateTriggerFullCompactGc = 15;
+        private const int UohAllocationStateCheckRetrySegment = 18;
+
+        private const int UohBackgroundActionYield = 1;
+        private const int UohBackgroundActionWait = 2;
+        private const int UohMslRetryDifferentHeap = 1;
+        private const int OomReasonCantCommit = 2;
+        private const int OomReasonUnproductiveFullGc = 6;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe int GetInitialUohBackgroundAction(UohTryFitInput* input)
+        {
+            nuint currentSize = *input->BgcUohCurrentSize;
+            if (currentSize < unchecked(input->MinUohSize * 10))
+            {
+                return 0;
+            }
+
+            if (input->Common.UseRegions == 0 && *input->BgcBeginUohSize >= unchecked(2 * *input->EndUohSize))
+            {
+                return UohBackgroundActionWait;
+            }
+
+            nuint sizeIncreased = unchecked(currentSize - *input->BgcBeginUohSize);
+            float increasedRatio = (float)sizeIncreased / (float)*input->BgcBeginUohSize;
+            if (increasedRatio < input->BgcNormalRatio)
+            {
+                return 0;
+            }
+
+            return increasedRatio > input->BgcWaitRatio ? UohBackgroundActionWait : UohBackgroundActionYield;
+        }
+
+        private static unsafe bool TryFitUohWithGrowth(
+            void* heap, UohTryFitInput* input, UohTryFitResult* result, int generation, nuint size, out int commitFailed)
+        {
+            commitFailed = 0;
+            input->Common.Size = size;
+            input->SearchSegments = 0;
+            input->GrownLimit = 0;
+            InternalCalls.RhpGCHeapUohRefreshTryFitInput(heap, generation, input);
+
+            while (true)
+            {
+                // This flag prevents P/Invoke transitions while the allocation lock is held. The
+                // try-fit helper also releases any BGC allocation cookie before returning.
+                InternalCalls.RhpGCHeapEnterAllocationCritical();
+                TryFitUoh(input, result);
+                InternalCalls.RhpGCHeapLeaveAllocationCritical();
+
+                if (result->Status != UohTryFitGrowSegment)
+                {
+                    return result->Status == UohTryFitFreeList || result->Status == UohTryFitSegmentEnd;
+                }
+
+                int hardLimitShortSegmentEnd;
+                int grew = InternalCalls.RhpGCHeapUohGrowSegment(
+                    heap, result->Segment, result->Segment->Allocated + (nint)result->Limit,
+                    &hardLimitShortSegmentEnd);
+                if (grew == 0)
+                {
+                    if (input->Common.UseRegions != 0 || hardLimitShortSegmentEnd == 0)
+                    {
+                        commitFailed = 1;
+                        return false;
+                    }
+
+                    input->Segment = HeapSegmentNextReadWrite(result->Segment);
+                    continue;
+                }
+
+                input->Segment = result->Segment;
+                input->GrownLimit = result->Limit;
+            }
+        }
+
+        private static unsafe void TryFitUoh(UohTryFitInput* uohInput, UohTryFitResult* result)
+        {
             result->Start = null;
             result->Limit = 0;
             result->Segment = null;
@@ -460,7 +825,7 @@ namespace System.Runtime
             }
 
             byte* oldAllocated = segment->Allocated;
-            if (*uohInput->BackgroundRunning != 0)
+            if (uohInput->BackgroundRunning is not null && *uohInput->BackgroundRunning != 0)
             {
                 *uohInput->BgcUohCurrentSize = unchecked(*uohInput->BgcUohCurrentSize + limit);
             }
@@ -478,7 +843,8 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe void TrackUohAllocation(UohTryFitInput* uohInput)
         {
-            if (*uohInput->BackgroundGcState == BackgroundGcStatePlanning)
+            if (uohInput->BackgroundGcState is not null &&
+                *uohInput->BackgroundGcState == BackgroundGcStatePlanning)
             {
                 Interlocked.Increment(ref *uohInput->UohAllocThreadCount);
             }

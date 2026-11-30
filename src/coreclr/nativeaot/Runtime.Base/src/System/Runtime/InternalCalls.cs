@@ -165,6 +165,75 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe object RhpNewArrayFast(MethodTable* pEEType, nint length);
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohGetBucketCount")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe int RhpGCHeapUohGetBucketCount(void* heap, int generation);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohInitializeTryFitInput")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapUohInitializeTryFitInput(
+            void* heap, int generation, nuint size, void* allocationContext, uint flags, int alignmentConstant,
+            void* input, void* buckets, void* bgcAllocLockView);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohRefreshTryFitInput")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapUohRefreshTryFitInput(void* heap, int generation, void* input);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohUpdateState")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapUohUpdateState(void* heap, int state);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapEnterAllocationCritical")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern void RhpGCHeapEnterAllocationCritical();
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapLeaveAllocationCritical")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern void RhpGCHeapLeaveAllocationCritical();
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohGrowSegment")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe int RhpGCHeapUohGrowSegment(
+            void* heap, void* segment, void* highAddress, int* hardLimitShortSegmentEnd);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohGetFullCompactGcCount")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe nuint RhpGCHeapUohGetFullCompactGcCount(void* heap);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohGetRetryMetrics")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapUohGetRetryMetrics(
+            void* heap, nuint size, nuint* segmentSize, ulong* allocatedSinceCompactGc, ulong* totalAllocatedSinceCompactGc);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohGetOtherHeapRetryData")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapUohGetOtherHeapRetryData(
+            void* heap, int generation, int* enabled, nuint* hardLimit, nuint* currentTotalCommitted, nuint* slackSpace);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohFinishFailure")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapUohFinishFailure(void* heap, nuint size, int oomReason);
+
+        // These helpers may wait, acquire a contended lock, or trigger GC. Their QCALLTYPE entrypoints
+        // establish the transition frame and own releasing/reacquiring more_space_lock_uoh.
+        [DllImport(RuntimeLibrary)]
+        internal static extern unsafe int RhpGCHeapUohYield(void* heap);
+
+        [DllImport(RuntimeLibrary)]
+        internal static extern unsafe int RhpGCHeapUohWaitForBackground(void* heap);
+
+        [DllImport(RuntimeLibrary)]
+        internal static extern unsafe int RhpGCHeapUohAcquireSegment(
+            void* heap, int generation, nuint size, int* oomReason, int* didFullCompactGc, int* mslStatus);
+
+        [DllImport(RuntimeLibrary)]
+        internal static extern unsafe int RhpGCHeapUohCheckAndWaitForBackground(
+            void* heap, int* didFullCompactGc, int* mslStatus);
+
+        [DllImport(RuntimeLibrary)]
+        internal static extern unsafe int RhpGCHeapUohTriggerFullCompactGc(
+            void* heap, int* oomReason, int* mslStatus);
+
 #if FEATURE_64BIT_ALIGNMENT
         [RuntimeImport(RuntimeLibrary, "RhpNewFastAlign8")]
         [MethodImpl(MethodImplOptions.InternalCall)]
