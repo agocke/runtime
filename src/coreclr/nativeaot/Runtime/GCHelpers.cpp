@@ -65,6 +65,7 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapIsGcStartedWorkstation();
 extern "C" size_t F_CALL_CONV RhpGCHeapGetBlockingCollectionCountWorkstation();
 extern "C" uint32_t F_CALL_CONV RhpGCHeapIsBackgroundRunningWorkstation();
 extern "C" void F_CALL_CONV RhpGCHeapWaitForBackgroundWorkstation();
+extern "C" void F_CALL_CONV RhpGCHeapUohAllocWaitEventWorkstation(void* heap, int32_t begin);
 extern "C" size_t F_CALL_CONV RhpGCHeapGarbageCollectGenerationWorkstation(uint32_t generation, int32_t reason);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapUohGetBucketCountWorkstation(void* heap, int32_t generation);
 extern "C" void F_CALL_CONV RhpGCHeapUohInitializeTryFitInputWorkstation(
@@ -89,7 +90,6 @@ extern "C" int32_t F_CALL_CONV RhpGCHeapUohCheckAndWaitForBackgroundWorkstation(
 extern "C" int32_t F_CALL_CONV RhpGCHeapUohTriggerFullCompactGcWorkstation(
     void* heap, int32_t* oom_r, int32_t* msl_status);
 extern "C" void F_CALL_CONV RhpGCHeapUohGetMslViewWorkstation(void* heap, void* view);
-extern "C" int32_t F_CALL_CONV RhpGCHeapUohWaitForBackgroundWorkstation(void* heap);
 
 #ifdef FEATURE_SVR_GC
 extern "C" int32_t F_CALL_CONV RhpGCHeapGetNumberOfHeapsServer();
@@ -105,6 +105,7 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapIsGcStartedServer();
 extern "C" size_t F_CALL_CONV RhpGCHeapGetBlockingCollectionCountServer();
 extern "C" uint32_t F_CALL_CONV RhpGCHeapIsBackgroundRunningServer();
 extern "C" void F_CALL_CONV RhpGCHeapWaitForBackgroundServer();
+extern "C" void F_CALL_CONV RhpGCHeapUohAllocWaitEventServer(void* heap, int32_t begin);
 extern "C" size_t F_CALL_CONV RhpGCHeapGarbageCollectGenerationServer(uint32_t generation, int32_t reason);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapUohGetBucketCountServer(void* heap, int32_t generation);
 extern "C" void F_CALL_CONV RhpGCHeapUohInitializeTryFitInputServer(
@@ -129,7 +130,6 @@ extern "C" int32_t F_CALL_CONV RhpGCHeapUohCheckAndWaitForBackgroundServer(
 extern "C" int32_t F_CALL_CONV RhpGCHeapUohTriggerFullCompactGcServer(
     void* heap, int32_t* oom_r, int32_t* msl_status);
 extern "C" void F_CALL_CONV RhpGCHeapUohGetMslViewServer(void* heap, void* view);
-extern "C" int32_t F_CALL_CONV RhpGCHeapUohWaitForBackgroundServer(void* heap);
 #endif // FEATURE_SVR_GC
 
 // Perform any runtime-startup initialization needed by the GC, HandleTable or environmental code in gcenv.ee.
@@ -336,6 +336,26 @@ extern "C" void QCALLTYPE RhpGCHeapWaitForBackground()
     pThread->EnablePreemptiveMode();
 }
 
+extern "C" void QCALLTYPE RhpGCHeapUohAllocWaitEvent(void* heap, int32_t begin)
+{
+    Thread* pThread = ThreadStore::GetCurrentThread();
+    pThread->DeferTransitionFrame();
+    pThread->DisablePreemptiveMode();
+
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        RhpGCHeapUohAllocWaitEventServer(heap, begin);
+    }
+    else
+#endif // FEATURE_SVR_GC
+    {
+        RhpGCHeapUohAllocWaitEventWorkstation(heap, begin);
+    }
+
+    pThread->EnablePreemptiveMode();
+}
+
 extern "C" size_t QCALLTYPE RhpGCHeapGarbageCollectGeneration(uint32_t generation, int32_t reason)
 {
     Thread* pThread = ThreadStore::GetCurrentThread();
@@ -507,28 +527,6 @@ extern "C" void QCALLTYPE RhpGCHeapSleepForGc(uint32_t milliseconds)
 // Empty preemptive window: the caller's P/Invoke return performs the trap check.
 extern "C" void QCALLTYPE RhpGCHeapPreemptiveCheckpoint()
 {
-}
-
-extern "C" int32_t QCALLTYPE RhpGCHeapUohWaitForBackground(void* heap)
-{
-    Thread* pThread = ThreadStore::GetCurrentThread();
-    pThread->DeferTransitionFrame();
-    pThread->DisablePreemptiveMode();
-
-    int32_t status;
-#ifdef FEATURE_SVR_GC
-    if (GCHeapUtilities::IsServerHeap())
-    {
-        status = RhpGCHeapUohWaitForBackgroundServer(heap);
-    }
-    else
-#endif // FEATURE_SVR_GC
-    {
-        status = RhpGCHeapUohWaitForBackgroundWorkstation(heap);
-    }
-
-    pThread->EnablePreemptiveMode();
-    return status;
 }
 
 extern "C" int32_t QCALLTYPE RhpGCHeapUohAcquireSegment(

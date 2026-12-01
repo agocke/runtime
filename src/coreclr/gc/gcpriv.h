@@ -466,6 +466,7 @@ struct uoh_msl_view
     int32_t current_thread_created_by_gc;
     uint32_t is_multiple_heaps;
     void* heap;
+    void* background_gc_done_event;
 };
 
 static_assert(offsetof(uoh_msl_view, lock) == 0);
@@ -480,7 +481,8 @@ static_assert(offsetof(uoh_msl_view, released_by_gc) == 8 * sizeof(void*));
 static_assert(offsetof(uoh_msl_view, current_thread_created_by_gc) == 9 * sizeof(void*));
 static_assert(offsetof(uoh_msl_view, is_multiple_heaps) == 9 * sizeof(void*) + sizeof(int32_t));
 static_assert(offsetof(uoh_msl_view, heap) == (sizeof(void*) == 8 ? 10 : 11) * sizeof(void*));
-static_assert(sizeof(uoh_msl_view) == (sizeof(void*) == 8 ? 11 : 12) * sizeof(void*));
+static_assert(offsetof(uoh_msl_view, background_gc_done_event) == (sizeof(void*) == 8 ? 11 : 12) * sizeof(void*));
+static_assert(sizeof(uoh_msl_view) == (sizeof(void*) == 8 ? 12 : 13) * sizeof(void*));
 static_assert(offsetof(GCDebugSpinLock, lock) == 0);
 #ifdef _DEBUG
 static_assert(offsetof(GCDebugSpinLock, holding_thread) ==
@@ -5822,7 +5824,7 @@ public:
     PER_HEAP_METHOD void uoh_finish_failure (size_t size, oom_reason reason);
     PER_HEAP_METHOD size_t uoh_get_full_compact_gc_count ();
     PER_HEAP_METHOD void uoh_get_msl_view (uoh_msl_view* view);
-    PER_HEAP_METHOD enter_msl_status uoh_wait_for_bgc ();
+    PER_HEAP_METHOD void uoh_alloc_wait_event (int32_t begin);
     PER_HEAP_METHOD BOOL uoh_acquire_segment (
         int gen_number, size_t size, BOOL* did_full_compact_gc, oom_reason* oom_r, enter_msl_status* msl_status);
     PER_HEAP_METHOD BOOL uoh_check_and_wait_for_bgc (

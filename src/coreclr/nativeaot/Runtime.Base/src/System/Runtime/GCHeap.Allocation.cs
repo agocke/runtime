@@ -79,6 +79,7 @@ namespace System.Runtime
             internal int CurrentThreadCreatedByGc;
             internal uint IsMultipleHeaps;
             internal void* Heap;
+            internal void* BackgroundGcDoneEvent;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -132,6 +133,18 @@ namespace System.Runtime
             // SPINLOCK_HISTORY is disabled for NativeAOT, so add_saved_spinlock_info is omitted.
             LeaveSpinLock(view);
             InternalCalls.RhpGCHeapYieldThreadForGc();
+            return EnterSpinLockMsl(view);
+        }
+
+        private static unsafe int UohWaitForBackground(void* heap)
+        {
+            UohMslView* view = stackalloc UohMslView[1];
+            InternalCalls.RhpGCHeapUohGetMslView(heap, view);
+
+            LeaveSpinLock(view);
+            InternalCalls.RhpGCHeapUohAllocWaitEvent(heap, 1);
+            InternalCalls.RhpGCHeapWaitForEvent(view->BackgroundGcDoneEvent, InfiniteTimeout);
+            InternalCalls.RhpGCHeapUohAllocWaitEvent(heap, 0);
             return EnterSpinLockMsl(view);
         }
 
@@ -385,7 +398,7 @@ namespace System.Runtime
                 }
                 else if (bgcAction == UohBackgroundActionWait)
                 {
-                    int mslStatus = InternalCalls.RhpGCHeapUohWaitForBackground(heap);
+                    int mslStatus = UohWaitForBackground(heap);
                     if (mslStatus == UohMslRetryDifferentHeap)
                     {
                         return UohAllocationStateRetry;

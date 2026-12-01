@@ -2584,6 +2584,11 @@ void gc_heap::uoh_get_msl_view (uoh_msl_view* view)
     view->is_multiple_heaps = 0;
 #endif // MULTIPLE_HEAPS
     view->gc_in_progress = &GCHeap::GcInProgress;
+#ifdef BACKGROUND_GC
+    view->background_gc_done_event = &background_gc_done_event;
+#else
+    view->background_gc_done_event = nullptr;
+#endif //BACKGROUND_GC
 #ifdef _DEBUG
     view->holding_thread = &more_space_lock_uoh.holding_thread;
     view->released_by_gc = &more_space_lock_uoh.released_by_gc_p;
@@ -2595,12 +2600,19 @@ void gc_heap::uoh_get_msl_view (uoh_msl_view* view)
 #endif // _DEBUG
 }
 
-enter_msl_status gc_heap::uoh_wait_for_bgc ()
+void gc_heap::uoh_alloc_wait_event (int32_t begin)
 {
 #ifdef BACKGROUND_GC
-    return wait_for_background (awr_uoh_alloc_during_bgc, true);
+    if (begin != 0)
+    {
+        fire_alloc_wait_event_begin (awr_uoh_alloc_during_bgc);
+    }
+    else
+    {
+        fire_alloc_wait_event_end (awr_uoh_alloc_during_bgc);
+    }
 #else
-    return msl_entered;
+    UNREFERENCED_PARAMETER(begin);
 #endif //BACKGROUND_GC
 }
 
@@ -2736,9 +2748,9 @@ extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohGetMslView)(void* he
     view->heap = heap;
 }
 
-extern "C" int32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohWaitForBackground)(void* heap)
+extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohAllocWaitEvent)(void* heap, int32_t begin)
 {
-    return static_cast<gc_heap*>(heap)->uoh_wait_for_bgc();
+    static_cast<gc_heap*>(heap)->uoh_alloc_wait_event (begin);
 }
 
 #undef RH_GC_POLICY_EXPORT
