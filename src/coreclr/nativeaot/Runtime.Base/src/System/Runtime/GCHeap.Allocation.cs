@@ -65,6 +65,23 @@ namespace System.Runtime
         }
 
         [StructLayout(LayoutKind.Sequential)]
+        internal unsafe struct UohMslView
+        {
+            internal int* Lock;
+            internal int* GcStarted;
+            internal int* SuspensionPending;
+            internal uint NumProcessors;
+            internal uint* YpSpinCountUnit;
+            internal void* GcDoneEvent;
+            internal int* GcInProgress;
+            internal nint* HoldingThread;
+            internal int* ReleasedByGc;
+            internal int CurrentThreadCreatedByGc;
+            internal uint IsMultipleHeaps;
+            internal void* Heap;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         internal unsafe struct UohTryFitInput
         {
             internal FreeListInput Common;
@@ -105,6 +122,17 @@ namespace System.Runtime
             internal HeapSegmentPrefix* Segment;
             internal int Cookie;
             internal uint Status;
+        }
+
+        private static unsafe int UohYieldForBgc(void* heap)
+        {
+            UohMslView* view = stackalloc UohMslView[1];
+            InternalCalls.RhpGCHeapUohGetMslView(heap, view);
+
+            // SPINLOCK_HISTORY is disabled for NativeAOT, so add_saved_spinlock_info is omitted.
+            LeaveSpinLock(view);
+            InternalCalls.RhpGCHeapYieldThreadForGc();
+            return EnterSpinLockMsl(view);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -346,11 +374,10 @@ namespace System.Runtime
             if (input->BackgroundRunning is not null && *input->BackgroundRunning != 0)
             {
                 int bgcAction = GetInitialUohBackgroundAction(input);
-                // QCALLTYPE calls below enter a P/Invoke frame only after no allocation-critical flag or
-                // BGC cookie is active; the native helpers release and reacquire more_space_lock_uoh.
+                // Calls below transition only after allocation-critical state is cleared and no BGC cookie is active.
                 if (bgcAction == UohBackgroundActionYield)
                 {
-                    int mslStatus = InternalCalls.RhpGCHeapUohYield(heap);
+                    int mslStatus = UohYieldForBgc(heap);
                     if (mslStatus == UohMslRetryDifferentHeap)
                     {
                         return UohAllocationStateRetry;

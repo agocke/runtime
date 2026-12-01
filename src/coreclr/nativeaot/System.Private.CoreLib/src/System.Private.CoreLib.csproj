@@ -512,6 +512,9 @@
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.DynamicTuning.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.DynamicTuning.cs</Link>
     </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.Gc.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.Gc.cs</Link>
+    </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.GcEE.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.GcEE.cs</Link>
     </Compile>

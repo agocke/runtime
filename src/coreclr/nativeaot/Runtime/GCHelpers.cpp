@@ -88,7 +88,7 @@ extern "C" int32_t F_CALL_CONV RhpGCHeapUohCheckAndWaitForBackgroundWorkstation(
     void* heap, int32_t* did_full_compact_gc, int32_t* msl_status);
 extern "C" int32_t F_CALL_CONV RhpGCHeapUohTriggerFullCompactGcWorkstation(
     void* heap, int32_t* oom_r, int32_t* msl_status);
-extern "C" int32_t F_CALL_CONV RhpGCHeapUohYieldWorkstation(void* heap);
+extern "C" void F_CALL_CONV RhpGCHeapUohGetMslViewWorkstation(void* heap, void* view);
 extern "C" int32_t F_CALL_CONV RhpGCHeapUohWaitForBackgroundWorkstation(void* heap);
 
 #ifdef FEATURE_SVR_GC
@@ -128,7 +128,7 @@ extern "C" int32_t F_CALL_CONV RhpGCHeapUohCheckAndWaitForBackgroundServer(
     void* heap, int32_t* did_full_compact_gc, int32_t* msl_status);
 extern "C" int32_t F_CALL_CONV RhpGCHeapUohTriggerFullCompactGcServer(
     void* heap, int32_t* oom_r, int32_t* msl_status);
-extern "C" int32_t F_CALL_CONV RhpGCHeapUohYieldServer(void* heap);
+extern "C" void F_CALL_CONV RhpGCHeapUohGetMslViewServer(void* heap, void* view);
 extern "C" int32_t F_CALL_CONV RhpGCHeapUohWaitForBackgroundServer(void* heap);
 #endif // FEATURE_SVR_GC
 
@@ -476,26 +476,37 @@ extern "C" void F_CALL_CONV RhpGCHeapUohFinishFailure(void* heap, size_t size, i
     RhpGCHeapUohFinishFailureWorkstation(heap, size, reason);
 }
 
-extern "C" int32_t QCALLTYPE RhpGCHeapUohYield(void* heap)
+extern "C" void F_CALL_CONV RhpGCHeapUohGetMslView(void* heap, void* view)
 {
-    Thread* pThread = ThreadStore::GetCurrentThread();
-    pThread->DeferTransitionFrame();
-    pThread->DisablePreemptiveMode();
-
-    int32_t status;
 #ifdef FEATURE_SVR_GC
     if (GCHeapUtilities::IsServerHeap())
     {
-        status = RhpGCHeapUohYieldServer(heap);
+        RhpGCHeapUohGetMslViewServer(heap, view);
+        return;
     }
-    else
 #endif // FEATURE_SVR_GC
-    {
-        status = RhpGCHeapUohYieldWorkstation(heap);
-    }
+    RhpGCHeapUohGetMslViewWorkstation(heap, view);
+}
 
-    pThread->EnablePreemptiveMode();
-    return status;
+// P/Invoke transitions bracket these OS operations; the primitives themselves never change thread mode.
+extern "C" uint32_t QCALLTYPE RhpGCHeapWaitForEvent(void* gc_event, uint32_t timeout)
+{
+    return static_cast<GCEvent*>(gc_event)->Wait(timeout, FALSE);
+}
+
+extern "C" void QCALLTYPE RhpGCHeapYieldThreadForGc()
+{
+    GCToOSInterface::YieldThread(0);
+}
+
+extern "C" void QCALLTYPE RhpGCHeapSleepForGc(uint32_t milliseconds)
+{
+    GCToOSInterface::Sleep(milliseconds);
+}
+
+// Empty preemptive window: the caller's P/Invoke return performs the trap check.
+extern "C" void QCALLTYPE RhpGCHeapPreemptiveCheckpoint()
+{
 }
 
 extern "C" int32_t QCALLTYPE RhpGCHeapUohWaitForBackground(void* heap)

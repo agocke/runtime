@@ -2569,23 +2569,30 @@ void gc_heap::uoh_finish_failure (size_t size, oom_reason reason)
     leave_spin_lock (&more_space_lock_uoh);
 }
 
-enter_msl_status gc_heap::uoh_yield_for_bgc ()
+void gc_heap::uoh_get_msl_view (uoh_msl_view* view)
 {
-    enter_msl_status msl_status = msl_entered;
-    add_saved_spinlock_info (true, me_release, mt_alloc_large, msl_status);
-    leave_spin_lock (&more_space_lock_uoh);
-    bool cooperative_mode = enable_preemptive();
-    GCToOSInterface::YieldThread (0);
-    disable_preemptive (cooperative_mode);
-
-    msl_status = enter_spin_lock_msl (&more_space_lock_uoh);
-    if (msl_status != msl_retry_different_heap)
-    {
-        add_saved_spinlock_info (true, me_acquire, mt_alloc_large, msl_status);
-        dprintf (SPINLOCK_LOG, ("[%d]spin Emsl uoh", heap_number));
-    }
-
-    return msl_status;
+    view->lock = &more_space_lock_uoh.lock;
+    view->gc_started = &gc_started;
+    view->suspension_pending = &g_fSuspensionPending;
+    view->num_processors = g_num_processors;
+    view->yp_spin_count_unit = &yp_spin_count_unit;
+#ifdef MULTIPLE_HEAPS
+    view->gc_done_event = &g_heaps[heap_select::select_heap(nullptr)]->gc_done_event;
+    view->is_multiple_heaps = 1;
+#else // MULTIPLE_HEAPS
+    view->gc_done_event = &gc_done_event;
+    view->is_multiple_heaps = 0;
+#endif // MULTIPLE_HEAPS
+    view->gc_in_progress = &GCHeap::GcInProgress;
+#ifdef _DEBUG
+    view->holding_thread = &more_space_lock_uoh.holding_thread;
+    view->released_by_gc = &more_space_lock_uoh.released_by_gc_p;
+    view->current_thread_created_by_gc = GCToEEInterface::WasCurrentThreadCreatedByGC() ? 1 : 0;
+#else // _DEBUG
+    view->holding_thread = nullptr;
+    view->released_by_gc = nullptr;
+    view->current_thread_created_by_gc = 0;
+#endif // _DEBUG
 }
 
 enter_msl_status gc_heap::uoh_wait_for_bgc ()
@@ -2723,9 +2730,10 @@ extern "C" int32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohTriggerFullCompac
     return result ? 1 : 0;
 }
 
-extern "C" int32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohYield)(void* heap)
+extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohGetMslView)(void* heap, uoh_msl_view* view)
 {
-    return static_cast<gc_heap*>(heap)->uoh_yield_for_bgc();
+    static_cast<gc_heap*>(heap)->uoh_get_msl_view(view);
+    view->heap = heap;
 }
 
 extern "C" int32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohWaitForBackground)(void* heap)

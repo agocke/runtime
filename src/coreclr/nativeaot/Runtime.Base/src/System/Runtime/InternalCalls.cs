@@ -214,13 +214,27 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapUohFinishFailure(void* heap, nuint size, int oomReason);
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohGetMslView")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapUohGetMslView(void* heap, RuntimeExports.UohMslView* view);
+
         // These helpers may wait, acquire a contended lock, or trigger GC. Their QCALLTYPE entrypoints
         // establish the transition frame and own releasing/reacquiring more_space_lock_uoh.
         [DllImport(RuntimeLibrary)]
-        internal static extern unsafe int RhpGCHeapUohYield(void* heap);
+        internal static extern unsafe int RhpGCHeapUohWaitForBackground(void* heap);
+
+        // Normal P/Invoke transitions provide the preemptive-mode window around each blocking OS operation.
+        [DllImport(RuntimeLibrary)]
+        internal static extern unsafe uint RhpGCHeapWaitForEvent(void* gcEvent, uint timeout);
 
         [DllImport(RuntimeLibrary)]
-        internal static extern unsafe int RhpGCHeapUohWaitForBackground(void* heap);
+        internal static extern void RhpGCHeapYieldThreadForGc();
+
+        [DllImport(RuntimeLibrary)]
+        internal static extern void RhpGCHeapSleepForGc(uint milliseconds);
+
+        [DllImport(RuntimeLibrary)]
+        internal static extern void RhpGCHeapPreemptiveCheckpoint();
 
         [DllImport(RuntimeLibrary)]
         internal static extern unsafe int RhpGCHeapUohAcquireSegment(
