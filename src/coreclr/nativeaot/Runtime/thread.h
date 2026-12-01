@@ -179,6 +179,26 @@ struct ReversePInvokeFrame
     Thread* m_savedThread;
 };
 
+// A GC allocation critical section can enter UnmanagedCallersOnly code while the thread is already in
+// cooperative mode. In that case the reverse PInvoke frame records the outer deferred transition frame,
+// tagged with this bit, so that stack walks can skip the native GC frames and the return path can stay in
+// cooperative mode.
+#define COOPERATIVE_REVERSE_PINVOKE_TAG ((uintptr_t)1)
+
+inline bool IsCooperativeReversePInvokeSavedFrame(PInvokeTransitionFrame* pFrame)
+{
+    return (pFrame != TOP_OF_STACK_MARKER) && (((uintptr_t)pFrame & COOPERATIVE_REVERSE_PINVOKE_TAG) != 0);
+}
+
+// Returns the transition frame to resume a stack walk from after unwinding a reverse PInvoke frame.
+inline PInvokeTransitionFrame* GetReversePInvokePreviousTransitionFrame(PInvokeTransitionFrame* pSavedFrame)
+{
+    if (IsCooperativeReversePInvokeSavedFrame(pSavedFrame))
+        return (PInvokeTransitionFrame*)((uintptr_t)pSavedFrame & ~COOPERATIVE_REVERSE_PINVOKE_TAG);
+
+    return pSavedFrame;
+}
+
 class Thread : private RuntimeThreadLocals
 {
     friend class AsmOffsets;

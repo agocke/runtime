@@ -1842,6 +1842,7 @@ UnwindOutOfCurrentManagedFrame:
 
     FAILFAST_OR_DAC_FAIL(GetCodeManager()->UnwindStackFrame(&m_methodInfo, unwindFlags, &m_RegDisplay,
                                                             &m_pPreviousTransitionFrame));
+    m_pPreviousTransitionFrame = GetReversePInvokePreviousTransitionFrame(m_pPreviousTransitionFrame);
 
     if (m_pPreviousTransitionFrame != NULL)
     {

@@ -172,8 +172,18 @@ inline void VolatileStoreWithoutBarrier(PInvokeTransitionFrame** frameRef, PInvo
 
 FORCEINLINE void Thread::InlineReversePInvokeReturn(ReversePInvokeFrame* pFrame)
 {
+    PInvokeTransitionFrame* pSavedFrame = pFrame->m_savedPInvokeTransitionFrame;
+    if (IsCooperativeReversePInvokeSavedFrame(pSavedFrame))
+    {
+        // The call was entered in cooperative mode, so stay there. Nested GC helper PInvokes may have
+        // replaced the deferred transition frame; restore the one that belongs to the outer GC helper.
+        ASSERT(IsCurrentThreadInCooperativeMode());
+        m_pDeferredTransitionFrame = GetReversePInvokePreviousTransitionFrame(pSavedFrame);
+        return;
+    }
+
     // set our mode to preemptive
-    VolatileStoreWithoutBarrier(&m_pTransitionFrame, pFrame->m_savedPInvokeTransitionFrame);
+    VolatileStoreWithoutBarrier(&m_pTransitionFrame, pSavedFrame);
 }
 
 FORCEINLINE void Thread::InlinePInvoke(PInvokeTransitionFrame* pFrame)
@@ -208,6 +218,15 @@ FORCEINLINE bool Thread::InlineTryFastReversePInvoke(ReversePInvokeFrame* pFrame
     {
         // The GC allocation critical section also enters managed code with a native lock held.
         ASSERT(IsGCAllocationCriticalSet() || ThreadStore::IsTrapThreadsRequested() || IsGCSpecial());
+        if (IsGCAllocationCriticalSet() && (m_pDeferredTransitionFrame != NULL))
+        {
+            // The thread is cooperative in a GC helper entered from managed code. Record that helper's
+            // transition frame so stack walks do not attempt to unwind the native GC frames.
+            ASSERT(IsCurrentThreadInCooperativeMode());
+            ASSERT(((uintptr_t)m_pDeferredTransitionFrame & COOPERATIVE_REVERSE_PINVOKE_TAG) == 0);
+            pFrame->m_savedPInvokeTransitionFrame =
+                (PInvokeTransitionFrame*)((uintptr_t)m_pDeferredTransitionFrame | COOPERATIVE_REVERSE_PINVOKE_TAG);
+        }
         // no need to do anything
         return true;
     }
