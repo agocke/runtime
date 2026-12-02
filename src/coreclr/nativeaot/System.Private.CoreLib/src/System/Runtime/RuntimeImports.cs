@@ -225,12 +225,6 @@ namespace System.Runtime
         [RuntimeImport(RuntimeLibrary, "RhGetMemoryInfo")]
         internal static extern void RhGetMemoryInfo(ref byte info, GCKind kind);
 
-        [LibraryImport(RuntimeLibrary)]
-        internal static unsafe partial void RhAllocateNewArray(MethodTable* pArrayEEType, uint numElements, uint flags, void* pResult);
-
-        [LibraryImport(RuntimeLibrary)]
-        internal static unsafe partial void RhAllocateNewObject(IntPtr pEEType, uint flags, void* pResult);
-
         [MethodImpl(MethodImplOptions.InternalCall)]
         [RuntimeImport(RuntimeLibrary, "RhGetTotalPauseDuration")]
         internal static extern long RhGetTotalPauseDuration();

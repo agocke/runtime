@@ -62,6 +62,20 @@ namespace System.Threading
             return oldValue - 1;
         }
 
+        public static long Add(ref long location, long value)
+        {
+            long oldValue;
+            long newValue;
+
+            do
+            {
+                oldValue = location;
+                newValue = unchecked(oldValue + value);
+            } while (CompareExchange(ref location, newValue, oldValue) != oldValue);
+
+            return newValue;
+        }
+
         [Intrinsic]
         public static void MemoryBarrier() => MemoryBarrier();
     }

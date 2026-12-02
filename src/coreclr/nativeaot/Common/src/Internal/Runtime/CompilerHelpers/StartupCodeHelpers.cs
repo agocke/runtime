@@ -206,12 +206,11 @@ namespace Internal.Runtime.CompilerHelpers
                 nint blockAddr = MethodTable.SupportsRelativePointers ? (nint)ReadRelPtr32(pBlock) : *pBlock;
                 if ((blockAddr & GCStaticRegionConstants.Uninitialized) == GCStaticRegionConstants.Uninitialized)
                 {
-                    object? obj = null;
-                    RuntimeImports.RhAllocateNewObject(
-                        new IntPtr(blockAddr & ~GCStaticRegionConstants.Mask),
+                    object? obj = RuntimeExports.AllocateObject(
+                        (MethodTable*)(blockAddr & ~GCStaticRegionConstants.Mask),
                         (uint)GC_ALLOC_FLAGS.GC_ALLOC_PINNED_OBJECT_HEAP,
-                        &obj);
-                    if (obj == null)
+                        0);
+                    if (obj is null)
                     {
                         RuntimeExceptionHelpers.FailFast("Failed allocating GC static bases");
                     }

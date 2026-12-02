@@ -1,10 +1,11 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 using Internal.Runtime;
+
+using Debug = Internal.Runtime.CompilerHelpers.StartupDebug;
 
 namespace System.Runtime
 {
@@ -15,6 +16,10 @@ namespace System.Runtime
 
         private const uint GcAllocContainsRef = 2;
         private const uint GcAllocLargeObjectHeap = 32;
+        private const uint GcAllocPinnedObjectHeap = (uint)GC_ALLOC_FLAGS.GC_ALLOC_PINNED_OBJECT_HEAP;
+        private const uint GcAllocUserOldHeap = GcAllocLargeObjectHeap | GcAllocPinnedObjectHeap;
+        private const int LohGeneration = 3;
+        private const int PohGeneration = 4;
 
         [StructLayout(LayoutKind.Sequential)]
         private unsafe struct GCAllocContext
@@ -57,7 +62,7 @@ namespace System.Runtime
             return result;
         }
 
-        private static unsafe object? AllocateObject(
+        internal static unsafe object? AllocateObject(
             MethodTable* pEEType,
             uint flags,
             nuint numElements)
@@ -123,39 +128,54 @@ namespace System.Runtime
             byte* eeAllocContext = (byte*)eeAllocContextAddress;
             GCAllocContext* allocContext = (GCAllocContext*)(eeAllocContext + sizeof(nuint));
 
-            bool isSampled = false;
-            nuint availableSpace = 0;
-            nuint samplingBudget = 0;
-            bool randomizedSamplingEnabled =
-                InternalCalls.RhpGCHeapIsRandomizedSamplingEnabled() != 0;
-
-            if (randomizedSamplingEnabled)
+            object? result = null;
+            bool handled = false;
+            if ((flags & GcAllocUserOldHeap) != 0)
             {
-                samplingBudget = (nuint)(*(byte**)eeAllocContext - allocContext->AllocPtr);
-                availableSpace = (nuint)(allocContext->AllocLimit - allocContext->AllocPtr);
-
-                isSampled =
-                    (*(byte**)eeAllocContext < allocContext->AllocLimit) &&
-                    samplingBudget < cbSize;
-
-                if (cbSize > availableSpace && !isSampled)
+                int generation = (flags & GcAllocPinnedObjectHeap) != 0 ? PohGeneration : LohGeneration;
+                UohOuterAllocationView view = default;
+                InternalCalls.RhpGCHeapEnterAllocationCritical();
+                if (InternalCalls.RhpGCHeapTryBeginUohAllocation(pEEType, cbSize, flags, allocContext, generation, &view) != 0)
                 {
-                    samplingBudget = unchecked(
-                        (nuint)InternalCalls.RhpGCHeapComputeGeometricRandom() + availableSpace);
-                    isSampled = samplingBudget < cbSize;
+                    bool isSampled = false;
+                    nuint samplingBudget = 0;
+                    bool randomizedSamplingEnabled = InternalCalls.RhpGCHeapIsRandomizedSamplingEnabled() != 0;
+                    if (randomizedSamplingEnabled)
+                    {
+                        samplingBudget = (nuint)(*(byte**)eeAllocContext - allocContext->AllocPtr);
+                        nuint availableSpace = (nuint)(allocContext->AllocLimit - allocContext->AllocPtr);
+                        isSampled =
+                            (*(byte**)eeAllocContext < allocContext->AllocLimit) &&
+                            samplingBudget < cbSize;
+
+                        if (cbSize > availableSpace && !isSampled)
+                        {
+                            samplingBudget = unchecked(
+                                (nuint)InternalCalls.RhpGCHeapComputeGeometricRandom() + availableSpace);
+                            isSampled = samplingBudget < cbSize;
+                        }
+                    }
+
+                    AllocateUohObject(
+                        pEEType, cbSize, flags, numElements, isSampled, samplingBudget, randomizedSamplingEnabled,
+                        generation, &view, &result);
+                    handled = true;
+                }
+                else
+                {
+                    InternalCalls.RhpGCHeapLeaveAllocationCritical();
                 }
             }
 
-            object? result = null;
-            InternalCalls.RhpGCHeapAllocNative(
-                pEEType,
-                cbSize,
-                flags,
-                numElements,
-                isSampled ? 1u : 0u,
-                samplingBudget,
-                randomizedSamplingEnabled ? 1u : 0u,
-                &result);
+            if (!handled)
+            {
+                InternalCalls.RhpGCHeapAllocNative(
+                    pEEType,
+                    cbSize,
+                    flags,
+                    numElements,
+                    &result);
+            }
 
             if (result is null)
             {

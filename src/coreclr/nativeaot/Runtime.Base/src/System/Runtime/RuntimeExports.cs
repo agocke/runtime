@@ -78,20 +78,27 @@ namespace System.Runtime
         {
             Debug.Assert(pEEType->IsArray || pEEType->IsString);
 
-            object array;
+            nuint numElements = unchecked((nuint)(uint)length);
+            object? array;
 #if FEATURE_64BIT_ALIGNMENT
             MethodTable* pEEElementType = pEEType->RelatedParameterType;
             if (pEEElementType->IsValueType && pEEElementType->RequiresAlign8)
             {
-                RuntimeImports.RhAllocateNewArray(pEEType, (uint)length, (uint)GC_ALLOC_FLAGS.GC_ALLOC_ALIGN8, &array);
+                array = AllocateObject(
+                    pEEType,
+                    (uint)GC_ALLOC_FLAGS.GC_ALLOC_ALIGN8,
+                    numElements);
             }
             else
 #endif // FEATURE_64BIT_ALIGNMENT
             {
-                RuntimeImports.RhAllocateNewArray(pEEType, (uint)length, (uint)GC_ALLOC_FLAGS.GC_ALLOC_NO_FLAGS, &array);
+                array = AllocateObject(
+                    pEEType,
+                    (uint)GC_ALLOC_FLAGS.GC_ALLOC_NO_FLAGS,
+                    numElements);
             }
 
-            if (array == null)
+            if (array is null)
                 throw new OutOfMemoryException();
 
             return array;

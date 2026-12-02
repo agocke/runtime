@@ -28,20 +28,38 @@ namespace System.Runtime
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe int EnterSpinLockMsl(UohMslView* view)
+        private static unsafe int EnterSpinLockMsl(UohMslView* view, bool protectAllocation = false)
         {
+            if (protectAllocation)
+            {
+                InternalCalls.RhpGCHeapEnterAllocationCritical();
+            }
+
+            return EnterSpinLockMslCore(view, protectAllocation);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe int EnterSpinLockMslCore(UohMslView* view, bool protectAllocation)
+        {
+            // Protected callers have already entered allocation-critical.
             if (Interlocked.CompareExchange(ref *view->Lock, MslLockTaken, MslLockFree) == MslLockFree)
             {
                 return 0;
             }
 
-            return EnterSpinLockMslHelper(view);
+            if (protectAllocation)
+            {
+                InternalCalls.RhpGCHeapLeaveAllocationCritical();
+            }
+
+            return EnterSpinLockMslHelper(view, protectAllocation);
         }
 
-        private static unsafe int EnterSpinLockMslHelper(UohMslView* view)
+        private static unsafe int EnterSpinLockMslHelper(UohMslView* view, bool protectAllocation)
         {
-            do
+            while (true)
             {
+                ulong start = view->MslWaitTime is not null ? InternalCalls.RhpGCHeapGetHighPrecisionTimestamp() : 0;
                 uint i = 0;
                 while (Volatile.Read(ref *view->Lock) != MslLockFree)
                 {
@@ -71,7 +89,15 @@ namespace System.Runtime
 
                             if (Volatile.Read(ref *view->Lock) != MslLockFree && !IsGcInProgress(view))
                             {
+                                if (view->MslWaitTime is not null)
+                                {
+                                    start = unchecked(start - InternalCalls.RhpGCHeapGetHighPrecisionTimestamp());
+                                }
                                 SafeSwitchToThread();
+                                if (view->MslWaitTime is not null)
+                                {
+                                    start = unchecked(start + InternalCalls.RhpGCHeapGetHighPrecisionTimestamp());
+                                }
                             }
                         }
                         else
@@ -81,13 +107,39 @@ namespace System.Runtime
                     }
                     else
                     {
+                        if (view->MslWaitTime is not null)
+                        {
+                            start = unchecked(start - InternalCalls.RhpGCHeapGetHighPrecisionTimestamp());
+                        }
                         WaitLongerNoInstru((int)i, view);
+                        if (view->MslWaitTime is not null)
+                        {
+                            start = unchecked(start + InternalCalls.RhpGCHeapGetHighPrecisionTimestamp());
+                        }
                     }
                 }
-            }
-            while (Interlocked.CompareExchange(ref *view->Lock, MslLockTaken, MslLockFree) != MslLockFree);
 
-            return 0;
+                if (view->MslWaitTime is not null)
+                {
+                    ulong end = InternalCalls.RhpGCHeapGetHighPrecisionTimestamp();
+                    Interlocked.Add(ref *view->MslWaitTime, unchecked((long)(end - start)));
+                }
+
+                if (protectAllocation)
+                {
+                    InternalCalls.RhpGCHeapEnterAllocationCritical();
+                }
+
+                if (Interlocked.CompareExchange(ref *view->Lock, MslLockTaken, MslLockFree) == MslLockFree)
+                {
+                    return 0;
+                }
+
+                if (protectAllocation)
+                {
+                    InternalCalls.RhpGCHeapLeaveAllocationCritical();
+                }
+            }
         }
 
         private static unsafe void WaitLongerNoInstru(int i, UohMslView* view)

@@ -68,6 +68,15 @@ extern "C" void F_CALL_CONV RhpGCHeapWaitForBackgroundWorkstation();
 extern "C" void F_CALL_CONV RhpGCHeapUohAllocWaitEventWorkstation(
     void* heap, int32_t wait_reason, int32_t begin);
 extern "C" size_t F_CALL_CONV RhpGCHeapGarbageCollectGenerationWorkstation(uint32_t generation, int32_t reason);
+extern "C" int32_t F_CALL_CONV RhpGCHeapUohGetOuterAllocationViewWorkstation(
+    gc_alloc_context* thread_context, int32_t generation, void* view);
+extern "C" void* F_CALL_CONV RhpGCHeapUohSelectHeapWorkstation(
+    void* allocation_context, size_t size, int32_t generation, int32_t hard_limit_retry);
+extern "C" void F_CALL_CONV RhpGCHeapUohGetBudgetViewWorkstation(void* heap, int32_t generation, void* view);
+extern "C" void F_CALL_CONV RhpGCHeapUohCheckForFullGcWorkstation(void* heap, int32_t generation, size_t size);
+extern "C" int32_t F_CALL_CONV RhpGCHeapUohShouldTriggerServoGcWorkstation();
+extern "C" int32_t F_CALL_CONV RhpGCHeapUohShouldWaitForBackgroundHighMemoryWorkstation();
+extern "C" void F_CALL_CONV RhpGCHeapUohReportObjectAllocationFailureWorkstation(size_t size, int32_t too_large);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapUohGetBucketCountWorkstation(void* heap, int32_t generation);
 extern "C" void F_CALL_CONV RhpGCHeapUohInitializeTryFitInputWorkstation(
     void* heap, int32_t generation, size_t size, void* allocation_context, uint32_t flags, int32_t alignment_constant,
@@ -83,9 +92,12 @@ extern "C" void F_CALL_CONV RhpGCHeapUohGetOtherHeapRetryDataWorkstation(
     void* heap, int32_t generation, int32_t* enabled, size_t* hard_limit, size_t* current_total_committed,
     size_t* min_size, size_t* commit_min_threshold);
 extern "C" void F_CALL_CONV RhpGCHeapUohFinishFailureWorkstation(void* heap, size_t size, int32_t reason);
+extern "C" Object* F_CALL_CONV RhpGCHeapUohCompleteObjectWorkstation(
+    void* heap, int32_t generation, size_t allocation_size, void* allocation_context, uint32_t flags,
+    int32_t alignment, const void* fit_result, gc_alloc_context* thread_context, size_t size, size_t requested_size);
 extern "C" int32_t F_CALL_CONV RhpGCHeapUohAcquireSegmentWorkstation(
     void* heap, int32_t generation, size_t segment_size, int32_t* oom_r, int32_t* did_full_compact_gc,
-    int32_t* msl_status);
+    int32_t* msl_status, int32_t caller_released_msl, size_t last_full_compact_gc_count);
 extern "C" void F_CALL_CONV RhpGCHeapUohGetMslViewWorkstation(void* heap, void* view);
 extern "C" void F_CALL_CONV RhpGCHeapUohSendFullGcNotificationWorkstation(void* heap);
 
@@ -106,6 +118,15 @@ extern "C" void F_CALL_CONV RhpGCHeapWaitForBackgroundServer();
 extern "C" void F_CALL_CONV RhpGCHeapUohAllocWaitEventServer(
     void* heap, int32_t wait_reason, int32_t begin);
 extern "C" size_t F_CALL_CONV RhpGCHeapGarbageCollectGenerationServer(uint32_t generation, int32_t reason);
+extern "C" int32_t F_CALL_CONV RhpGCHeapUohGetOuterAllocationViewServer(
+    gc_alloc_context* thread_context, int32_t generation, void* view);
+extern "C" void* F_CALL_CONV RhpGCHeapUohSelectHeapServer(
+    void* allocation_context, size_t size, int32_t generation, int32_t hard_limit_retry);
+extern "C" void F_CALL_CONV RhpGCHeapUohGetBudgetViewServer(void* heap, int32_t generation, void* view);
+extern "C" void F_CALL_CONV RhpGCHeapUohCheckForFullGcServer(void* heap, int32_t generation, size_t size);
+extern "C" int32_t F_CALL_CONV RhpGCHeapUohShouldTriggerServoGcServer();
+extern "C" int32_t F_CALL_CONV RhpGCHeapUohShouldWaitForBackgroundHighMemoryServer();
+extern "C" void F_CALL_CONV RhpGCHeapUohReportObjectAllocationFailureServer(size_t size, int32_t too_large);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapUohGetBucketCountServer(void* heap, int32_t generation);
 extern "C" void F_CALL_CONV RhpGCHeapUohInitializeTryFitInputServer(
     void* heap, int32_t generation, size_t size, void* allocation_context, uint32_t flags, int32_t alignment_constant,
@@ -121,9 +142,12 @@ extern "C" void F_CALL_CONV RhpGCHeapUohGetOtherHeapRetryDataServer(
     void* heap, int32_t generation, int32_t* enabled, size_t* hard_limit, size_t* current_total_committed,
     size_t* min_size, size_t* commit_min_threshold);
 extern "C" void F_CALL_CONV RhpGCHeapUohFinishFailureServer(void* heap, size_t size, int32_t reason);
+extern "C" Object* F_CALL_CONV RhpGCHeapUohCompleteObjectServer(
+    void* heap, int32_t generation, size_t allocation_size, void* allocation_context, uint32_t flags,
+    int32_t alignment, const void* fit_result, gc_alloc_context* thread_context, size_t size, size_t requested_size);
 extern "C" int32_t F_CALL_CONV RhpGCHeapUohAcquireSegmentServer(
     void* heap, int32_t generation, size_t segment_size, int32_t* oom_r, int32_t* did_full_compact_gc,
-    int32_t* msl_status);
+    int32_t* msl_status, int32_t caller_released_msl, size_t last_full_compact_gc_count);
 extern "C" void F_CALL_CONV RhpGCHeapUohGetMslViewServer(void* heap, void* view);
 extern "C" void F_CALL_CONV RhpGCHeapUohSendFullGcNotificationServer(void* heap);
 #endif // FEATURE_SVR_GC
@@ -374,6 +398,76 @@ extern "C" size_t QCALLTYPE RhpGCHeapGarbageCollectGeneration(uint32_t generatio
     return collectionCount;
 }
 
+extern "C" void* F_CALL_CONV RhpGCHeapUohSelectHeap(
+    void* allocationContext, size_t size, int32_t generation, int32_t hardLimitRetry)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapUohSelectHeapServer(allocationContext, size, generation, hardLimitRetry);
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapUohSelectHeapWorkstation(allocationContext, size, generation, hardLimitRetry);
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapUohGetBudgetView(void* heap, int32_t generation, void* view)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        RhpGCHeapUohGetBudgetViewServer(heap, generation, view);
+        return;
+    }
+#endif // FEATURE_SVR_GC
+    RhpGCHeapUohGetBudgetViewWorkstation(heap, generation, view);
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapUohCheckForFullGc(void* heap, int32_t generation, size_t size)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        RhpGCHeapUohCheckForFullGcServer(heap, generation, size);
+        return;
+    }
+#endif // FEATURE_SVR_GC
+    RhpGCHeapUohCheckForFullGcWorkstation(heap, generation, size);
+}
+
+extern "C" int32_t F_CALL_CONV RhpGCHeapUohShouldTriggerServoGc()
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapUohShouldTriggerServoGcServer();
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapUohShouldTriggerServoGcWorkstation();
+}
+
+extern "C" int32_t F_CALL_CONV RhpGCHeapUohShouldWaitForBackgroundHighMemory()
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapUohShouldWaitForBackgroundHighMemoryServer();
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapUohShouldWaitForBackgroundHighMemoryWorkstation();
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapUohReportObjectAllocationFailure(size_t size, int32_t tooLarge)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        RhpGCHeapUohReportObjectAllocationFailureServer(size, tooLarge);
+        return;
+    }
+#endif // FEATURE_SVR_GC
+    RhpGCHeapUohReportObjectAllocationFailureWorkstation(size, tooLarge);
+}
+
 extern "C" uint32_t F_CALL_CONV RhpGCHeapUohGetBucketCount(void* heap, int32_t generation)
 {
 #ifdef FEATURE_SVR_GC
@@ -503,6 +597,13 @@ extern "C" void F_CALL_CONV RhpGCHeapUohGetMslView(void* heap, void* view)
     RhpGCHeapUohGetMslViewWorkstation(heap, view);
 }
 
+extern uint64_t GetHighPrecisionTimeStamp();
+
+extern "C" uint64_t F_CALL_CONV RhpGCHeapGetHighPrecisionTimestamp()
+{
+    return GetHighPrecisionTimeStamp();
+}
+
 extern "C" void F_CALL_CONV RhpGCHeapUohSendFullGcNotification(void* heap)
 {
 #ifdef FEATURE_SVR_GC
@@ -538,7 +639,7 @@ extern "C" void QCALLTYPE RhpGCHeapPreemptiveCheckpoint()
 
 extern "C" int32_t QCALLTYPE RhpGCHeapUohAcquireSegment(
     void* heap, int32_t generation, size_t segment_size, int32_t* oom_r, int32_t* did_full_compact_gc,
-    int32_t* msl_status)
+    int32_t* msl_status, int32_t caller_released_msl, size_t last_full_compact_gc_count)
 {
     Thread* pThread = ThreadStore::GetCurrentThread();
     pThread->DeferTransitionFrame();
@@ -549,13 +650,15 @@ extern "C" int32_t QCALLTYPE RhpGCHeapUohAcquireSegment(
     if (GCHeapUtilities::IsServerHeap())
     {
         result = RhpGCHeapUohAcquireSegmentServer(
-            heap, generation, segment_size, oom_r, did_full_compact_gc, msl_status);
+            heap, generation, segment_size, oom_r, did_full_compact_gc, msl_status, caller_released_msl,
+            last_full_compact_gc_count);
     }
     else
 #endif // FEATURE_SVR_GC
     {
         result = RhpGCHeapUohAcquireSegmentWorkstation(
-            heap, generation, segment_size, oom_r, did_full_compact_gc, msl_status);
+            heap, generation, segment_size, oom_r, did_full_compact_gc, msl_status, caller_released_msl,
+            last_full_compact_gc_count);
     }
 
     pThread->EnablePreemptiveMode();
@@ -936,7 +1039,53 @@ void FireAllocationSampled(GC_ALLOC_FLAGS flags, size_t size, size_t samplingBud
 #endif
 }
 
-extern "C" void QCALLTYPE RhpGCHeapAllocNative(
+static void ComputeAllocationSampling(
+    ee_alloc_context* pEEAllocContext,
+    gc_alloc_context* pAllocContext,
+    size_t size,
+    bool& isSampled,
+    size_t& samplingBudget,
+    bool& randomizedSamplingEnabled)
+{
+    isSampled = false;
+    samplingBudget = 0;
+    randomizedSamplingEnabled = ee_alloc_context::IsRandomizedSamplingEnabled();
+    if (randomizedSamplingEnabled)
+    {
+        // The number bytes we can allocate before we need to emit a sampling event.
+        // This calculation is only valid if combined_limit < alloc_limit.
+        samplingBudget = (size_t)(pEEAllocContext->combined_limit - pAllocContext->alloc_ptr);
+
+        // The number of bytes available in the current allocation context
+        size_t availableSpace = (size_t)(pAllocContext->alloc_limit - pAllocContext->alloc_ptr);
+
+        // Check to see if the allocated object overlaps a sampled byte
+        // in this AC. This happens when both:
+        // 1) The AC contains a sampled byte (combined_limit < alloc_limit)
+        // 2) The object is large enough to overlap it (samplingBudget < aligned_size)
+        //
+        // Note that the AC could have no remaining space for allocations (alloc_ptr =
+        // alloc_limit = combined_limit). When a thread hasn't done any SOH allocations
+        // yet it also starts in an empty state where alloc_ptr = alloc_limit =
+        // combined_limit = nullptr. The (1) check handles both of these situations
+        // properly as an empty AC can not have a sampled byte inside of it.
+        isSampled =
+            (pEEAllocContext->combined_limit < pAllocContext->alloc_limit) &&
+            (samplingBudget < size);
+
+        // if the object overflows the AC, we need to sample the remaining bytes
+        // the sampling budget only included at most the bytes inside the AC
+        if (size > availableSpace && !isSampled)
+        {
+            samplingBudget = ee_alloc_context::ComputeGeometricRandom() + availableSpace;
+            isSampled = (samplingBudget < size);
+        }
+    }
+}
+
+static void CompleteObjectAllocation(
+    Thread* pThread,
+    Object* pObject,
     MethodTable* pEEType,
     size_t size,
     uint32_t flags,
@@ -946,20 +1095,6 @@ extern "C" void QCALLTYPE RhpGCHeapAllocNative(
     uint32_t randomizedSamplingEnabled,
     Object** pResult)
 {
-    Thread* pThread = ThreadStore::GetCurrentThread();
-
-    pThread->DeferTransitionFrame();
-    pThread->DisablePreemptiveMode();
-
-    ASSERT(!pThread->IsDoNotTriggerGcSet());
-
-    tls_pLastAllocationEEType = pEEType;
-    Object* pObject = GCHeapUtilities::GetGCHeap()->Alloc(
-        pThread->GetAllocContext(),
-        size,
-        (GC_ALLOC_FLAGS)flags);
-
-    // Keep initialization, sampling, accounting, and UOH publication cooperative in one leaf.
     if (pObject != nullptr)
     {
         pObject->SetMethodTable(pEEType);
@@ -983,7 +1118,117 @@ extern "C" void QCALLTYPE RhpGCHeapAllocNative(
     }
 
     *pResult = pObject;
+}
+
+extern "C" void QCALLTYPE RhpGCHeapAllocNative(
+    MethodTable* pEEType,
+    size_t size,
+    uint32_t flags,
+    uintptr_t numElements,
+    Object** pResult)
+{
+    Thread* pThread = ThreadStore::GetCurrentThread();
+
+    pThread->DeferTransitionFrame();
+    pThread->DisablePreemptiveMode();
+
+    ASSERT(!pThread->IsDoNotTriggerGcSet());
+
+    tls_pLastAllocationEEType = pEEType;
+    ee_alloc_context* pEEAllocContext = pThread->GetEEAllocContext();
+    gc_alloc_context* pAllocContext = pEEAllocContext->GetGCAllocContext();
+    bool isSampled;
+    size_t samplingBudget;
+    bool randomizedSamplingEnabled;
+    ComputeAllocationSampling(
+        pEEAllocContext, pAllocContext, size, isSampled, samplingBudget, randomizedSamplingEnabled);
+
+    Object* pObject = GCHeapUtilities::GetGCHeap()->Alloc(
+        pAllocContext,
+        size,
+        (GC_ALLOC_FLAGS)flags);
+
+    CompleteObjectAllocation(
+        pThread, pObject, pEEType, size, flags, numElements, isSampled, samplingBudget,
+        randomizedSamplingEnabled, pResult);
     pThread->EnablePreemptiveMode();
+}
+
+extern "C" uint32_t F_CALL_CONV RhpGCHeapTryBeginUohAllocation(
+    MethodTable* pEEType, size_t size, uint32_t flags, gc_alloc_context* threadContext, int32_t generation, void* view)
+{
+    if (GCHeapUtilities::IsStandaloneGC())
+    {
+        return 0;
+    }
+
+    tls_pLastAllocationEEType = pEEType;
+    int32_t supported;
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        supported = RhpGCHeapUohGetOuterAllocationViewServer(threadContext, generation, view);
+    }
+    else
+#endif // FEATURE_SVR_GC
+    {
+        supported = RhpGCHeapUohGetOuterAllocationViewWorkstation(threadContext, generation, view);
+    }
+
+    if (supported == 0)
+    {
+        return 0;
+    }
+
+    ASSERT(size < GCHeapUtilities::GetGCHeap()->GetLOHThreshold() || (flags & GC_ALLOC_LARGE_OBJECT_HEAP));
+    ASSERT((flags & GC_ALLOC_ALIGN8_BIAS) == 0);
+    ASSERT(65536 < GCHeapUtilities::GetGCHeap()->GetLOHThreshold());
+    UNREFERENCED_PARAMETER(size);
+    UNREFERENCED_PARAMETER(flags);
+    return 1;
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapFinishUohAllocation(
+    void* heap,
+    int32_t generation,
+    size_t allocationSize,
+    void* allocationContext,
+    uint32_t flags,
+    int32_t alignment,
+    const void* fitResult,
+    size_t alignedSize,
+    MethodTable* pEEType,
+    size_t size,
+    uintptr_t numElements,
+    uint32_t isSampled,
+    size_t samplingBudget,
+    uint32_t randomizedSamplingEnabled,
+    Object** pResult)
+{
+    Thread* pThread = ThreadStore::GetCurrentThread();
+    ASSERT(pThread->IsCurrentThreadInCooperativeMode());
+    ASSERT(pThread->IsGCAllocationCriticalSet());
+    ASSERT(!GCHeapUtilities::IsStandaloneGC());
+
+    Object* pObject;
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        pObject = RhpGCHeapUohCompleteObjectServer(
+            heap, generation, allocationSize, allocationContext, flags, alignment, fitResult,
+            pThread->GetAllocContext(), alignedSize, size);
+    }
+    else
+#endif // FEATURE_SVR_GC
+    {
+        pObject = RhpGCHeapUohCompleteObjectWorkstation(
+            heap, generation, allocationSize, allocationContext, flags, alignment, fitResult,
+            pThread->GetAllocContext(), alignedSize, size);
+    }
+
+    CompleteObjectAllocation(
+        pThread, pObject, pEEType, size, flags, numElements, isSampled, samplingBudget,
+        randomizedSamplingEnabled, pResult);
 }
 
 extern "C" ee_alloc_context* F_CALL_CONV RhpGCHeapGetThreadEEAllocContext()
@@ -1103,42 +1348,11 @@ static Object* GcAllocInternal(MethodTable* pEEType, uint32_t uFlags, uintptr_t 
     // check for dynamic allocation sampling
     ee_alloc_context* pEEAllocContext = pThread->GetEEAllocContext();
     gc_alloc_context* pAllocContext = pEEAllocContext->GetGCAllocContext();
-    bool isSampled = false;
-    size_t availableSpace = 0;
-    size_t samplingBudget = 0;
-
-    bool isRandomizedSamplingEnabled = ee_alloc_context::IsRandomizedSamplingEnabled();
-    if (isRandomizedSamplingEnabled)
-    {
-        // The number bytes we can allocate before we need to emit a sampling event.
-        // This calculation is only valid if combined_limit < alloc_limit.
-        samplingBudget = (size_t)(pEEAllocContext->combined_limit - pAllocContext->alloc_ptr);
-
-        // The number of bytes available in the current allocation context
-        availableSpace = (size_t)(pAllocContext->alloc_limit - pAllocContext->alloc_ptr);
-
-        // Check to see if the allocated object overlaps a sampled byte
-        // in this AC. This happens when both:
-        // 1) The AC contains a sampled byte (combined_limit < alloc_limit)
-        // 2) The object is large enough to overlap it (samplingBudget < aligned_size)
-        //
-        // Note that the AC could have no remaining space for allocations (alloc_ptr =
-        // alloc_limit = combined_limit). When a thread hasn't done any SOH allocations
-        // yet it also starts in an empty state where alloc_ptr = alloc_limit =
-        // combined_limit = nullptr. The (1) check handles both of these situations
-        // properly as an empty AC can not have a sampled byte inside of it.
-        isSampled =
-            (pEEAllocContext->combined_limit < pAllocContext->alloc_limit) &&
-            (samplingBudget < cbSize);
-
-        // if the object overflows the AC, we need to sample the remaining bytes
-        // the sampling budget only included at most the bytes inside the AC
-        if (cbSize > availableSpace && !isSampled)
-        {
-            samplingBudget = ee_alloc_context::ComputeGeometricRandom() + availableSpace;
-            isSampled = (samplingBudget < cbSize);
-        }
-    }
+    bool isSampled;
+    size_t samplingBudget;
+    bool isRandomizedSamplingEnabled;
+    ComputeAllocationSampling(
+        pEEAllocContext, pAllocContext, cbSize, isSampled, samplingBudget, isRandomizedSamplingEnabled);
 
     Object* pObject = GCHeapUtilities::GetGCHeap()->Alloc(pAllocContext, cbSize, uFlags);
     if (pObject == NULL)
@@ -1215,34 +1429,6 @@ EXTERN_C void* RhpGcAlloc(MethodTable* pEEType, uint32_t uFlags, intptr_t numEle
     pThread->SetDeferredTransitionFrame(pTransitionFrame);
 
     return GcAllocInternal(pEEType, uFlags, numElements, pThread);
-}
-
-EXTERN_C void QCALLTYPE RhAllocateNewArray(MethodTable* pArrayEEType, uint32_t numElements, uint32_t flags, Array** pResult)
-{
-    Thread* pThread = ThreadStore::GetCurrentThread();
-
-    pThread->DeferTransitionFrame();
-    pThread->DisablePreemptiveMode();
-
-    ASSERT(!pThread->IsDoNotTriggerGcSet());
-
-    *pResult = (Array*)GcAllocInternal(pArrayEEType, flags, numElements, pThread);
-
-    pThread->EnablePreemptiveMode();
-}
-
-EXTERN_C void QCALLTYPE RhAllocateNewObject(MethodTable* pEEType, uint32_t flags, Object** pResult)
-{
-    Thread* pThread = ThreadStore::GetCurrentThread();
-
-    pThread->DeferTransitionFrame();
-    pThread->DisablePreemptiveMode();
-
-    ASSERT(!pThread->IsDoNotTriggerGcSet());
-
-    *pResult = GcAllocInternal(pEEType, flags, 0, pThread);
-
-    pThread->EnablePreemptiveMode();
 }
 
 FCIMPL0(int64_t, RhGetTotalPauseDuration)

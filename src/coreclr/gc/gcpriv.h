@@ -452,6 +452,40 @@ struct exclusive_sync_view
     int32_t pending_alloc_count;
 };
 
+struct uoh_outer_allocation_view
+{
+    size_t* heap_hard_limit;
+    size_t loh_pad;
+    int32_t alignment;
+    uint32_t is_multiple_heaps;
+};
+
+struct uoh_budget_view
+{
+    ptrdiff_t* new_allocation;
+    uint32_t* fgn_maxgen_percent;
+    uint32_t* concurrent;
+    bool* enable_fl_tuning;
+};
+
+static_assert(offsetof(uoh_outer_allocation_view, heap_hard_limit) == 0);
+static_assert(offsetof(uoh_outer_allocation_view, loh_pad) == sizeof(void*));
+static_assert(offsetof(uoh_outer_allocation_view, alignment) == 2 * sizeof(void*));
+static_assert(offsetof(uoh_outer_allocation_view, is_multiple_heaps) == 2 * sizeof(void*) + sizeof(int32_t));
+static_assert(sizeof(uoh_outer_allocation_view) == 2 * sizeof(void*) + 2 * sizeof(int32_t));
+static_assert(offsetof(uoh_budget_view, new_allocation) == 0);
+static_assert(offsetof(uoh_budget_view, fgn_maxgen_percent) == sizeof(void*));
+static_assert(offsetof(uoh_budget_view, concurrent) == 2 * sizeof(void*));
+static_assert(offsetof(uoh_budget_view, enable_fl_tuning) == 3 * sizeof(void*));
+static_assert(sizeof(uoh_budget_view) == 4 * sizeof(void*));
+static_assert(offsetof(gc_alloc_context, alloc_ptr) == 0);
+static_assert(offsetof(gc_alloc_context, alloc_limit) == sizeof(void*));
+static_assert(offsetof(gc_alloc_context, alloc_bytes) == 2 * sizeof(void*));
+static_assert(offsetof(gc_alloc_context, alloc_bytes_uoh) == 2 * sizeof(void*) + sizeof(int64_t));
+static_assert(offsetof(gc_alloc_context, gc_reserved_1) == 2 * sizeof(void*) + 2 * sizeof(int64_t));
+static_assert(offsetof(gc_alloc_context, gc_reserved_2) == 3 * sizeof(void*) + 2 * sizeof(int64_t));
+static_assert(offsetof(gc_alloc_context, alloc_count) == 4 * sizeof(void*) + 2 * sizeof(int64_t));
+
 struct uoh_msl_view
 {
     volatile int32_t* lock;
@@ -468,6 +502,7 @@ struct uoh_msl_view
     void* heap;
     void* background_gc_done_event;
     bool* uoh_msl_before_gc;
+    uint64_t* msl_wait_time;
 };
 
 static_assert(offsetof(uoh_msl_view, lock) == 0);
@@ -484,7 +519,8 @@ static_assert(offsetof(uoh_msl_view, is_multiple_heaps) == 9 * sizeof(void*) + s
 static_assert(offsetof(uoh_msl_view, heap) == (sizeof(void*) == 8 ? 10 : 11) * sizeof(void*));
 static_assert(offsetof(uoh_msl_view, background_gc_done_event) == (sizeof(void*) == 8 ? 11 : 12) * sizeof(void*));
 static_assert(offsetof(uoh_msl_view, uoh_msl_before_gc) == (sizeof(void*) == 8 ? 12 : 13) * sizeof(void*));
-static_assert(sizeof(uoh_msl_view) == (sizeof(void*) == 8 ? 13 : 14) * sizeof(void*));
+static_assert(offsetof(uoh_msl_view, msl_wait_time) == (sizeof(void*) == 8 ? 13 : 14) * sizeof(void*));
+static_assert(sizeof(uoh_msl_view) == (sizeof(void*) == 8 ? 14 : 15) * sizeof(void*));
 static_assert(offsetof(GCDebugSpinLock, lock) == 0);
 #ifdef _DEBUG
 static_assert(offsetof(GCDebugSpinLock, holding_thread) ==
@@ -5816,6 +5852,15 @@ public:
     // public methods                                                                                  //
     /***************************************************************************************************/
 #ifdef FEATURE_NATIVEAOT
+    PER_HEAP_ISOLATED_METHOD bool uoh_get_outer_allocation_view (
+        gc_alloc_context* thread_context, int gen_number, uoh_outer_allocation_view* view);
+    PER_HEAP_ISOLATED_METHOD gc_heap* uoh_select_heap (
+        alloc_context* acontext, size_t size, int gen_number, bool hard_limit_retry);
+    PER_HEAP_METHOD void uoh_get_budget_view (int gen_number, uoh_budget_view* view);
+    PER_HEAP_METHOD void uoh_check_for_full_gc (int gen_number, size_t size);
+    PER_HEAP_ISOLATED_METHOD bool uoh_should_trigger_servo_gc ();
+    PER_HEAP_ISOLATED_METHOD bool uoh_should_wait_for_background_high_memory ();
+    PER_HEAP_ISOLATED_METHOD void uoh_report_object_allocation_failure (size_t size, bool too_large);
     PER_HEAP_METHOD unsigned int uoh_get_bucket_count (int gen_number);
     PER_HEAP_METHOD void uoh_initialize_try_fit_input (
         uoh_try_fit_input* input, free_list_bucket* buckets, exclusive_sync_view* bgc_alloc_lock_view,
@@ -5836,7 +5881,13 @@ public:
     PER_HEAP_METHOD void uoh_send_full_gc_notification ();
     PER_HEAP_METHOD BOOL uoh_acquire_segment (
         int gen_number, size_t segment_size, BOOL* did_full_compact_gc, oom_reason* oom_r,
-        enter_msl_status* msl_status);
+        enter_msl_status* msl_status, bool caller_released_msl, size_t last_full_compact_gc_count);
+    PER_HEAP_METHOD void uoh_complete_allocation (
+        int gen_number, size_t size, alloc_context* acontext, uint32_t flags, int align_const,
+        const uoh_try_fit_result& result);
+    PER_HEAP_METHOD Object* uoh_complete_object (
+        int gen_number, size_t allocation_size, alloc_context* acontext, uint32_t flags, int align_const,
+        const uoh_try_fit_result& result, gc_alloc_context* thread_context, size_t size, size_t requested_size);
 #endif // FEATURE_NATIVEAOT
 
     PER_HEAP_ISOLATED_METHOD heap_segment* make_heap_segment(uint8_t* new_pages,

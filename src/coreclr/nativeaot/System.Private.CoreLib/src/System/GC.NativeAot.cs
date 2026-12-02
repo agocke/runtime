@@ -816,7 +816,7 @@ namespace System
                     return new T[length];
                 }
 
-                // for debug builds we always want to call AllocateNewArray to detect AllocateNewArray bugs
+                // For debug builds, exercise the explicit allocation path.
 #if !DEBUG
                 // small arrays are allocated using `new[]` as that is generally faster.
                 if (length < 2048 / sizeof(T))
@@ -838,9 +838,11 @@ namespace System
                 if (length < 0)
                     throw new OverflowException();
 
-                T[]? array = null;
-                RuntimeImports.RhAllocateNewArray(MethodTable.Of<T[]>(), (uint)length, (uint)flags, &array);
-                if (array == null)
+                T[]? array = (T[]?)RuntimeExports.AllocateObject(
+                    MethodTable.Of<T[]>(),
+                    (uint)flags,
+                    (nuint)(uint)length);
+                if (array is null)
                     throw new OutOfMemoryException();
 
                 return array;
@@ -865,9 +867,11 @@ namespace System
             if (length < 0)
                 throw new OverflowException();
 
-            T[]? array = null;
-            RuntimeImports.RhAllocateNewArray(MethodTable.Of<T[]>(), (uint)length, (uint)flags, &array);
-            if (array == null)
+            T[]? array = (T[]?)RuntimeExports.AllocateObject(
+                MethodTable.Of<T[]>(),
+                (uint)flags,
+                (nuint)(uint)length);
+            if (array is null)
                 throw new OutOfMemoryException();
 
             return array;

@@ -80,12 +80,6 @@ namespace System.Runtime
         [RuntimeImport(RuntimeLibrary, "RhNewArray")]
         private static extern unsafe Array RhNewArray(MethodTable* pEEType, nint length);
 
-        [DllImport(RuntimeLibrary)]
-        internal static extern unsafe void RhAllocateNewArray(MethodTable* pArrayEEType, uint numElements, uint flags, void* pResult);
-
-        [DllImport(RuntimeLibrary)]
-        internal static extern unsafe void RhAllocateNewObject(IntPtr pEEType, uint flags, void* pResult);
-
         [MethodImpl(MethodImplOptions.InternalCall)]
         [RuntimeImport(RuntimeLibrary, "RhpFallbackFailFast")]
         internal static extern unsafe void RhpFallbackFailFast();

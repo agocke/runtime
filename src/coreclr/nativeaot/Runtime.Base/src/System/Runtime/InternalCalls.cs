@@ -119,9 +119,6 @@ namespace System.Runtime
             nuint size,
             uint flags,
             nuint numElements,
-            uint isSampled,
-            nuint samplingBudget,
-            uint randomizedSamplingEnabled,
             void* pResult);
 
         //
@@ -164,6 +161,45 @@ namespace System.Runtime
         [RuntimeImport(RuntimeLibrary, "RhpNewArrayFast")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe object RhpNewArrayFast(MethodTable* pEEType, nint length);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapTryBeginUohAllocation")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe uint RhpGCHeapTryBeginUohAllocation(
+            MethodTable* pEEType, nuint size, uint flags, void* threadContext, int generation,
+            RuntimeExports.UohOuterAllocationView* view);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapFinishUohAllocation")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapFinishUohAllocation(
+            void* heap, int generation, nuint allocationSize, void* allocationContext, uint flags, int alignment,
+            RuntimeExports.UohTryFitResult* fitResult, nuint alignedSize, MethodTable* pEEType, nuint size,
+            nuint numElements, uint isSampled, nuint samplingBudget, uint randomizedSamplingEnabled, void* result);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohSelectHeap")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void* RhpGCHeapUohSelectHeap(
+            void* allocationContext, nuint size, int generation, int hardLimitRetry);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohGetBudgetView")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapUohGetBudgetView(
+            void* heap, int generation, RuntimeExports.UohBudgetView* view);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohCheckForFullGc")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapUohCheckForFullGc(void* heap, int generation, nuint size);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohShouldTriggerServoGc")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern int RhpGCHeapUohShouldTriggerServoGc();
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohShouldWaitForBackgroundHighMemory")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern int RhpGCHeapUohShouldWaitForBackgroundHighMemory();
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohReportObjectAllocationFailure")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapUohReportObjectAllocationFailure(nuint size, int tooLarge);
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohGetBucketCount")]
         [MethodImpl(MethodImplOptions.InternalCall)]
@@ -223,6 +259,10 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapUohGetMslView(void* heap, RuntimeExports.UohMslView* view);
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapGetHighPrecisionTimestamp")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern ulong RhpGCHeapGetHighPrecisionTimestamp();
+
         // QCALLTYPE preserves the UOH allocation wait reason; the OS wait itself uses RhpGCHeapWaitForEvent.
         [DllImport(RuntimeLibrary)]
         internal static extern unsafe void RhpGCHeapUohAllocWaitEvent(void* heap, int waitReason, int begin);
@@ -242,7 +282,8 @@ namespace System.Runtime
 
         [DllImport(RuntimeLibrary)]
         internal static extern unsafe int RhpGCHeapUohAcquireSegment(
-            void* heap, int generation, nuint segmentSize, int* oomReason, int* didFullCompactGc, int* mslStatus);
+            void* heap, int generation, nuint segmentSize, int* oomReason, int* didFullCompactGc, int* mslStatus,
+            int callerReleasedMsl, nuint lastFullCompactGcCount);
 
 #if FEATURE_64BIT_ALIGNMENT
         [RuntimeImport(RuntimeLibrary, "RhpNewFastAlign8")]
