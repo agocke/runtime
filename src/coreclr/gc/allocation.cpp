@@ -2442,6 +2442,8 @@ void gc_heap::uoh_initialize_try_fit_input (
         &input->common, buckets, gen_number, size, acontext, flags, align_const,
         gen_allocator->first_suitable_bucket (size)) ? 1 : 0;
     input->free_list_allocated = &generation_free_list_allocated (gen);
+    input->last_gc_before_oom = &last_gc_before_oom;
+    input->fgn_maxgen_percent = &fgn_maxgen_percent;
 #ifdef BACKGROUND_GC
     bgc_alloc_lock->get_view (bgc_alloc_lock_view);
     input->concurrent_mark_in_progress = &cm_in_progress;
@@ -2589,6 +2591,15 @@ void gc_heap::uoh_get_msl_view (uoh_msl_view* view)
 #else
     view->background_gc_done_event = nullptr;
 #endif //BACKGROUND_GC
+#ifdef MULTIPLE_HEAPS
+#ifdef STRESS_DYNAMIC_HEAP_COUNT
+    view->uoh_msl_before_gc = &uoh_msl_before_gc_p;
+#else
+    view->uoh_msl_before_gc = nullptr;
+#endif // STRESS_DYNAMIC_HEAP_COUNT
+#else // MULTIPLE_HEAPS
+    view->uoh_msl_before_gc = nullptr;
+#endif // MULTIPLE_HEAPS
 #ifdef _DEBUG
     view->holding_thread = &more_space_lock_uoh.holding_thread;
     view->released_by_gc = &more_space_lock_uoh.released_by_gc_p;
@@ -2600,20 +2611,26 @@ void gc_heap::uoh_get_msl_view (uoh_msl_view* view)
 #endif // _DEBUG
 }
 
-void gc_heap::uoh_alloc_wait_event (int32_t begin)
+void gc_heap::uoh_alloc_wait_event (int32_t wait_reason, int32_t begin)
 {
 #ifdef BACKGROUND_GC
     if (begin != 0)
     {
-        fire_alloc_wait_event_begin (awr_uoh_alloc_during_bgc);
+        fire_alloc_wait_event_begin (static_cast<alloc_wait_reason>(wait_reason));
     }
     else
     {
-        fire_alloc_wait_event_end (awr_uoh_alloc_during_bgc);
+        fire_alloc_wait_event_end (static_cast<alloc_wait_reason>(wait_reason));
     }
 #else
+    UNREFERENCED_PARAMETER(wait_reason);
     UNREFERENCED_PARAMETER(begin);
 #endif //BACKGROUND_GC
+}
+
+void gc_heap::uoh_send_full_gc_notification ()
+{
+    send_full_gc_notification (max_generation, FALSE);
 }
 
 BOOL gc_heap::uoh_acquire_segment (
@@ -2625,17 +2642,6 @@ BOOL gc_heap::uoh_acquire_segment (
 BOOL gc_heap::uoh_check_and_wait_for_bgc (BOOL* did_full_compact_gc, enter_msl_status* msl_status)
 {
     return check_and_wait_for_bgc (awr_loh_oos_bgc, did_full_compact_gc, true, msl_status);
-}
-
-BOOL gc_heap::uoh_trigger_full_compact_gc (oom_reason* oom_r, enter_msl_status* msl_status)
-{
-    if (fgn_maxgen_percent)
-    {
-        dprintf (2, ("FGN: LOH doing last GC before we throw OOM"));
-        send_full_gc_notification (max_generation, FALSE);
-    }
-
-    return trigger_full_compact_gc (reason_oos_loh, oom_r, true, msl_status);
 }
 
 #ifdef MULTIPLE_HEAPS
@@ -2731,26 +2737,21 @@ extern "C" int32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohCheckAndWaitForBa
     return result ? 1 : 0;
 }
 
-extern "C" int32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohTriggerFullCompactGc)(
-    void* heap, int32_t* oom_r, int32_t* msl_status)
-{
-    oom_reason oom = (oom_reason)*oom_r;
-    enter_msl_status status = msl_entered;
-    BOOL result = static_cast<gc_heap*>(heap)->uoh_trigger_full_compact_gc (&oom, &status);
-    *oom_r = oom;
-    *msl_status = status;
-    return result ? 1 : 0;
-}
-
 extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohGetMslView)(void* heap, uoh_msl_view* view)
 {
     static_cast<gc_heap*>(heap)->uoh_get_msl_view(view);
     view->heap = heap;
 }
 
-extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohAllocWaitEvent)(void* heap, int32_t begin)
+extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohAllocWaitEvent)(
+    void* heap, int32_t wait_reason, int32_t begin)
 {
-    static_cast<gc_heap*>(heap)->uoh_alloc_wait_event (begin);
+    static_cast<gc_heap*>(heap)->uoh_alloc_wait_event (wait_reason, begin);
+}
+
+extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohSendFullGcNotification)(void* heap)
+{
+    static_cast<gc_heap*>(heap)->uoh_send_full_gc_notification();
 }
 
 #undef RH_GC_POLICY_EXPORT

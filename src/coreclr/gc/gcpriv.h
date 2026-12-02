@@ -467,6 +467,7 @@ struct uoh_msl_view
     uint32_t is_multiple_heaps;
     void* heap;
     void* background_gc_done_event;
+    bool* uoh_msl_before_gc;
 };
 
 static_assert(offsetof(uoh_msl_view, lock) == 0);
@@ -482,7 +483,8 @@ static_assert(offsetof(uoh_msl_view, current_thread_created_by_gc) == 9 * sizeof
 static_assert(offsetof(uoh_msl_view, is_multiple_heaps) == 9 * sizeof(void*) + sizeof(int32_t));
 static_assert(offsetof(uoh_msl_view, heap) == (sizeof(void*) == 8 ? 10 : 11) * sizeof(void*));
 static_assert(offsetof(uoh_msl_view, background_gc_done_event) == (sizeof(void*) == 8 ? 11 : 12) * sizeof(void*));
-static_assert(sizeof(uoh_msl_view) == (sizeof(void*) == 8 ? 12 : 13) * sizeof(void*));
+static_assert(offsetof(uoh_msl_view, uoh_msl_before_gc) == (sizeof(void*) == 8 ? 12 : 13) * sizeof(void*));
+static_assert(sizeof(uoh_msl_view) == (sizeof(void*) == 8 ? 13 : 14) * sizeof(void*));
 static_assert(offsetof(GCDebugSpinLock, lock) == 0);
 #ifdef _DEBUG
 static_assert(offsetof(GCDebugSpinLock, holding_thread) ==
@@ -516,6 +518,8 @@ struct uoh_try_fit_input
     size_t min_uoh_size;
     float bgc_normal_ratio;
     float bgc_wait_ratio;
+    int32_t* last_gc_before_oom;
+    uint32_t* fgn_maxgen_percent;
 };
 
 enum uoh_try_fit_status : uint32_t
@@ -5824,13 +5828,12 @@ public:
     PER_HEAP_METHOD void uoh_finish_failure (size_t size, oom_reason reason);
     PER_HEAP_METHOD size_t uoh_get_full_compact_gc_count ();
     PER_HEAP_METHOD void uoh_get_msl_view (uoh_msl_view* view);
-    PER_HEAP_METHOD void uoh_alloc_wait_event (int32_t begin);
+    PER_HEAP_METHOD void uoh_alloc_wait_event (int32_t wait_reason, int32_t begin);
+    PER_HEAP_METHOD void uoh_send_full_gc_notification ();
     PER_HEAP_METHOD BOOL uoh_acquire_segment (
         int gen_number, size_t size, BOOL* did_full_compact_gc, oom_reason* oom_r, enter_msl_status* msl_status);
     PER_HEAP_METHOD BOOL uoh_check_and_wait_for_bgc (
         BOOL* did_full_compact_gc, enter_msl_status* msl_status);
-    PER_HEAP_METHOD BOOL uoh_trigger_full_compact_gc (
-        oom_reason* oom_r, enter_msl_status* msl_status);
 #endif // FEATURE_NATIVEAOT
 
     PER_HEAP_ISOLATED_METHOD heap_segment* make_heap_segment(uint8_t* new_pages,

@@ -200,6 +200,10 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe nuint RhpGCHeapUohGetFullCompactGcCount(void* heap);
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohSendFullGcNotification")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapUohSendFullGcNotification(void* heap);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohGetRetryMetrics")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapUohGetRetryMetrics(
@@ -220,7 +224,7 @@ namespace System.Runtime
 
         // QCALLTYPE preserves the UOH allocation wait reason; the OS wait itself uses RhpGCHeapWaitForEvent.
         [DllImport(RuntimeLibrary)]
-        internal static extern unsafe void RhpGCHeapUohAllocWaitEvent(void* heap, int begin);
+        internal static extern unsafe void RhpGCHeapUohAllocWaitEvent(void* heap, int waitReason, int begin);
 
         // Normal P/Invoke transitions provide the preemptive-mode window around each blocking OS operation.
         [DllImport(RuntimeLibrary)]
@@ -242,10 +246,6 @@ namespace System.Runtime
         [DllImport(RuntimeLibrary)]
         internal static extern unsafe int RhpGCHeapUohCheckAndWaitForBackground(
             void* heap, int* didFullCompactGc, int* mslStatus);
-
-        [DllImport(RuntimeLibrary)]
-        internal static extern unsafe int RhpGCHeapUohTriggerFullCompactGc(
-            void* heap, int* oomReason, int* mslStatus);
 
 #if FEATURE_64BIT_ALIGNMENT
         [RuntimeImport(RuntimeLibrary, "RhpNewFastAlign8")]
