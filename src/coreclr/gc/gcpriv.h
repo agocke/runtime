@@ -518,6 +518,8 @@ struct uoh_try_fit_input
     size_t min_uoh_size;
     float bgc_normal_ratio;
     float bgc_wait_ratio;
+    size_t uoh_segment_alignment;
+    size_t page_size;
     int32_t* last_gc_before_oom;
     uint32_t* fgn_maxgen_percent;
 };
@@ -2743,7 +2745,8 @@ private:
 #ifdef FEATURE_NATIVEAOT
     PER_HEAP_METHOD bool init_free_list_input (free_list_input* input, free_list_bucket* buckets,
                                                int gen_number, size_t size, alloc_context* acontext,
-                                               uint32_t flags, int align_const, unsigned int first_bucket);
+                                               uint32_t flags, int align_const, unsigned int first_bucket,
+                                               bool find_free_list = true);
 #endif // FEATURE_NATIVEAOT
     PER_HEAP_METHOD void  leave_allocation_segment (generation* gen);
 
@@ -5822,18 +5825,18 @@ public:
         heap_segment* segment, uint8_t* high_address, bool* hard_limit_short_segment_end_p);
     PER_HEAP_METHOD void uoh_update_allocation_state (int state);
     PER_HEAP_METHOD void uoh_get_retry_metrics (
-        size_t size, size_t* segment_size, uint64_t* allocated_since_compact_gc, uint64_t* total_allocated_since_compact_gc);
+        uint64_t* allocated_since_compact_gc, uint64_t* total_allocated_since_compact_gc);
     PER_HEAP_METHOD void uoh_get_other_heap_retry_data (
-        int gen_number, int* enabled, size_t* hard_limit, size_t* current_total_committed, size_t* slack_space);
+        int gen_number, int* enabled, size_t* hard_limit, size_t* current_total_committed,
+        size_t* min_size, size_t* commit_min_threshold);
     PER_HEAP_METHOD void uoh_finish_failure (size_t size, oom_reason reason);
     PER_HEAP_METHOD size_t uoh_get_full_compact_gc_count ();
     PER_HEAP_METHOD void uoh_get_msl_view (uoh_msl_view* view);
     PER_HEAP_METHOD void uoh_alloc_wait_event (int32_t wait_reason, int32_t begin);
     PER_HEAP_METHOD void uoh_send_full_gc_notification ();
     PER_HEAP_METHOD BOOL uoh_acquire_segment (
-        int gen_number, size_t size, BOOL* did_full_compact_gc, oom_reason* oom_r, enter_msl_status* msl_status);
-    PER_HEAP_METHOD BOOL uoh_check_and_wait_for_bgc (
-        BOOL* did_full_compact_gc, enter_msl_status* msl_status);
+        int gen_number, size_t segment_size, BOOL* did_full_compact_gc, oom_reason* oom_r,
+        enter_msl_status* msl_status);
 #endif // FEATURE_NATIVEAOT
 
     PER_HEAP_ISOLATED_METHOD heap_segment* make_heap_segment(uint8_t* new_pages,

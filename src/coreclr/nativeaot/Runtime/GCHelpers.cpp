@@ -78,16 +78,14 @@ extern "C" int32_t F_CALL_CONV RhpGCHeapUohGrowSegmentWorkstation(
     void* heap, void* segment, void* high_address, int32_t* hard_limit_short_segment_end);
 extern "C" size_t F_CALL_CONV RhpGCHeapUohGetFullCompactGcCountWorkstation(void* heap);
 extern "C" void F_CALL_CONV RhpGCHeapUohGetRetryMetricsWorkstation(
-    void* heap, size_t size, size_t* segment_size, uint64_t* allocated_since_compact_gc,
-    uint64_t* total_allocated_since_compact_gc);
+    void* heap, uint64_t* allocated_since_compact_gc, uint64_t* total_allocated_since_compact_gc);
 extern "C" void F_CALL_CONV RhpGCHeapUohGetOtherHeapRetryDataWorkstation(
     void* heap, int32_t generation, int32_t* enabled, size_t* hard_limit, size_t* current_total_committed,
-    size_t* slack_space);
+    size_t* min_size, size_t* commit_min_threshold);
 extern "C" void F_CALL_CONV RhpGCHeapUohFinishFailureWorkstation(void* heap, size_t size, int32_t reason);
 extern "C" int32_t F_CALL_CONV RhpGCHeapUohAcquireSegmentWorkstation(
-    void* heap, int32_t generation, size_t size, int32_t* oom_r, int32_t* did_full_compact_gc, int32_t* msl_status);
-extern "C" int32_t F_CALL_CONV RhpGCHeapUohCheckAndWaitForBackgroundWorkstation(
-    void* heap, int32_t* did_full_compact_gc, int32_t* msl_status);
+    void* heap, int32_t generation, size_t segment_size, int32_t* oom_r, int32_t* did_full_compact_gc,
+    int32_t* msl_status);
 extern "C" void F_CALL_CONV RhpGCHeapUohGetMslViewWorkstation(void* heap, void* view);
 extern "C" void F_CALL_CONV RhpGCHeapUohSendFullGcNotificationWorkstation(void* heap);
 
@@ -118,16 +116,14 @@ extern "C" int32_t F_CALL_CONV RhpGCHeapUohGrowSegmentServer(
     void* heap, void* segment, void* high_address, int32_t* hard_limit_short_segment_end);
 extern "C" size_t F_CALL_CONV RhpGCHeapUohGetFullCompactGcCountServer(void* heap);
 extern "C" void F_CALL_CONV RhpGCHeapUohGetRetryMetricsServer(
-    void* heap, size_t size, size_t* segment_size, uint64_t* allocated_since_compact_gc,
-    uint64_t* total_allocated_since_compact_gc);
+    void* heap, uint64_t* allocated_since_compact_gc, uint64_t* total_allocated_since_compact_gc);
 extern "C" void F_CALL_CONV RhpGCHeapUohGetOtherHeapRetryDataServer(
     void* heap, int32_t generation, int32_t* enabled, size_t* hard_limit, size_t* current_total_committed,
-    size_t* slack_space);
+    size_t* min_size, size_t* commit_min_threshold);
 extern "C" void F_CALL_CONV RhpGCHeapUohFinishFailureServer(void* heap, size_t size, int32_t reason);
 extern "C" int32_t F_CALL_CONV RhpGCHeapUohAcquireSegmentServer(
-    void* heap, int32_t generation, size_t size, int32_t* oom_r, int32_t* did_full_compact_gc, int32_t* msl_status);
-extern "C" int32_t F_CALL_CONV RhpGCHeapUohCheckAndWaitForBackgroundServer(
-    void* heap, int32_t* did_full_compact_gc, int32_t* msl_status);
+    void* heap, int32_t generation, size_t segment_size, int32_t* oom_r, int32_t* did_full_compact_gc,
+    int32_t* msl_status);
 extern "C" void F_CALL_CONV RhpGCHeapUohGetMslViewServer(void* heap, void* view);
 extern "C" void F_CALL_CONV RhpGCHeapUohSendFullGcNotificationServer(void* heap);
 #endif // FEATURE_SVR_GC
@@ -453,35 +449,34 @@ extern "C" size_t F_CALL_CONV RhpGCHeapUohGetFullCompactGcCount(void* heap)
 }
 
 extern "C" void F_CALL_CONV RhpGCHeapUohGetRetryMetrics(
-    void* heap, size_t size, size_t* segment_size, uint64_t* allocated_since_compact_gc,
-    uint64_t* total_allocated_since_compact_gc)
+    void* heap, uint64_t* allocated_since_compact_gc, uint64_t* total_allocated_since_compact_gc)
 {
 #ifdef FEATURE_SVR_GC
     if (GCHeapUtilities::IsServerHeap())
     {
         RhpGCHeapUohGetRetryMetricsServer(
-            heap, size, segment_size, allocated_since_compact_gc, total_allocated_since_compact_gc);
+            heap, allocated_since_compact_gc, total_allocated_since_compact_gc);
         return;
     }
 #endif // FEATURE_SVR_GC
     RhpGCHeapUohGetRetryMetricsWorkstation(
-        heap, size, segment_size, allocated_since_compact_gc, total_allocated_since_compact_gc);
+        heap, allocated_since_compact_gc, total_allocated_since_compact_gc);
 }
 
 extern "C" void F_CALL_CONV RhpGCHeapUohGetOtherHeapRetryData(
     void* heap, int32_t generation, int32_t* enabled, size_t* hard_limit, size_t* current_total_committed,
-    size_t* slack_space)
+    size_t* min_size, size_t* commit_min_threshold)
 {
 #ifdef FEATURE_SVR_GC
     if (GCHeapUtilities::IsServerHeap())
     {
         RhpGCHeapUohGetOtherHeapRetryDataServer(
-            heap, generation, enabled, hard_limit, current_total_committed, slack_space);
+            heap, generation, enabled, hard_limit, current_total_committed, min_size, commit_min_threshold);
         return;
     }
 #endif // FEATURE_SVR_GC
     RhpGCHeapUohGetOtherHeapRetryDataWorkstation(
-        heap, generation, enabled, hard_limit, current_total_committed, slack_space);
+        heap, generation, enabled, hard_limit, current_total_committed, min_size, commit_min_threshold);
 }
 
 extern "C" void F_CALL_CONV RhpGCHeapUohFinishFailure(void* heap, size_t size, int32_t reason)
@@ -542,7 +537,8 @@ extern "C" void QCALLTYPE RhpGCHeapPreemptiveCheckpoint()
 }
 
 extern "C" int32_t QCALLTYPE RhpGCHeapUohAcquireSegment(
-    void* heap, int32_t generation, size_t size, int32_t* oom_r, int32_t* did_full_compact_gc, int32_t* msl_status)
+    void* heap, int32_t generation, size_t segment_size, int32_t* oom_r, int32_t* did_full_compact_gc,
+    int32_t* msl_status)
 {
     Thread* pThread = ThreadStore::GetCurrentThread();
     pThread->DeferTransitionFrame();
@@ -553,36 +549,13 @@ extern "C" int32_t QCALLTYPE RhpGCHeapUohAcquireSegment(
     if (GCHeapUtilities::IsServerHeap())
     {
         result = RhpGCHeapUohAcquireSegmentServer(
-            heap, generation, size, oom_r, did_full_compact_gc, msl_status);
+            heap, generation, segment_size, oom_r, did_full_compact_gc, msl_status);
     }
     else
 #endif // FEATURE_SVR_GC
     {
         result = RhpGCHeapUohAcquireSegmentWorkstation(
-            heap, generation, size, oom_r, did_full_compact_gc, msl_status);
-    }
-
-    pThread->EnablePreemptiveMode();
-    return result;
-}
-
-extern "C" int32_t QCALLTYPE RhpGCHeapUohCheckAndWaitForBackground(
-    void* heap, int32_t* did_full_compact_gc, int32_t* msl_status)
-{
-    Thread* pThread = ThreadStore::GetCurrentThread();
-    pThread->DeferTransitionFrame();
-    pThread->DisablePreemptiveMode();
-
-    int32_t result;
-#ifdef FEATURE_SVR_GC
-    if (GCHeapUtilities::IsServerHeap())
-    {
-        result = RhpGCHeapUohCheckAndWaitForBackgroundServer(heap, did_full_compact_gc, msl_status);
-    }
-    else
-#endif // FEATURE_SVR_GC
-    {
-        result = RhpGCHeapUohCheckAndWaitForBackgroundWorkstation(heap, did_full_compact_gc, msl_status);
+            heap, generation, segment_size, oom_r, did_full_compact_gc, msl_status);
     }
 
     pThread->EnablePreemptiveMode();

@@ -207,12 +207,13 @@ namespace System.Runtime
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohGetRetryMetrics")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapUohGetRetryMetrics(
-            void* heap, nuint size, nuint* segmentSize, ulong* allocatedSinceCompactGc, ulong* totalAllocatedSinceCompactGc);
+            void* heap, ulong* allocatedSinceCompactGc, ulong* totalAllocatedSinceCompactGc);
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohGetOtherHeapRetryData")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapUohGetOtherHeapRetryData(
-            void* heap, int generation, int* enabled, nuint* hardLimit, nuint* currentTotalCommitted, nuint* slackSpace);
+            void* heap, int generation, int* enabled, nuint* hardLimit, nuint* currentTotalCommitted,
+            nuint* minSize, nuint* commitMinThreshold);
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohFinishFailure")]
         [MethodImpl(MethodImplOptions.InternalCall)]
@@ -241,11 +242,7 @@ namespace System.Runtime
 
         [DllImport(RuntimeLibrary)]
         internal static extern unsafe int RhpGCHeapUohAcquireSegment(
-            void* heap, int generation, nuint size, int* oomReason, int* didFullCompactGc, int* mslStatus);
-
-        [DllImport(RuntimeLibrary)]
-        internal static extern unsafe int RhpGCHeapUohCheckAndWaitForBackground(
-            void* heap, int* didFullCompactGc, int* mslStatus);
+            void* heap, int generation, nuint segmentSize, int* oomReason, int* didFullCompactGc, int* mslStatus);
 
 #if FEATURE_64BIT_ALIGNMENT
         [RuntimeImport(RuntimeLibrary, "RhpNewFastAlign8")]

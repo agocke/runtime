@@ -2353,7 +2353,7 @@ BOOL gc_heap::short_on_end_of_seg (heap_segment* seg)
 #ifdef FEATURE_NATIVEAOT
 bool gc_heap::init_free_list_input (free_list_input* input, free_list_bucket* buckets,
                                     int gen_number, size_t size, alloc_context* acontext,
-                                    uint32_t flags, int align_const, unsigned int a_l_idx)
+                                    uint32_t flags, int align_const, unsigned int a_l_idx, bool find_free_list)
 {
     generation* gen = generation_of (gen_number);
     allocator* gen_allocator = generation_allocator (gen);
@@ -2362,7 +2362,7 @@ bool gc_heap::init_free_list_input (free_list_input* input, free_list_bucket* bu
     {
         buckets[i].head = &gen_allocator->alloc_list_head_of (i);
         buckets[i].tail = &gen_allocator->alloc_list_tail_of (i);
-        if (i >= a_l_idx)
+        if (find_free_list && (i >= a_l_idx))
         {
             has_free_list |= (*buckets[i].head != nullptr);
         }
@@ -2440,7 +2440,7 @@ void gc_heap::uoh_initialize_try_fit_input (
 
     input->has_free_list = init_free_list_input (
         &input->common, buckets, gen_number, size, acontext, flags, align_const,
-        gen_allocator->first_suitable_bucket (size)) ? 1 : 0;
+        0, false) ? 1 : 0;
     input->free_list_allocated = &generation_free_list_allocated (gen);
     input->last_gc_before_oom = &last_gc_before_oom;
     input->fgn_maxgen_percent = &fgn_maxgen_percent;
@@ -2479,6 +2479,12 @@ void gc_heap::uoh_initialize_try_fit_input (
     input->bgc_normal_ratio = 0;
     input->bgc_wait_ratio = 0;
 #endif //BACKGROUND_GC
+#ifdef USE_REGIONS
+    input->uoh_segment_alignment = global_region_allocator.get_large_region_alignment();
+#else
+    input->uoh_segment_alignment = min_uoh_segment_size;
+#endif // USE_REGIONS
+    input->page_size = OS_PAGE_SIZE;
 #ifdef FEATURE_LOH_COMPACTION
     input->loh_pad = (gen_number == loh_generation) ? Align (loh_padding_obj_size, align_const) : 0;
 #else
@@ -2498,12 +2504,6 @@ void gc_heap::uoh_refresh_try_fit_input (uoh_try_fit_input* input, int gen_numbe
 {
     generation* gen = generation_of (gen_number);
     input->segment = generation_allocation_segment (gen);
-    input->has_free_list = 0;
-
-    for (unsigned int i = input->common.first_bucket; i < input->common.bucket_count; i++)
-    {
-        input->has_free_list |= (*input->common.buckets[i].head != nullptr) ? 1U : 0U;
-    }
 }
 
 BOOL gc_heap::uoh_grow_try_fit_segment (
@@ -2527,9 +2527,8 @@ void gc_heap::uoh_update_allocation_state (int state)
 }
 
 void gc_heap::uoh_get_retry_metrics (
-    size_t size, size_t* segment_size, uint64_t* allocated_since_compact_gc, uint64_t* total_allocated_since_compact_gc)
+    uint64_t* allocated_since_compact_gc, uint64_t* total_allocated_since_compact_gc)
 {
-    *segment_size = get_uoh_seg_size (size);
     *allocated_since_compact_gc = loh_alloc_since_cg;
     *total_allocated_since_compact_gc = *allocated_since_compact_gc;
 #ifdef MULTIPLE_HEAPS
@@ -2542,20 +2541,22 @@ void gc_heap::uoh_get_retry_metrics (
 }
 
 void gc_heap::uoh_get_other_heap_retry_data (
-    int gen_number, int* enabled, size_t* hard_limit, size_t* current_committed, size_t* slack_space)
+    int gen_number, int* enabled, size_t* hard_limit, size_t* current_committed,
+    size_t* min_size, size_t* commit_min_threshold)
 {
     *enabled = 0;
     *hard_limit = 0;
     *current_committed = 0;
-    *slack_space = 0;
+    *min_size = 0;
+    *commit_min_threshold = 0;
 #ifdef MULTIPLE_HEAPS
     if (heap_hard_limit)
     {
-        size_t min_size = dd_min_size (g_heaps[0]->dynamic_data_of (gen_number));
+        *min_size = dd_min_size (g_heaps[0]->dynamic_data_of (gen_number));
         *enabled = 1;
         *hard_limit = heap_hard_limit;
         *current_committed = current_total_committed;
-        *slack_space = max (commit_min_th, min_size);
+        *commit_min_threshold = commit_min_th;
     }
 #endif //MULTIPLE_HEAPS
 }
@@ -2634,14 +2635,24 @@ void gc_heap::uoh_send_full_gc_notification ()
 }
 
 BOOL gc_heap::uoh_acquire_segment (
-    int gen_number, size_t size, BOOL* did_full_compact_gc, oom_reason* oom_r, enter_msl_status* msl_status)
+    int gen_number, size_t segment_size, BOOL* did_full_compact_gc, oom_reason* oom_r,
+    enter_msl_status* msl_status)
 {
-    return uoh_get_new_seg (gen_number, size, did_full_compact_gc, oom_r, msl_status);
-}
+    *did_full_compact_gc = FALSE;
 
-BOOL gc_heap::uoh_check_and_wait_for_bgc (BOOL* did_full_compact_gc, enter_msl_status* msl_status)
-{
-    return check_and_wait_for_bgc (awr_loh_oos_bgc, did_full_compact_gc, true, msl_status);
+    heap_segment* new_seg = get_uoh_segment (gen_number, segment_size, did_full_compact_gc, msl_status);
+    if (*msl_status == msl_retry_different_heap) return FALSE;
+
+    if (new_seg && (gen_number == loh_generation))
+    {
+        loh_alloc_since_cg += segment_size;
+    }
+    else
+    {
+        *oom_r = oom_loh;
+    }
+
+    return (new_seg != 0);
 }
 
 #ifdef MULTIPLE_HEAPS
@@ -2690,19 +2701,18 @@ extern "C" size_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohGetFullCompactGcCo
 }
 
 extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohGetRetryMetrics)(
-    void* heap, size_t size, size_t* segment_size, uint64_t* allocated_since_compact_gc,
-    uint64_t* total_allocated_since_compact_gc)
+    void* heap, uint64_t* allocated_since_compact_gc, uint64_t* total_allocated_since_compact_gc)
 {
     static_cast<gc_heap*>(heap)->uoh_get_retry_metrics (
-        size, segment_size, allocated_since_compact_gc, total_allocated_since_compact_gc);
+        allocated_since_compact_gc, total_allocated_since_compact_gc);
 }
 
 extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohGetOtherHeapRetryData)(
     void* heap, int32_t generation, int32_t* enabled, size_t* hard_limit, size_t* current_total_committed,
-    size_t* slack_space)
+    size_t* min_size, size_t* commit_min_threshold)
 {
     static_cast<gc_heap*>(heap)->uoh_get_other_heap_retry_data (
-        generation, enabled, hard_limit, current_total_committed, slack_space);
+        generation, enabled, hard_limit, current_total_committed, min_size, commit_min_threshold);
 }
 
 extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohFinishFailure)(
@@ -2721,17 +2731,6 @@ extern "C" int32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohAcquireSegment)(
     BOOL result = static_cast<gc_heap*>(heap)->uoh_acquire_segment (
         generation, size, &did_full, &oom, &status);
     *oom_r = oom;
-    *did_full_compact_gc = did_full ? 1 : 0;
-    *msl_status = status;
-    return result ? 1 : 0;
-}
-
-extern "C" int32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohCheckAndWaitForBackground)(
-    void* heap, int32_t* did_full_compact_gc, int32_t* msl_status)
-{
-    BOOL did_full = FALSE;
-    enter_msl_status status = msl_entered;
-    BOOL result = static_cast<gc_heap*>(heap)->uoh_check_and_wait_for_bgc (&did_full, &status);
     *did_full_compact_gc = did_full ? 1 : 0;
     *msl_status = status;
     return result ? 1 : 0;
@@ -4237,6 +4236,9 @@ allocation_state gc_heap::allocate_uoh (int gen_number,
             acontext->alloc_limit += Align (min_obj_size, align_const);
             generation_end_seg_allocated (gen) += size;
         }
+
+        // The managed fit keeps GC suspension deferred until native completion.
+        RhpGCHeapLeaveAllocationCritical();
     }
 
     return state;
