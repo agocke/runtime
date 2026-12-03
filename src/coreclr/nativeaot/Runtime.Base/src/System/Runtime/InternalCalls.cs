@@ -162,6 +162,37 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe object RhpNewArrayFast(MethodTable* pEEType, nint length);
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapTryBeginSohAllocation")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe uint RhpGCHeapTryBeginSohAllocation(
+            MethodTable* pEEType,
+            nuint size,
+            uint flags,
+            void* allocationContext,
+            RuntimeExports.FreeListInput* input,
+            RuntimeExports.FreeListBucket* buckets,
+            uint bucketCapacity);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapCancelSohAllocation")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern void RhpGCHeapCancelSohAllocation();
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapFinishSohAllocation")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapFinishSohAllocation(
+            byte* start,
+            nuint limit,
+            nuint allocationSize,
+            void* allocationContext,
+            uint flags,
+            MethodTable* pEEType,
+            nuint size,
+            nuint numElements,
+            uint isSampled,
+            nuint samplingBudget,
+            uint randomizedSamplingEnabled,
+            void* pResult);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapTryBeginUohAllocation")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe uint RhpGCHeapTryBeginUohAllocation(

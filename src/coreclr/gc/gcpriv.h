@@ -5888,6 +5888,15 @@ public:
     PER_HEAP_METHOD Object* uoh_complete_object (
         int gen_number, size_t allocation_size, alloc_context* acontext, uint32_t flags, int align_const,
         const uoh_try_fit_result& result, gc_alloc_context* thread_context, size_t size, size_t requested_size);
+#ifndef MULTIPLE_HEAPS
+    PER_HEAP_METHOD bool try_begin_soh_free_list_allocation (
+        size_t requested_size, uint32_t flags, alloc_context* acontext, free_list_input* input,
+        free_list_bucket* buckets, uint32_t bucket_capacity);
+    PER_HEAP_METHOD void cancel_soh_free_list_allocation ();
+    PER_HEAP_METHOD Object* finish_soh_free_list_allocation (
+        uint8_t* start, size_t limit, size_t allocation_size, alloc_context* acontext, uint32_t flags,
+        size_t requested_size);
+#endif // !MULTIPLE_HEAPS
 #endif // FEATURE_NATIVEAOT
 
     PER_HEAP_ISOLATED_METHOD heap_segment* make_heap_segment(uint8_t* new_pages,

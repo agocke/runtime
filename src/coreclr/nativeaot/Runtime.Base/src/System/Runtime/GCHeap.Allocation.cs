@@ -12,6 +12,7 @@ namespace System.Runtime
     internal static partial class RuntimeExports
     {
         private const nuint FreeListEmpty = 1;
+        private const int MaxSohBucketCount = 13;
         private const int BackgroundGcStatePlanning = 1;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -545,6 +546,11 @@ namespace System.Runtime
         [UnmanagedCallersOnly(EntryPoint = "RhpGCHeapConsumeSohFreeList", CallConvs = [typeof(CallConvCdecl)])]
         internal static unsafe byte* RhpGCHeapConsumeSohFreeList(FreeListInput* input, nuint* limit)
         {
+            return ConsumeSohFreeListCore(input, limit);
+        }
+
+        private static unsafe byte* ConsumeSohFreeListCore(FreeListInput* input, nuint* limit)
+        {
             *limit = 0;
             bool discardIfNoFit = input->BucketCount == 1;
             nuint paddedSize = unchecked(input->Size + input->AlignedMinObjectSize);
@@ -599,6 +605,56 @@ namespace System.Runtime
             }
 
             return null;
+        }
+
+        private static unsafe bool TryAllocateSohObject(
+            MethodTable* pEEType, nuint requestedSize, uint flags, nuint numElements, byte* eeAllocContext,
+            GCAllocContext* allocationContext, void* result)
+        {
+            FreeListInput input = default;
+            FreeListBucket* buckets = stackalloc FreeListBucket[MaxSohBucketCount];
+            InternalCalls.RhpGCHeapEnterAllocationCritical();
+            if (InternalCalls.RhpGCHeapTryBeginSohAllocation(
+                pEEType, requestedSize, flags, allocationContext, &input, buckets,
+                (uint)MaxSohBucketCount) == 0)
+            {
+                InternalCalls.RhpGCHeapLeaveAllocationCritical();
+                return false;
+            }
+
+            byte* allocationPointer = allocationContext->AllocPtr;
+            byte* allocationLimit = allocationContext->AllocLimit;
+            byte* combinedLimit = *(byte**)eeAllocContext;
+            nuint availableSpace = unchecked((nuint)(allocationLimit - allocationPointer));
+            nuint samplingBudget = 0;
+            bool isSampled = false;
+            bool randomizedSamplingEnabled = InternalCalls.RhpGCHeapIsRandomizedSamplingEnabled() != 0;
+            if (randomizedSamplingEnabled)
+            {
+                samplingBudget = unchecked((nuint)(combinedLimit - allocationPointer));
+                isSampled = combinedLimit < allocationLimit && samplingBudget < requestedSize;
+            }
+
+            nuint limit = 0;
+            byte* start = ConsumeSohFreeListCore(&input, &limit);
+            if (start is null)
+            {
+                InternalCalls.RhpGCHeapCancelSohAllocation();
+                InternalCalls.RhpGCHeapLeaveAllocationCritical();
+                return false;
+            }
+
+            if (randomizedSamplingEnabled && requestedSize > availableSpace && !isSampled)
+            {
+                samplingBudget = unchecked((nuint)InternalCalls.RhpGCHeapComputeGeometricRandom() + availableSpace);
+                isSampled = samplingBudget < requestedSize;
+            }
+
+            InternalCalls.RhpGCHeapFinishSohAllocation(
+                start, limit, input.Size, allocationContext, flags, pEEType, requestedSize, numElements,
+                isSampled ? 1u : 0u, samplingBudget, randomizedSamplingEnabled ? 1u : 0u, result);
+            InternalCalls.RhpGCHeapLeaveAllocationCritical();
+            return true;
         }
 
         // Mirrors gc_heap::uoh_try_fit while the allocation lock is held. Native code grows segments, and

@@ -67,6 +67,13 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapIsBackgroundRunningWorkstation();
 extern "C" void F_CALL_CONV RhpGCHeapWaitForBackgroundWorkstation();
 extern "C" void F_CALL_CONV RhpGCHeapUohAllocWaitEventWorkstation(
     void* heap, int32_t wait_reason, int32_t begin);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapTryBeginSohAllocationWorkstation(
+    size_t size, uint32_t flags, gc_alloc_context* allocation_context,
+    void* input, void* buckets, uint32_t bucket_capacity);
+extern "C" void F_CALL_CONV RhpGCHeapCancelSohAllocationWorkstation();
+extern "C" Object* F_CALL_CONV RhpGCHeapFinishSohAllocationWorkstation(
+    uint8_t* start, size_t limit, size_t allocation_size,
+    gc_alloc_context* allocation_context, uint32_t flags, size_t requested_size);
 extern "C" size_t F_CALL_CONV RhpGCHeapGarbageCollectGenerationWorkstation(uint32_t generation, int32_t reason);
 extern "C" int32_t F_CALL_CONV RhpGCHeapUohGetOuterAllocationViewWorkstation(
     gc_alloc_context* thread_context, int32_t generation, void* view);
@@ -117,6 +124,13 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapIsBackgroundRunningServer();
 extern "C" void F_CALL_CONV RhpGCHeapWaitForBackgroundServer();
 extern "C" void F_CALL_CONV RhpGCHeapUohAllocWaitEventServer(
     void* heap, int32_t wait_reason, int32_t begin);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapTryBeginSohAllocationServer(
+    size_t size, uint32_t flags, gc_alloc_context* allocation_context,
+    void* input, void* buckets, uint32_t bucket_capacity);
+extern "C" void F_CALL_CONV RhpGCHeapCancelSohAllocationServer();
+extern "C" Object* F_CALL_CONV RhpGCHeapFinishSohAllocationServer(
+    uint8_t* start, size_t limit, size_t allocation_size,
+    gc_alloc_context* allocation_context, uint32_t flags, size_t requested_size);
 extern "C" size_t F_CALL_CONV RhpGCHeapGarbageCollectGenerationServer(uint32_t generation, int32_t reason);
 extern "C" int32_t F_CALL_CONV RhpGCHeapUohGetOuterAllocationViewServer(
     gc_alloc_context* thread_context, int32_t generation, void* view);
@@ -1118,6 +1132,90 @@ static void CompleteObjectAllocation(
     }
 
     *pResult = pObject;
+}
+
+extern "C" uint32_t F_CALL_CONV RhpGCHeapTryBeginSohAllocation(
+    MethodTable* pEEType,
+    size_t size,
+    uint32_t flags,
+    gc_alloc_context* threadContext,
+    void* input,
+    void* buckets,
+    uint32_t bucketCapacity)
+{
+    if (GCHeapUtilities::IsStandaloneGC())
+    {
+        return 0;
+    }
+
+    ASSERT(ThreadStore::GetCurrentThread()->IsCurrentThreadInCooperativeMode());
+    ASSERT(ThreadStore::GetCurrentThread()->IsGCAllocationCriticalSet());
+    tls_pLastAllocationEEType = pEEType;
+
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapTryBeginSohAllocationServer(
+            size, flags, threadContext, input, buckets, bucketCapacity);
+    }
+#endif // FEATURE_SVR_GC
+
+    return RhpGCHeapTryBeginSohAllocationWorkstation(
+        size, flags, threadContext, input, buckets, bucketCapacity);
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapCancelSohAllocation()
+{
+    ASSERT(!GCHeapUtilities::IsStandaloneGC());
+    ASSERT(ThreadStore::GetCurrentThread()->IsGCAllocationCriticalSet());
+
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        RhpGCHeapCancelSohAllocationServer();
+        return;
+    }
+#endif // FEATURE_SVR_GC
+
+    RhpGCHeapCancelSohAllocationWorkstation();
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapFinishSohAllocation(
+    uint8_t* start,
+    size_t limit,
+    size_t allocationSize,
+    gc_alloc_context* allocationContext,
+    uint32_t flags,
+    MethodTable* pEEType,
+    size_t size,
+    uintptr_t numElements,
+    uint32_t isSampled,
+    size_t samplingBudget,
+    uint32_t randomizedSamplingEnabled,
+    Object** pResult)
+{
+    Thread* pThread = ThreadStore::GetCurrentThread();
+    ASSERT(pThread->IsCurrentThreadInCooperativeMode());
+    ASSERT(pThread->IsGCAllocationCriticalSet());
+    ASSERT(!GCHeapUtilities::IsStandaloneGC());
+
+    Object* pObject;
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        pObject = RhpGCHeapFinishSohAllocationServer(
+            start, limit, allocationSize, allocationContext, flags, size);
+    }
+    else
+#endif // FEATURE_SVR_GC
+    {
+        pObject = RhpGCHeapFinishSohAllocationWorkstation(
+            start, limit, allocationSize, allocationContext, flags, size);
+    }
+
+    CompleteObjectAllocation(
+        pThread, pObject, pEEType, size, flags, numElements, isSampled, samplingBudget,
+        randomizedSamplingEnabled, pResult);
 }
 
 extern "C" void QCALLTYPE RhpGCHeapAllocNative(

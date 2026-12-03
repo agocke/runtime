@@ -18,6 +18,10 @@ namespace System.Runtime
         private const uint GcAllocLargeObjectHeap = 32;
         private const uint GcAllocPinnedObjectHeap = (uint)GC_ALLOC_FLAGS.GC_ALLOC_PINNED_OBJECT_HEAP;
         private const uint GcAllocUserOldHeap = GcAllocLargeObjectHeap | GcAllocPinnedObjectHeap;
+        private const uint GcAllocSohFastPathUnsupportedFlags =
+            (uint)GC_ALLOC_FLAGS.GC_ALLOC_FINALIZE |
+            (uint)GC_ALLOC_FLAGS.GC_ALLOC_ALIGN8 |
+            (uint)GC_ALLOC_FLAGS.GC_ALLOC_ALIGN8_BIAS;
         private const int LohGeneration = 3;
         private const int PohGeneration = 4;
 
@@ -165,6 +169,14 @@ namespace System.Runtime
                 {
                     InternalCalls.RhpGCHeapLeaveAllocationCritical();
                 }
+            }
+
+            if (!handled &&
+                (flags & GcAllocUserOldHeap) == 0 &&
+                (flags & GcAllocSohFastPathUnsupportedFlags) == 0)
+            {
+                handled = TryAllocateSohObject(
+                    pEEType, cbSize, flags, numElements, eeAllocContext, allocContext, &result);
             }
 
             if (!handled)

@@ -2420,6 +2420,147 @@ bool gc_heap::init_free_list_input (free_list_input* input, free_list_bucket* bu
     return has_free_list;
 }
 
+#ifndef MULTIPLE_HEAPS
+bool gc_heap::try_begin_soh_free_list_allocation (
+    size_t requested_size, uint32_t flags, alloc_context* acontext, free_list_input* input,
+    free_list_bucket* buckets, uint32_t bucket_capacity)
+{
+    const uint32_t unsupported_flags =
+        GC_ALLOC_FINALIZE | GC_ALLOC_ALIGN8 | GC_ALLOC_ALIGN8_BIAS | GC_ALLOC_USER_OLD_HEAP;
+    if (flags & unsupported_flags)
+    {
+        return false;
+    }
+
+#if defined(FEATURE_STRUCTALIGN) || defined(SYNCHRONIZATION_STATS) || \
+    defined(SPINLOCK_HISTORY) || defined(SIMPLE_DPRINTF)
+    return false;
+#endif
+
+    const int align_const = get_alignment_constant(TRUE);
+    const size_t size = Align(requested_size, align_const);
+    // Slow allocation can be entered for sampling or directly, even when the context has space.
+    if (acontext->alloc_ptr != nullptr && acontext->alloc_ptr <= acontext->alloc_limit &&
+        size <= static_cast<size_t>(acontext->alloc_limit - acontext->alloc_ptr))
+    {
+        return false;
+    }
+
+    if (gc_started || !try_enter_spin_lock(&more_space_lock_soh))
+    {
+        return false;
+    }
+
+    add_saved_spinlock_info(false, me_acquire, mt_try_alloc, msl_entered);
+
+    if (gc_started || fgn_maxgen_percent != 0)
+    {
+        add_saved_spinlock_info(false, me_release, mt_try_alloc, msl_entered);
+        leave_spin_lock(&more_space_lock_soh);
+        return false;
+    }
+
+#ifdef BACKGROUND_GC
+    if (background_running_p())
+    {
+        add_saved_spinlock_info(false, me_release, mt_try_alloc, msl_entered);
+        leave_spin_lock(&more_space_lock_soh);
+        return false;
+    }
+#endif // BACKGROUND_GC
+
+    generation* gen = generation_of(0);
+    allocator* gen_allocator = generation_allocator(gen);
+    const unsigned int bucket_count = gen_allocator->number_of_buckets();
+    if ((bucket_count > bucket_capacity) || (bucket_count > MAX_SOH_BUCKET_COUNT))
+    {
+        add_saved_spinlock_info(false, me_release, mt_try_alloc, msl_entered);
+        leave_spin_lock(&more_space_lock_soh);
+        return false;
+    }
+
+    const unsigned int first_bucket = gen_allocator->first_suitable_bucket(size);
+    const bool has_free_list = init_free_list_input(
+        input, buckets, 0, size, acontext, flags, align_const, first_bucket);
+    if (!has_free_list)
+    {
+        add_saved_spinlock_info(false, me_release, mt_try_alloc, msl_entered);
+        leave_spin_lock(&more_space_lock_soh);
+        return false;
+    }
+
+    // new_allocation_allowed can update allocation_running_amount. Restore it on a miss so the native fallback
+    // observes the same budget state it would without this preflight.
+    const size_t allocation_running_amount_before = allocation_running_amount;
+    if (!new_allocation_allowed(0))
+    {
+        add_saved_spinlock_info(false, me_release, mt_try_alloc, msl_entered);
+        leave_spin_lock(&more_space_lock_soh);
+        return false;
+    }
+
+    const size_t padded_size = size + Align(min_obj_size, align_const);
+    bool can_fit = false;
+    for (unsigned int bucket_index = first_bucket; bucket_index < bucket_count; bucket_index++)
+    {
+        uint8_t* free_list = gen_allocator->alloc_list_head_of(bucket_index);
+        while (free_list != nullptr)
+        {
+            if (padded_size <= unused_array_size(free_list))
+            {
+                can_fit = true;
+                break;
+            }
+
+            free_list = free_list_slot(free_list);
+        }
+
+        if (can_fit)
+        {
+            break;
+        }
+    }
+
+    if (!can_fit)
+    {
+        allocation_running_amount = allocation_running_amount_before;
+        add_saved_spinlock_info(false, me_release, mt_try_alloc, msl_entered);
+        leave_spin_lock(&more_space_lock_soh);
+        return false;
+    }
+
+    return true;
+}
+
+void gc_heap::cancel_soh_free_list_allocation()
+{
+    ASSERT_HOLDING_SPIN_LOCK(&more_space_lock_soh);
+    add_saved_spinlock_info(false, me_release, mt_try_alloc, msl_entered);
+    leave_spin_lock(&more_space_lock_soh);
+}
+
+Object* gc_heap::finish_soh_free_list_allocation (
+    uint8_t* start, size_t limit, size_t allocation_size, alloc_context* acontext, uint32_t flags,
+    size_t requested_size)
+{
+    ASSERT_HOLDING_SPIN_LOCK(&more_space_lock_soh);
+    ASSERT((flags & GC_ALLOC_FINALIZE) == 0);
+    const int align_const = get_alignment_constant(TRUE);
+    adjust_limit_clr(start, limit, allocation_size, acontext, flags, nullptr, align_const, 0, true);
+
+    uint8_t* allocated = acontext->alloc_ptr;
+    acontext->alloc_ptr += allocation_size;
+    ASSERT(acontext->alloc_ptr <= acontext->alloc_limit);
+
+    Object* new_alloc = reinterpret_cast<Object*>(allocated);
+#ifdef FEATURE_PREMORTEM_FINALIZATION
+    gc_heap* hp = pGenGCHeap;
+#endif // FEATURE_PREMORTEM_FINALIZATION
+    CHECK_ALLOC_AND_POSSIBLY_REGISTER_FOR_FINALIZATION(new_alloc, requested_size, flags & GC_ALLOC_FINALIZE);
+    return new_alloc;
+}
+#endif // !MULTIPLE_HEAPS
+
 unsigned int gc_heap::uoh_get_bucket_count (int gen_number)
 {
     return generation_allocator (generation_of (gen_number))->number_of_buckets();
@@ -2786,6 +2927,54 @@ extern "C" int32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohGetOuterAllocatio
     gc_alloc_context* thread_context, int32_t generation, uoh_outer_allocation_view* view)
 {
     return gc_heap::uoh_get_outer_allocation_view (thread_context, generation, view) ? 1 : 0;
+}
+
+extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapTryBeginSohAllocation)(
+    size_t requested_size, uint32_t flags, gc_alloc_context* allocation_context,
+    free_list_input* input, free_list_bucket* buckets, uint32_t bucket_capacity)
+{
+#ifdef MULTIPLE_HEAPS
+    UNREFERENCED_PARAMETER(requested_size);
+    UNREFERENCED_PARAMETER(flags);
+    UNREFERENCED_PARAMETER(allocation_context);
+    UNREFERENCED_PARAMETER(input);
+    UNREFERENCED_PARAMETER(buckets);
+    UNREFERENCED_PARAMETER(bucket_capacity);
+    return 0;
+#else
+    return gc_heap::try_begin_soh_free_list_allocation(
+        requested_size, flags, reinterpret_cast<alloc_context*>(allocation_context),
+        input, buckets, bucket_capacity) ? 1 : 0;
+#endif // MULTIPLE_HEAPS
+}
+
+extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapCancelSohAllocation)()
+{
+#ifdef MULTIPLE_HEAPS
+    ASSERT(!"SOH free-list cancellation is workstation-only");
+#else
+    gc_heap::cancel_soh_free_list_allocation();
+#endif // MULTIPLE_HEAPS
+}
+
+extern "C" Object* F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapFinishSohAllocation)(
+    uint8_t* start, size_t limit, size_t allocation_size, gc_alloc_context* allocation_context,
+    uint32_t flags, size_t requested_size)
+{
+#ifdef MULTIPLE_HEAPS
+    UNREFERENCED_PARAMETER(start);
+    UNREFERENCED_PARAMETER(limit);
+    UNREFERENCED_PARAMETER(allocation_size);
+    UNREFERENCED_PARAMETER(allocation_context);
+    UNREFERENCED_PARAMETER(flags);
+    UNREFERENCED_PARAMETER(requested_size);
+    ASSERT(!"SOH free-list completion is workstation-only");
+    return nullptr;
+#else
+    return gc_heap::finish_soh_free_list_allocation(
+        start, limit, allocation_size, reinterpret_cast<alloc_context*>(allocation_context),
+        flags, requested_size);
+#endif // MULTIPLE_HEAPS
 }
 
 extern "C" void* F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohSelectHeap)(
