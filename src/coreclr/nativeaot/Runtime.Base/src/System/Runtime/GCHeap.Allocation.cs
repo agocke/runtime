@@ -55,6 +55,8 @@ namespace System.Runtime
             internal uint UseRegions;
             internal uint HeapVerifyGc;
             internal uint DoublyLinkedFreeList;
+            internal nuint AllocationRunningAmountBefore;
+            internal uint PreserveFreeListOnMiss;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -612,6 +614,11 @@ namespace System.Runtime
         {
             *limit = 0;
             bool discardIfNoFit = input->BucketCount == 1;
+            bool preserveFreeListOnMiss = input->PreserveFreeListOnMiss != 0;
+            // Stage discarded single-bucket nodes so a miss can restore the list without another traversal.
+            byte* discardedHead = null;
+            byte* discardedTail = null;
+            nuint discardedSize = 0;
             nuint paddedSize = unchecked(input->Size + input->AlignedMinObjectSize);
             for (uint bucketIndex = input->FirstBucket; bucketIndex < input->BucketCount; bucketIndex++)
             {
@@ -624,6 +631,12 @@ namespace System.Runtime
                         input->FreeObjectBaseSize + *(nuint*)(item + (nint)input->NumComponentsOffset));
                     if (paddedSize <= itemSize)
                     {
+                        if (preserveFreeListOnMiss && discardedHead is not null)
+                        {
+                            *input->FreeObjectSpace = unchecked(*input->FreeObjectSpace + discardedSize);
+                            *input->FreeListSpace = unchecked(*input->FreeListSpace - discardedSize);
+                        }
+
                         UnlinkFreeListItem(bucket, item, previous,
                             input->DoublyLinkedFreeList != 0 && !discardIfNoFit);
 
@@ -651,9 +664,27 @@ namespace System.Runtime
                     byte* next = ((byte**)item)[2];
                     if (discardIfNoFit)
                     {
-                        *input->FreeObjectSpace = unchecked(*input->FreeObjectSpace + itemSize);
-                        UnlinkFreeListItem(bucket, item, previous, false);
-                        *input->FreeListSpace = unchecked(*input->FreeListSpace - itemSize);
+                        if (preserveFreeListOnMiss)
+                        {
+                            UnlinkFreeListItem(bucket, item, previous, false);
+                            if (discardedTail is null)
+                            {
+                                discardedHead = item;
+                            }
+                            else
+                            {
+                                ((byte**)discardedTail)[2] = item;
+                            }
+                            ((byte**)item)[2] = null;
+                            discardedTail = item;
+                            discardedSize = unchecked(discardedSize + itemSize);
+                        }
+                        else
+                        {
+                            *input->FreeObjectSpace = unchecked(*input->FreeObjectSpace + itemSize);
+                            UnlinkFreeListItem(bucket, item, previous, false);
+                            *input->FreeListSpace = unchecked(*input->FreeListSpace - itemSize);
+                        }
                     }
                     else
                     {
@@ -661,6 +692,13 @@ namespace System.Runtime
                     }
                     item = next;
                 }
+            }
+
+            if (preserveFreeListOnMiss && discardedHead is not null)
+            {
+                FreeListBucket* bucket = input->Buckets + input->FirstBucket;
+                *bucket->Head = discardedHead;
+                *bucket->Tail = discardedTail;
             }
 
             return null;
@@ -698,7 +736,7 @@ namespace System.Runtime
             byte* start = ConsumeSohFreeListCore(&input, &limit);
             if (start is null)
             {
-                InternalCalls.RhpGCHeapCancelSohAllocation();
+                InternalCalls.RhpGCHeapCancelSohAllocation(input.AllocationRunningAmountBefore);
                 InternalCalls.RhpGCHeapLeaveAllocationCritical();
                 return false;
             }

@@ -175,7 +175,7 @@ namespace System.Runtime
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapCancelSohAllocation")]
         [MethodImpl(MethodImplOptions.InternalCall)]
-        internal static extern void RhpGCHeapCancelSohAllocation();
+        internal static extern void RhpGCHeapCancelSohAllocation(nuint allocationRunningAmountBefore);
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapFinishSohAllocation")]
         [MethodImpl(MethodImplOptions.InternalCall)]

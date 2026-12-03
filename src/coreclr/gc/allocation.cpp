@@ -2415,6 +2415,8 @@ bool gc_heap::init_free_list_input (free_list_input* input, free_list_bucket* bu
 #else
         0,
 #endif // DOUBLY_LINKED_FL
+        0,
+        0,
     };
 
     return has_free_list;
@@ -2488,6 +2490,7 @@ bool gc_heap::try_begin_soh_free_list_allocation (
         leave_spin_lock(&more_space_lock_soh);
         return false;
     }
+    input->preserve_free_list_on_miss = 1;
 
     // new_allocation_allowed can update allocation_running_amount. Restore it on a miss so the native fallback
     // observes the same budget state it would without this preflight.
@@ -2498,43 +2501,15 @@ bool gc_heap::try_begin_soh_free_list_allocation (
         leave_spin_lock(&more_space_lock_soh);
         return false;
     }
-
-    const size_t padded_size = size + Align(min_obj_size, align_const);
-    bool can_fit = false;
-    for (unsigned int bucket_index = first_bucket; bucket_index < bucket_count; bucket_index++)
-    {
-        uint8_t* free_list = gen_allocator->alloc_list_head_of(bucket_index);
-        while (free_list != nullptr)
-        {
-            if (padded_size <= unused_array_size(free_list))
-            {
-                can_fit = true;
-                break;
-            }
-
-            free_list = free_list_slot(free_list);
-        }
-
-        if (can_fit)
-        {
-            break;
-        }
-    }
-
-    if (!can_fit)
-    {
-        allocation_running_amount = allocation_running_amount_before;
-        add_saved_spinlock_info(false, me_release, mt_try_alloc, msl_entered);
-        leave_spin_lock(&more_space_lock_soh);
-        return false;
-    }
+    input->allocation_running_amount_before = allocation_running_amount_before;
 
     return true;
 }
 
-void gc_heap::cancel_soh_free_list_allocation()
+void gc_heap::cancel_soh_free_list_allocation(size_t allocation_running_amount_before)
 {
     ASSERT_HOLDING_SPIN_LOCK(&more_space_lock_soh);
+    allocation_running_amount = allocation_running_amount_before;
     add_saved_spinlock_info(false, me_release, mt_try_alloc, msl_entered);
     leave_spin_lock(&more_space_lock_soh);
 }
@@ -2981,12 +2956,14 @@ extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapTryBeginSohAllocati
 #endif // MULTIPLE_HEAPS
 }
 
-extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapCancelSohAllocation)()
+extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapCancelSohAllocation)(
+    size_t allocation_running_amount_before)
 {
 #ifdef MULTIPLE_HEAPS
+    UNREFERENCED_PARAMETER(allocation_running_amount_before);
     ASSERT(!"SOH free-list cancellation is workstation-only");
 #else
-    gc_heap::cancel_soh_free_list_allocation();
+    gc_heap::cancel_soh_free_list_allocation(allocation_running_amount_before);
 #endif // MULTIPLE_HEAPS
 }
 

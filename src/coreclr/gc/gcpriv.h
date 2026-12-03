@@ -441,6 +441,8 @@ struct free_list_input
     uint32_t use_regions;
     uint32_t heap_verify_gc;
     uint32_t doubly_linked_free_list;
+    size_t allocation_running_amount_before;
+    uint32_t preserve_free_list_on_miss;
 };
 
 struct exclusive_sync_view
@@ -5950,7 +5952,7 @@ public:
     PER_HEAP_METHOD bool try_begin_soh_free_list_allocation (
         size_t requested_size, uint32_t flags, alloc_context* acontext, free_list_input* input,
         free_list_bucket* buckets, uint32_t bucket_capacity);
-    PER_HEAP_METHOD void cancel_soh_free_list_allocation ();
+    PER_HEAP_METHOD void cancel_soh_free_list_allocation (size_t allocation_running_amount_before);
     PER_HEAP_METHOD Object* finish_soh_free_list_allocation (
         uint8_t* start, size_t limit, size_t allocation_size, alloc_context* acontext, uint32_t flags,
         size_t requested_size);

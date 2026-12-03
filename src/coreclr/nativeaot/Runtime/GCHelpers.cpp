@@ -70,7 +70,7 @@ extern "C" void F_CALL_CONV RhpGCHeapUohAllocWaitEventWorkstation(
 extern "C" uint32_t F_CALL_CONV RhpGCHeapTryBeginSohAllocationWorkstation(
     size_t size, uint32_t flags, gc_alloc_context* allocation_context,
     void* input, void* buckets, uint32_t bucket_capacity);
-extern "C" void F_CALL_CONV RhpGCHeapCancelSohAllocationWorkstation();
+extern "C" void F_CALL_CONV RhpGCHeapCancelSohAllocationWorkstation(size_t allocation_running_amount_before);
 extern "C" Object* F_CALL_CONV RhpGCHeapFinishSohAllocationWorkstation(
     uint8_t* start, size_t limit, size_t allocation_size,
     gc_alloc_context* allocation_context, uint32_t flags, size_t requested_size);
@@ -1132,7 +1132,7 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapTryBeginSohAllocation(
         size, flags, threadContext, input, buckets, bucketCapacity);
 }
 
-extern "C" void F_CALL_CONV RhpGCHeapCancelSohAllocation()
+extern "C" void F_CALL_CONV RhpGCHeapCancelSohAllocation(size_t allocation_running_amount_before)
 {
     ASSERT(!GCHeapUtilities::IsStandaloneGC());
     ASSERT(ThreadStore::GetCurrentThread()->IsGCAllocationCriticalSet());
@@ -1145,7 +1145,7 @@ extern "C" void F_CALL_CONV RhpGCHeapCancelSohAllocation()
     }
 #endif // FEATURE_SVR_GC
 
-    RhpGCHeapCancelSohAllocationWorkstation();
+    RhpGCHeapCancelSohAllocationWorkstation(allocation_running_amount_before);
 }
 
 extern "C" void F_CALL_CONV RhpGCHeapFinishSohAllocation(
