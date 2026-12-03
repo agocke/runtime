@@ -2566,11 +2566,6 @@ unsigned int gc_heap::uoh_get_bucket_count (int gen_number)
     return generation_allocator (generation_of (gen_number))->number_of_buckets();
 }
 
-size_t gc_heap::uoh_get_full_compact_gc_count ()
-{
-    return get_full_compact_gc_count();
-}
-
 void gc_heap::uoh_initialize_try_fit_input (
     uoh_try_fit_input* input, free_list_bucket* buckets, exclusive_sync_view* bgc_alloc_lock_view,
     int gen_number, size_t size, alloc_context* acontext, uint32_t flags, int align_const)
@@ -2585,6 +2580,7 @@ void gc_heap::uoh_initialize_try_fit_input (
     input->free_list_allocated = &generation_free_list_allocated (gen);
     input->last_gc_before_oom = &last_gc_before_oom;
     input->fgn_maxgen_percent = &fgn_maxgen_percent;
+    input->full_compact_gc_count = &full_gc_counts[gc_type_compacting];
 #ifdef BACKGROUND_GC
     bgc_alloc_lock->get_view (bgc_alloc_lock_view);
     input->concurrent_mark_in_progress = &cm_in_progress;
@@ -3043,11 +3039,6 @@ extern "C" int32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohGrowSegment)(
         segment, high_address, &hard_limit_short_segment_end_value);
     *hard_limit_short_segment_end = hard_limit_short_segment_end_value ? 1 : 0;
     return result ? 1 : 0;
-}
-
-extern "C" size_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohGetFullCompactGcCount)(void* heap)
-{
-    return static_cast<gc_heap*>(heap)->uoh_get_full_compact_gc_count();
 }
 
 extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohGetRetryMetrics)(

@@ -92,7 +92,6 @@ extern "C" void F_CALL_CONV RhpGCHeapUohRefreshTryFitInputWorkstation(void* heap
 extern "C" void F_CALL_CONV RhpGCHeapUohUpdateStateWorkstation(void* heap, int32_t state);
 extern "C" int32_t F_CALL_CONV RhpGCHeapUohGrowSegmentWorkstation(
     void* heap, void* segment, void* high_address, int32_t* hard_limit_short_segment_end);
-extern "C" size_t F_CALL_CONV RhpGCHeapUohGetFullCompactGcCountWorkstation(void* heap);
 extern "C" void F_CALL_CONV RhpGCHeapUohGetRetryMetricsWorkstation(
     void* heap, uint64_t* allocated_since_compact_gc, uint64_t* total_allocated_since_compact_gc);
 extern "C" void F_CALL_CONV RhpGCHeapUohGetOtherHeapRetryDataWorkstation(
@@ -149,7 +148,6 @@ extern "C" void F_CALL_CONV RhpGCHeapUohRefreshTryFitInputServer(void* heap, int
 extern "C" void F_CALL_CONV RhpGCHeapUohUpdateStateServer(void* heap, int32_t state);
 extern "C" int32_t F_CALL_CONV RhpGCHeapUohGrowSegmentServer(
     void* heap, void* segment, void* high_address, int32_t* hard_limit_short_segment_end);
-extern "C" size_t F_CALL_CONV RhpGCHeapUohGetFullCompactGcCountServer(void* heap);
 extern "C" void F_CALL_CONV RhpGCHeapUohGetRetryMetricsServer(
     void* heap, uint64_t* allocated_since_compact_gc, uint64_t* total_allocated_since_compact_gc);
 extern "C" void F_CALL_CONV RhpGCHeapUohGetOtherHeapRetryDataServer(
@@ -543,17 +541,6 @@ extern "C" int32_t F_CALL_CONV RhpGCHeapUohGrowSegment(
     }
 #endif // FEATURE_SVR_GC
     return RhpGCHeapUohGrowSegmentWorkstation(heap, segment, high_address, hard_limit_short_segment_end);
-}
-
-extern "C" size_t F_CALL_CONV RhpGCHeapUohGetFullCompactGcCount(void* heap)
-{
-#ifdef FEATURE_SVR_GC
-    if (GCHeapUtilities::IsServerHeap())
-    {
-        return RhpGCHeapUohGetFullCompactGcCountServer(heap);
-    }
-#endif // FEATURE_SVR_GC
-    return RhpGCHeapUohGetFullCompactGcCountWorkstation(heap);
 }
 
 extern "C" void F_CALL_CONV RhpGCHeapUohGetRetryMetrics(

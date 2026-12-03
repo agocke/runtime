@@ -135,6 +135,7 @@ namespace System.Runtime
             internal nuint PageSize;
             internal int* LastGcBeforeOom;
             internal uint* FgnMaxgenPercent;
+            internal nuint* FullCompactGcCount;
         }
 
         private const uint UohTryFitNone = 0;
@@ -331,7 +332,7 @@ namespace System.Runtime
                 InternalCalls.RhpGCHeapUohSendFullGcNotification(heap);
             }
 
-            nuint lastFullCompactGcCount = InternalCalls.RhpGCHeapUohGetFullCompactGcCount(heap);
+            nuint lastFullCompactGcCount = ReadUohFullCompactGcCount(input);
             if (*input->LastGcBeforeOom == 0)
             {
                 *input->LastGcBeforeOom = 1;
@@ -346,7 +347,7 @@ namespace System.Runtime
                 }
             }
 
-            nuint currentFullCompactGcCount = InternalCalls.RhpGCHeapUohGetFullCompactGcCount(heap);
+            nuint currentFullCompactGcCount = ReadUohFullCompactGcCount(input);
             if (currentFullCompactGcCount > lastFullCompactGcCount)
             {
                 return true;
@@ -377,7 +378,7 @@ namespace System.Runtime
                 *mslStatus = EnterSpinLockMsl(view, protectAllocation);
             }
 
-            currentFullCompactGcCount = InternalCalls.RhpGCHeapUohGetFullCompactGcCount(heap);
+            currentFullCompactGcCount = ReadUohFullCompactGcCount(input);
             if (currentFullCompactGcCount == lastFullCompactGcCount)
             {
                 *oomReason = OomReasonUnproductiveFullGc;
@@ -388,7 +389,7 @@ namespace System.Runtime
         }
 
         private static unsafe int UohAcquireSegment(
-            void* heap, int generation, nuint segmentSize, int* oomReason, int* didFullCompactGc,
+            void* heap, UohTryFitInput* input, int generation, nuint segmentSize, int* oomReason, int* didFullCompactGc,
             int* mslStatus, bool protectAllocation)
         {
             UohMslView view = default;
@@ -396,7 +397,7 @@ namespace System.Runtime
             if (protectAllocation)
             {
                 InternalCalls.RhpGCHeapUohGetMslView(heap, &view);
-                lastFullCompactGcCount = InternalCalls.RhpGCHeapUohGetFullCompactGcCount(heap);
+                lastFullCompactGcCount = ReadUohFullCompactGcCount(input);
                 // A P/Invoke must not expose a managed frame holding the UOH lock to a blocking GC.
                 LeaveSpinLock(&view);
                 InternalCalls.RhpGCHeapLeaveAllocationCritical();
@@ -409,13 +410,19 @@ namespace System.Runtime
             {
                 *mslStatus = EnterSpinLockMsl(&view, protectAllocation: true);
                 if (*mslStatus != UohMslRetryDifferentHeap &&
-                    InternalCalls.RhpGCHeapUohGetFullCompactGcCount(heap) > lastFullCompactGcCount)
+                    ReadUohFullCompactGcCount(input) > lastFullCompactGcCount)
                 {
                     *didFullCompactGc = 1;
                 }
             }
 
             return result;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe nuint ReadUohFullCompactGcCount(UohTryFitInput* input)
+        {
+            return ReadVolatile(input->FullCompactGcCount);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -788,12 +795,12 @@ namespace System.Runtime
 
                     case UohAllocationStateAcquireSegment:
                     {
-                        currentFullCompactGcCount = InternalCalls.RhpGCHeapUohGetFullCompactGcCount(heap);
+                        currentFullCompactGcCount = ReadUohFullCompactGcCount(input);
                         int didFullCompactGc;
                         int mslStatus;
                         int canGetNewSegment = UohAcquireSegment(
-                            heap, generation, GetUohSegmentSize(input, size), oomReason, &didFullCompactGc, &mslStatus,
-                            protectAllocation);
+                            heap, input, generation, GetUohSegmentSize(input, size), oomReason, &didFullCompactGc,
+                            &mslStatus, protectAllocation);
                         if (mslStatus == UohMslRetryDifferentHeap)
                         {
                             return UohAllocationStateRetry;
@@ -807,12 +814,12 @@ namespace System.Runtime
 
                     case UohAllocationStateAcquireAfterCompactGc:
                     {
-                        currentFullCompactGcCount = InternalCalls.RhpGCHeapUohGetFullCompactGcCount(heap);
+                        currentFullCompactGcCount = ReadUohFullCompactGcCount(input);
                         int didFullCompactGc;
                         int mslStatus;
                         int canGetNewSegment = UohAcquireSegment(
-                            heap, generation, GetUohSegmentSize(input, size), oomReason, &didFullCompactGc, &mslStatus,
-                            protectAllocation);
+                            heap, input, generation, GetUohSegmentSize(input, size), oomReason, &didFullCompactGc,
+                            &mslStatus, protectAllocation);
                         if (mslStatus == UohMslRetryDifferentHeap)
                         {
                             return UohAllocationStateRetry;
@@ -825,12 +832,12 @@ namespace System.Runtime
 
                     case UohAllocationStateAcquireAfterBackgroundGc:
                     {
-                        currentFullCompactGcCount = InternalCalls.RhpGCHeapUohGetFullCompactGcCount(heap);
+                        currentFullCompactGcCount = ReadUohFullCompactGcCount(input);
                         int didFullCompactGc;
                         int mslStatus;
                         int canGetNewSegment = UohAcquireSegment(
-                            heap, generation, GetUohSegmentSize(input, size), oomReason, &didFullCompactGc, &mslStatus,
-                            protectAllocation);
+                            heap, input, generation, GetUohSegmentSize(input, size), oomReason, &didFullCompactGc,
+                            &mslStatus, protectAllocation);
                         if (mslStatus == UohMslRetryDifferentHeap)
                         {
                             return UohAllocationStateRetry;
@@ -849,7 +856,7 @@ namespace System.Runtime
                         bool didFullCompactGc = false;
                         if (bgcInProgress)
                         {
-                            nuint lastFullCompactGcCount = InternalCalls.RhpGCHeapUohGetFullCompactGcCount(heap);
+                            nuint lastFullCompactGcCount = ReadUohFullCompactGcCount(input);
                             int mslStatus = UohWaitForBackground(
                                 heap, UohWaitReasonLohOutOfSpaceBackgroundGc, protectAllocation);
                             if (mslStatus == UohMslRetryDifferentHeap)
@@ -857,7 +864,7 @@ namespace System.Runtime
                                 return UohAllocationStateRetry;
                             }
 
-                            nuint fullCompactGcCountAfterWait = InternalCalls.RhpGCHeapUohGetFullCompactGcCount(heap);
+                            nuint fullCompactGcCountAfterWait = ReadUohFullCompactGcCount(input);
                             didFullCompactGc = fullCompactGcCountAfterWait > lastFullCompactGcCount;
                         }
 
@@ -903,7 +910,7 @@ namespace System.Runtime
                         if (!shouldRetryGc)
                         {
                             nuint lastFullCompactGcCount = currentFullCompactGcCount;
-                            currentFullCompactGcCount = InternalCalls.RhpGCHeapUohGetFullCompactGcCount(heap);
+                            currentFullCompactGcCount = ReadUohFullCompactGcCount(input);
                             shouldRetryGetSegment = currentFullCompactGcCount > lastFullCompactGcCount;
                         }
 

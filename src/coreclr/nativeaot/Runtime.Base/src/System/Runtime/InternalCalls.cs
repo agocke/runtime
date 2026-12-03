@@ -263,10 +263,6 @@ namespace System.Runtime
         internal static extern unsafe int RhpGCHeapUohGrowSegment(
             void* heap, void* segment, void* highAddress, int* hardLimitShortSegmentEnd);
 
-        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohGetFullCompactGcCount")]
-        [MethodImpl(MethodImplOptions.InternalCall)]
-        internal static extern unsafe nuint RhpGCHeapUohGetFullCompactGcCount(void* heap);
-
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohSendFullGcNotification")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapUohSendFullGcNotification(void* heap);

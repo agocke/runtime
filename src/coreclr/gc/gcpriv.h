@@ -558,6 +558,7 @@ struct uoh_try_fit_input
     size_t page_size;
     int32_t* last_gc_before_oom;
     uint32_t* fgn_maxgen_percent;
+    size_t* full_compact_gc_count;
 };
 
 enum uoh_try_fit_status : uint32_t
@@ -5875,7 +5876,6 @@ public:
         int gen_number, int* enabled, size_t* hard_limit, size_t* current_total_committed,
         size_t* min_size, size_t* commit_min_threshold);
     PER_HEAP_METHOD void uoh_finish_failure (size_t size, oom_reason reason);
-    PER_HEAP_METHOD size_t uoh_get_full_compact_gc_count ();
     PER_HEAP_METHOD void uoh_get_msl_view (uoh_msl_view* view);
     PER_HEAP_METHOD void uoh_alloc_wait_event (int32_t wait_reason, int32_t begin);
     PER_HEAP_METHOD void uoh_send_full_gc_notification ();
