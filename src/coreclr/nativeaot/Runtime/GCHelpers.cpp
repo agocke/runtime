@@ -85,10 +85,8 @@ extern "C" int32_t F_CALL_CONV RhpGCHeapUohShouldTriggerServoGcWorkstation();
 extern "C" int32_t F_CALL_CONV RhpGCHeapUohShouldWaitForBackgroundHighMemoryWorkstation();
 extern "C" void F_CALL_CONV RhpGCHeapUohReportObjectAllocationFailureWorkstation(size_t size, int32_t too_large);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapUohGetBucketCountWorkstation(void* heap, int32_t generation);
-extern "C" void F_CALL_CONV RhpGCHeapUohInitializeTryFitInputWorkstation(
-    void* heap, int32_t generation, size_t size, void* allocation_context, uint32_t flags, int32_t alignment_constant,
-    void* input, void* buckets, void* bgc_alloc_lock_view);
-extern "C" void F_CALL_CONV RhpGCHeapUohRefreshTryFitInputWorkstation(void* heap, int32_t generation, void* input);
+extern "C" void F_CALL_CONV RhpGCHeapUohGetTryFitViewWorkstation(
+    void* heap, int32_t generation, void* view, void* buckets, uint32_t bucket_capacity, void* bgc_alloc_lock_view);
 extern "C" void F_CALL_CONV RhpGCHeapUohUpdateStateWorkstation(void* heap, int32_t state);
 extern "C" int32_t F_CALL_CONV RhpGCHeapUohGrowSegmentWorkstation(
     void* heap, void* segment, void* high_address, int32_t* hard_limit_short_segment_end);
@@ -141,10 +139,8 @@ extern "C" int32_t F_CALL_CONV RhpGCHeapUohShouldTriggerServoGcServer();
 extern "C" int32_t F_CALL_CONV RhpGCHeapUohShouldWaitForBackgroundHighMemoryServer();
 extern "C" void F_CALL_CONV RhpGCHeapUohReportObjectAllocationFailureServer(size_t size, int32_t too_large);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapUohGetBucketCountServer(void* heap, int32_t generation);
-extern "C" void F_CALL_CONV RhpGCHeapUohInitializeTryFitInputServer(
-    void* heap, int32_t generation, size_t size, void* allocation_context, uint32_t flags, int32_t alignment_constant,
-    void* input, void* buckets, void* bgc_alloc_lock_view);
-extern "C" void F_CALL_CONV RhpGCHeapUohRefreshTryFitInputServer(void* heap, int32_t generation, void* input);
+extern "C" void F_CALL_CONV RhpGCHeapUohGetTryFitViewServer(
+    void* heap, int32_t generation, void* view, void* buckets, uint32_t bucket_capacity, void* bgc_alloc_lock_view);
 extern "C" void F_CALL_CONV RhpGCHeapUohUpdateStateServer(void* heap, int32_t state);
 extern "C" int32_t F_CALL_CONV RhpGCHeapUohGrowSegmentServer(
     void* heap, void* segment, void* high_address, int32_t* hard_limit_short_segment_end);
@@ -491,32 +487,17 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapUohGetBucketCount(void* heap, int32_t g
     return RhpGCHeapUohGetBucketCountWorkstation(heap, generation);
 }
 
-extern "C" void F_CALL_CONV RhpGCHeapUohInitializeTryFitInput(
-    void* heap, int32_t generation, size_t size, void* allocation_context, uint32_t flags, int32_t alignment_constant,
-    void* input, void* buckets, void* bgc_alloc_lock_view)
+extern "C" void F_CALL_CONV RhpGCHeapUohGetTryFitView(
+    void* heap, int32_t generation, void* view, void* buckets, uint32_t bucket_capacity, void* bgc_alloc_lock_view)
 {
 #ifdef FEATURE_SVR_GC
     if (GCHeapUtilities::IsServerHeap())
     {
-        RhpGCHeapUohInitializeTryFitInputServer(
-            heap, generation, size, allocation_context, flags, alignment_constant, input, buckets, bgc_alloc_lock_view);
+        RhpGCHeapUohGetTryFitViewServer(heap, generation, view, buckets, bucket_capacity, bgc_alloc_lock_view);
         return;
     }
 #endif // FEATURE_SVR_GC
-    RhpGCHeapUohInitializeTryFitInputWorkstation(
-        heap, generation, size, allocation_context, flags, alignment_constant, input, buckets, bgc_alloc_lock_view);
-}
-
-extern "C" void F_CALL_CONV RhpGCHeapUohRefreshTryFitInput(void* heap, int32_t generation, void* input)
-{
-#ifdef FEATURE_SVR_GC
-    if (GCHeapUtilities::IsServerHeap())
-    {
-        RhpGCHeapUohRefreshTryFitInputServer(heap, generation, input);
-        return;
-    }
-#endif // FEATURE_SVR_GC
-    RhpGCHeapUohRefreshTryFitInputWorkstation(heap, generation, input);
+    RhpGCHeapUohGetTryFitViewWorkstation(heap, generation, view, buckets, bucket_capacity, bgc_alloc_lock_view);
 }
 
 extern "C" void F_CALL_CONV RhpGCHeapUohUpdateState(void* heap, int32_t state)

@@ -2566,81 +2566,118 @@ unsigned int gc_heap::uoh_get_bucket_count (int gen_number)
     return generation_allocator (generation_of (gen_number))->number_of_buckets();
 }
 
-void gc_heap::uoh_initialize_try_fit_input (
-    uoh_try_fit_input* input, free_list_bucket* buckets, exclusive_sync_view* bgc_alloc_lock_view,
-    int gen_number, size_t size, alloc_context* acontext, uint32_t flags, int align_const)
+void gc_heap::uoh_get_try_fit_view (
+    uoh_try_fit_view* view, free_list_bucket* buckets, uint32_t bucket_capacity,
+    exclusive_sync_view* bgc_alloc_lock_view, int gen_number)
 {
     generation* gen = generation_of (gen_number);
     allocator* gen_allocator = generation_allocator (gen);
     assert (gen_allocator->number_of_buckets() <= MAX_BUCKET_COUNT);
 
-    input->has_free_list = init_free_list_input (
-        &input->common, buckets, gen_number, size, acontext, flags, align_const,
-        0, false) ? 1 : 0;
-    input->free_list_allocated = &generation_free_list_allocated (gen);
-    input->last_gc_before_oom = &last_gc_before_oom;
-    input->fgn_maxgen_percent = &fgn_maxgen_percent;
-    input->full_compact_gc_count = &full_gc_counts[gc_type_compacting];
+    assert (gen_allocator->number_of_buckets() <= bucket_capacity);
+    UNREFERENCED_PARAMETER(bucket_capacity);
+    view->buckets = buckets;
+    view->bucket_count = gen_allocator->number_of_buckets();
+    for (unsigned int i = 0; i < view->bucket_count; i++)
+    {
+        buckets[i].head = &gen_allocator->alloc_list_head_of (i);
+        buckets[i].tail = &gen_allocator->alloc_list_tail_of (i);
+    }
+
+    view->new_allocation = &dd_new_allocation (dynamic_data_of (gen_number));
+    view->free_list_space = &generation_free_list_space (gen);
+    view->free_obj_space = &generation_free_obj_space (gen);
+    view->total_alloc_bytes = (gen_number > 0) ? &total_alloc_bytes_uoh : &total_alloc_bytes_soh;
+#ifdef MULTIPLE_HEAPS
+    view->gen0_allocated_after_gc = (gen_number == 0) ? &gen0_allocated_after_gc_p : nullptr;
+#else
+    view->gen0_allocated_after_gc = nullptr;
+#endif // MULTIPLE_HEAPS
+    view->allocation_quantum = allocation_quantum;
+    view->first_bucket_size = (view->bucket_count > 1) ? gen_allocator->first_bucket_size() : 0;
+    view->free_object_method_table = (size_t)g_gc_pFreeObjectMethodTable;
+    view->num_components_offset = ArrayBase::GetOffsetOfNumComponents();
+    view->free_object_base_size_value = free_object_base_size;
+    view->array_base_size = sizeof(ArrayBase);
+    view->minimum_object_size = min_obj_size;
+    view->min_free_list_value = min_free_list;
+    view->alignment_constant = get_alignment_constant (FALSE);
+    view->default_alignment_constant = ALIGNCONST;
+    view->is_youngest_generation = (gen_number == 0) ? 1 : 0;
+    view->is_max_generation = (gen_number == max_generation) ? 1 : 0;
+    view->is_soh_generation = (gen_number <= max_generation) ? 1 : 0;
+#ifdef USE_REGIONS
+    view->use_regions = 1;
+#else
+    view->use_regions = 0;
+#endif // USE_REGIONS
+#ifdef VERIFY_HEAP
+    view->heap_verify_gc = (GCConfig::GetHeapVerifyLevel() & GCConfig::HEAPVERIFY_GC) ? 1 : 0;
+#else
+    view->heap_verify_gc = 0;
+#endif // VERIFY_HEAP
+#ifdef DOUBLY_LINKED_FL
+    view->doubly_linked_free_list = 1;
+#else
+    view->doubly_linked_free_list = 0;
+#endif // DOUBLY_LINKED_FL
+
+    view->free_list_allocated = &generation_free_list_allocated (gen);
+    view->last_gc_before_oom = &last_gc_before_oom;
+    view->fgn_maxgen_percent = &fgn_maxgen_percent;
+    view->full_compact_gc_count = &full_gc_counts[gc_type_compacting];
 #ifdef BACKGROUND_GC
     bgc_alloc_lock->get_view (bgc_alloc_lock_view);
-    input->concurrent_mark_in_progress = &cm_in_progress;
-    input->background_running = (int32_t*)&gc_background_running;
-    input->bgc_uoh_current_size = &bgc_uoh_current_size[gen_number - uoh_start_generation];
-    input->background_gc_state = (int32_t*)&current_c_gc_state;
-    input->uoh_alloc_thread_count = (int32_t*)&uoh_alloc_thread_count;
-    input->bgc_alloc_lock = bgc_alloc_lock_view;
-    input->uoh_delete_flag = heap_segment_flags_uoh_delete;
+    view->concurrent_mark_in_progress = &cm_in_progress;
+    view->background_running = (int32_t*)&gc_background_running;
+    view->bgc_uoh_current_size = &bgc_uoh_current_size[gen_number - uoh_start_generation];
+    view->background_gc_state = (int32_t*)&current_c_gc_state;
+    view->uoh_alloc_thread_count = (int32_t*)&uoh_alloc_thread_count;
+    view->bgc_alloc_lock = bgc_alloc_lock_view;
+    view->uoh_delete_flag = heap_segment_flags_uoh_delete;
     int uoh_index = gen_number - uoh_start_generation;
-    input->bgc_begin_uoh_size = &bgc_begin_uoh_size[uoh_index];
-    input->end_uoh_size = &end_uoh_size[uoh_index];
-    input->bgc_planning_allocation = &uoh_a_bgc_planning[uoh_index];
-    input->bgc_marking_allocation = &uoh_a_bgc_marking[uoh_index];
-    input->no_bgc_allocation = &uoh_a_no_bgc[uoh_index];
-    input->min_uoh_size = dd_min_size (dynamic_data_of (gen_number));
-    input->bgc_normal_ratio = bgc_uoh_inc_ratio_alloc_normal;
-    input->bgc_wait_ratio = bgc_uoh_inc_ratio_alloc_wait;
+    view->bgc_begin_uoh_size = &bgc_begin_uoh_size[uoh_index];
+    view->end_uoh_size = &end_uoh_size[uoh_index];
+    view->bgc_planning_allocation = &uoh_a_bgc_planning[uoh_index];
+    view->bgc_marking_allocation = &uoh_a_bgc_marking[uoh_index];
+    view->no_bgc_allocation = &uoh_a_no_bgc[uoh_index];
+    view->min_uoh_size = dd_min_size (dynamic_data_of (gen_number));
+    view->bgc_normal_ratio = bgc_uoh_inc_ratio_alloc_normal;
+    view->bgc_wait_ratio = bgc_uoh_inc_ratio_alloc_wait;
 #else
-    input->concurrent_mark_in_progress = nullptr;
-    input->background_running = nullptr;
-    input->bgc_uoh_current_size = nullptr;
-    input->background_gc_state = nullptr;
-    input->uoh_alloc_thread_count = nullptr;
-    input->bgc_alloc_lock = nullptr;
-    input->uoh_delete_flag = 0;
-    input->bgc_begin_uoh_size = nullptr;
-    input->end_uoh_size = nullptr;
-    input->bgc_planning_allocation = nullptr;
-    input->bgc_marking_allocation = nullptr;
-    input->no_bgc_allocation = nullptr;
-    input->min_uoh_size = 0;
-    input->bgc_normal_ratio = 0;
-    input->bgc_wait_ratio = 0;
+    view->concurrent_mark_in_progress = nullptr;
+    view->background_running = nullptr;
+    view->bgc_uoh_current_size = nullptr;
+    view->background_gc_state = nullptr;
+    view->uoh_alloc_thread_count = nullptr;
+    view->bgc_alloc_lock = nullptr;
+    view->uoh_delete_flag = 0;
+    view->bgc_begin_uoh_size = nullptr;
+    view->end_uoh_size = nullptr;
+    view->bgc_planning_allocation = nullptr;
+    view->bgc_marking_allocation = nullptr;
+    view->no_bgc_allocation = nullptr;
+    view->min_uoh_size = 0;
+    view->bgc_normal_ratio = 0;
+    view->bgc_wait_ratio = 0;
 #endif //BACKGROUND_GC
 #ifdef USE_REGIONS
-    input->uoh_segment_alignment = global_region_allocator.get_large_region_alignment();
+    view->uoh_segment_alignment = global_region_allocator.get_large_region_alignment();
 #else
-    input->uoh_segment_alignment = min_uoh_segment_size;
+    view->uoh_segment_alignment = min_uoh_segment_size;
 #endif // USE_REGIONS
-    input->page_size = OS_PAGE_SIZE;
+    view->page_size = OS_PAGE_SIZE;
 #ifdef FEATURE_LOH_COMPACTION
-    input->loh_pad = (gen_number == loh_generation) ? Align (loh_padding_obj_size, align_const) : 0;
+    view->loh_padding_object_size = sizeof(loh_padding_obj);
 #else
-    input->loh_pad = 0;
+    view->loh_padding_object_size = 0;
 #endif //FEATURE_LOH_COMPACTION
 #if defined (VERIFY_HEAP) && defined (_DEBUG)
-    input->clear_sync_block = 1;
+    view->clear_sync_block = 1;
 #else
-    input->clear_sync_block = 0;
+    view->clear_sync_block = 0;
 #endif //VERIFY_HEAP && _DEBUG
-    input->search_segments = 0;
-    input->segment = generation_allocation_segment (gen);
-    input->grown_limit = 0;
-}
-
-void gc_heap::uoh_refresh_try_fit_input (uoh_try_fit_input* input, int gen_number)
-{
-    generation* gen = generation_of (gen_number);
-    input->segment = generation_allocation_segment (gen);
+    view->segment = &generation_allocation_segment (gen);
 }
 
 BOOL gc_heap::uoh_grow_try_fit_segment (
@@ -3012,18 +3049,12 @@ extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohGetBucketCount)(
     return static_cast<gc_heap*>(heap)->uoh_get_bucket_count (generation);
 }
 
-extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohInitializeTryFitInput)(
-    void* heap, int32_t generation, size_t size, alloc_context* acontext, uint32_t flags, int32_t align_const,
-    uoh_try_fit_input* input, free_list_bucket* buckets, exclusive_sync_view* bgc_alloc_lock_view)
+extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohGetTryFitView)(
+    void* heap, int32_t generation, uoh_try_fit_view* view, free_list_bucket* buckets, uint32_t bucket_capacity,
+    exclusive_sync_view* bgc_alloc_lock_view)
 {
-    static_cast<gc_heap*>(heap)->uoh_initialize_try_fit_input (
-        input, buckets, bgc_alloc_lock_view, generation, size, acontext, flags, align_const);
-}
-
-extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohRefreshTryFitInput)(
-    void* heap, int32_t generation, uoh_try_fit_input* input)
-{
-    static_cast<gc_heap*>(heap)->uoh_refresh_try_fit_input (input, generation);
+    static_cast<gc_heap*>(heap)->uoh_get_try_fit_view (
+        view, buckets, bucket_capacity, bgc_alloc_lock_view, generation);
 }
 
 extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohUpdateState)(void* heap, int32_t state)

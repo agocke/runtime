@@ -468,6 +468,65 @@ struct uoh_budget_view
     bool* enable_fl_tuning;
 };
 
+struct uoh_try_fit_view
+{
+    free_list_bucket* buckets;
+    ptrdiff_t* new_allocation;
+    size_t* free_list_space;
+    size_t* free_obj_space;
+    uint64_t* total_alloc_bytes;
+    bool* gen0_allocated_after_gc;
+    size_t allocation_quantum;
+    size_t first_bucket_size;
+    size_t free_object_method_table;
+    size_t num_components_offset;
+    size_t free_object_base_size_value;
+    size_t array_base_size;
+    size_t minimum_object_size;
+    size_t min_free_list_value;
+    size_t alignment_constant;
+    size_t default_alignment_constant;
+    uint32_t bucket_count;
+    uint32_t is_youngest_generation;
+    uint32_t is_max_generation;
+    uint32_t is_soh_generation;
+    uint32_t use_regions;
+    uint32_t heap_verify_gc;
+    uint32_t doubly_linked_free_list;
+    size_t* free_list_allocated;
+    uint32_t* concurrent_mark_in_progress;
+    int32_t* background_running;
+    size_t* bgc_uoh_current_size;
+    int32_t* background_gc_state;
+    int32_t* uoh_alloc_thread_count;
+    exclusive_sync_view* bgc_alloc_lock;
+    size_t loh_padding_object_size;
+    size_t uoh_delete_flag;
+    uint32_t clear_sync_block;
+    size_t* bgc_begin_uoh_size;
+    size_t* end_uoh_size;
+    size_t* bgc_planning_allocation;
+    size_t* bgc_marking_allocation;
+    size_t* no_bgc_allocation;
+    size_t min_uoh_size;
+    float bgc_normal_ratio;
+    float bgc_wait_ratio;
+    size_t uoh_segment_alignment;
+    size_t page_size;
+    int32_t* last_gc_before_oom;
+    uint32_t* fgn_maxgen_percent;
+    size_t* full_compact_gc_count;
+    heap_segment** segment;
+};
+
+static_assert(offsetof(uoh_try_fit_view, buckets) == 0);
+static_assert(offsetof(uoh_try_fit_view, new_allocation) == sizeof(void*));
+static_assert(offsetof(uoh_try_fit_view, bucket_count) ==
+    offsetof(uoh_try_fit_view, default_alignment_constant) + sizeof(size_t));
+static_assert(offsetof(uoh_try_fit_view, bgc_alloc_lock) ==
+    offsetof(uoh_try_fit_view, uoh_alloc_thread_count) + sizeof(exclusive_sync_view*));
+static_assert(offsetof(uoh_try_fit_view, segment) + sizeof(heap_segment**) == sizeof(uoh_try_fit_view));
+
 static_assert(offsetof(uoh_outer_allocation_view, heap_hard_limit) == 0);
 static_assert(offsetof(uoh_outer_allocation_view, loh_pad) == sizeof(void*));
 static_assert(offsetof(uoh_outer_allocation_view, alignment) == 2 * sizeof(void*));
@@ -5863,10 +5922,9 @@ public:
     PER_HEAP_ISOLATED_METHOD bool uoh_should_wait_for_background_high_memory ();
     PER_HEAP_ISOLATED_METHOD void uoh_report_object_allocation_failure (size_t size, bool too_large);
     PER_HEAP_METHOD unsigned int uoh_get_bucket_count (int gen_number);
-    PER_HEAP_METHOD void uoh_initialize_try_fit_input (
-        uoh_try_fit_input* input, free_list_bucket* buckets, exclusive_sync_view* bgc_alloc_lock_view,
-        int gen_number, size_t size, alloc_context* acontext, uint32_t flags, int align_const);
-    PER_HEAP_METHOD void uoh_refresh_try_fit_input (uoh_try_fit_input* input, int gen_number);
+    PER_HEAP_METHOD void uoh_get_try_fit_view (
+        uoh_try_fit_view* view, free_list_bucket* buckets, uint32_t bucket_capacity,
+        exclusive_sync_view* bgc_alloc_lock_view, int gen_number);
     PER_HEAP_METHOD BOOL uoh_grow_try_fit_segment (
         heap_segment* segment, uint8_t* high_address, bool* hard_limit_short_segment_end_p);
     PER_HEAP_METHOD void uoh_update_allocation_state (int state);

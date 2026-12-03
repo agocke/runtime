@@ -106,6 +106,58 @@ namespace System.Runtime
         }
 
         [StructLayout(LayoutKind.Sequential)]
+        internal unsafe struct UohTryFitView
+        {
+            internal FreeListBucket* Buckets;
+            internal nint* NewAllocation;
+            internal nuint* FreeListSpace;
+            internal nuint* FreeObjectSpace;
+            internal ulong* TotalAllocBytes;
+            internal bool* Gen0AllocatedAfterGc;
+            internal nuint AllocationQuantum;
+            internal nuint FirstBucketSize;
+            internal nuint FreeObjectMethodTable;
+            internal nuint NumComponentsOffset;
+            internal nuint FreeObjectBaseSize;
+            internal nuint ArrayBaseSize;
+            internal nuint MinObjectSize;
+            internal nuint MinFreeList;
+            internal nuint AlignmentConstant;
+            internal nuint DefaultAlignmentConstant;
+            internal uint BucketCount;
+            internal uint IsYoungestGeneration;
+            internal uint IsMaxGeneration;
+            internal uint IsSohGeneration;
+            internal uint UseRegions;
+            internal uint HeapVerifyGc;
+            internal uint DoublyLinkedFreeList;
+            internal nuint* FreeListAllocated;
+            internal uint* ConcurrentMarkInProgress;
+            internal int* BackgroundRunning;
+            internal nuint* BgcUohCurrentSize;
+            internal int* BackgroundGcState;
+            internal int* UohAllocThreadCount;
+            internal ExclusiveSyncView* BgcAllocLock;
+            internal nuint LohPaddingObjectSize;
+            internal nuint UohDeleteFlag;
+            internal uint ClearSyncBlock;
+            internal nuint* BgcBeginUohSize;
+            internal nuint* EndUohSize;
+            internal nuint* BgcPlanningAllocation;
+            internal nuint* BgcMarkingAllocation;
+            internal nuint* NoBgcAllocation;
+            internal nuint MinUohSize;
+            internal float BgcNormalRatio;
+            internal float BgcWaitRatio;
+            internal nuint UohSegmentAlignment;
+            internal nuint PageSize;
+            internal int* LastGcBeforeOom;
+            internal uint* FgnMaxgenPercent;
+            internal nuint* FullCompactGcCount;
+            internal HeapSegmentPrefix** Segment;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         internal unsafe struct UohTryFitInput
         {
             internal FreeListInput Common;
@@ -704,9 +756,9 @@ namespace System.Runtime
             *result = default;
             *oomReason = 0;
 
-            InternalCalls.RhpGCHeapUohInitializeTryFitInput(
-                heap, generation, size, allocationContext, flags, alignmentConstant, input, buckets, bgcAllocLockView);
-            input->Common.FirstBucket = FirstSuitableUohBucket(&input->Common, size);
+            HeapSegmentPrefix** allocationSegment = PopulateUohTryFitInput(
+                heap, generation, size, allocationContext, flags, alignmentConstant, input, buckets, bucketCount,
+                bgcAllocLockView);
 
             int state = UohAllocationStateStart;
             nuint currentFullCompactGcCount = 0;
@@ -769,7 +821,7 @@ namespace System.Runtime
                     {
                         int commitFailed;
                         bool canUseExisting = TryFitUohWithGrowth(
-                            heap, input, result, generation, size, protectAllocation, out commitFailed);
+                            heap, input, allocationSegment, result, size, protectAllocation, out commitFailed);
                         if (commitFailed != 0)
                         {
                             *oomReason = OomReasonCantCommit;
@@ -971,6 +1023,82 @@ namespace System.Runtime
             }
         }
 
+        private static unsafe HeapSegmentPrefix** PopulateUohTryFitInput(
+            void* heap, int generation, nuint size, void* allocationContext, uint flags, int alignmentConstant,
+            UohTryFitInput* input, FreeListBucket* buckets, int bucketCount, ExclusiveSyncView* bgcAllocLockView)
+        {
+            UohTryFitView* view = stackalloc UohTryFitView[1];
+            InternalCalls.RhpGCHeapUohGetTryFitView(
+                heap, generation, view, buckets, (uint)bucketCount, bgcAllocLockView);
+
+            GCAllocContext* allocContext = (GCAllocContext*)allocationContext;
+            FreeListInput* common = &input->Common;
+            common->Buckets = view->Buckets;
+            common->NewAllocation = view->NewAllocation;
+            common->FreeListSpace = view->FreeListSpace;
+            common->FreeObjectSpace = view->FreeObjectSpace;
+            common->AllocPtr = &allocContext->AllocPtr;
+            common->AllocLimit = &allocContext->AllocLimit;
+            common->AllocBytes = &allocContext->AllocBytes;
+            common->TotalAllocBytes = view->TotalAllocBytes;
+            common->Gen0AllocatedAfterGc = view->Gen0AllocatedAfterGc;
+            common->Size = size;
+            common->AlignedMinObjectSize = Align(view->MinObjectSize, (nuint)alignmentConstant);
+            common->AlignedMinFreeList = Align(view->MinFreeList, (nuint)alignmentConstant);
+            common->AllocationQuantum = view->AllocationQuantum;
+            common->FirstBucketSize = view->FirstBucketSize;
+            common->FreeObjectMethodTable = view->FreeObjectMethodTable;
+            common->NumComponentsOffset = view->NumComponentsOffset;
+            common->FreeObjectBaseSize = view->FreeObjectBaseSize;
+            common->ArrayBaseSize = view->ArrayBaseSize;
+            common->MinFreeList = view->MinFreeList;
+            common->AlignmentConstant = view->AlignmentConstant;
+            common->DefaultAlignedMinObjectSize = Align(
+                view->MinObjectSize, view->DefaultAlignmentConstant);
+            common->BucketCount = view->BucketCount;
+            common->ZeroingOptional =
+                (flags & (uint)GC_ALLOC_FLAGS.GC_ALLOC_ZEROING_OPTIONAL) != 0 ? 1U : 0U;
+            common->IsYoungestGeneration = view->IsYoungestGeneration;
+            common->IsMaxGeneration = view->IsMaxGeneration;
+            common->IsSohGeneration = view->IsSohGeneration;
+            common->UseRegions = view->UseRegions;
+            common->HeapVerifyGc = view->HeapVerifyGc;
+            common->DoublyLinkedFreeList = view->DoublyLinkedFreeList;
+
+            input->FreeListAllocated = view->FreeListAllocated;
+            input->ConcurrentMarkInProgress = view->ConcurrentMarkInProgress;
+            input->BackgroundRunning = view->BackgroundRunning;
+            input->BgcUohCurrentSize = view->BgcUohCurrentSize;
+            input->BackgroundGcState = view->BackgroundGcState;
+            input->UohAllocThreadCount = view->UohAllocThreadCount;
+            input->BgcAllocLock = view->BgcAllocLock;
+            input->LohPad = generation == LohGeneration
+                ? Align(view->LohPaddingObjectSize, (nuint)alignmentConstant)
+                : 0;
+            input->UohDeleteFlag = view->UohDeleteFlag;
+            input->ClearSyncBlock = view->ClearSyncBlock;
+            input->HasFreeList = 0;
+            input->SearchSegments = 0;
+            input->Segment = *view->Segment;
+            input->GrownLimit = 0;
+            input->BgcBeginUohSize = view->BgcBeginUohSize;
+            input->EndUohSize = view->EndUohSize;
+            input->BgcPlanningAllocation = view->BgcPlanningAllocation;
+            input->BgcMarkingAllocation = view->BgcMarkingAllocation;
+            input->NoBgcAllocation = view->NoBgcAllocation;
+            input->MinUohSize = view->MinUohSize;
+            input->BgcNormalRatio = view->BgcNormalRatio;
+            input->BgcWaitRatio = view->BgcWaitRatio;
+            input->UohSegmentAlignment = view->UohSegmentAlignment;
+            input->PageSize = view->PageSize;
+            input->LastGcBeforeOom = view->LastGcBeforeOom;
+            input->FgnMaxgenPercent = view->FgnMaxgenPercent;
+            input->FullCompactGcCount = view->FullCompactGcCount;
+            common->FirstBucket = FirstSuitableUohBucket(common, size);
+            // This points at the native generation field, not into the temporary view.
+            return view->Segment;
+        }
+
         private const int UohAllocationStateStart = 0;
         private const int UohAllocationStateCanAllocate = 1;
         private const int UohAllocationStateCantAllocate = 2;
@@ -1024,7 +1152,7 @@ namespace System.Runtime
         }
 
         private static unsafe bool TryFitUohWithGrowth(
-            void* heap, UohTryFitInput* input, UohTryFitResult* result, int generation, nuint size,
+            void* heap, UohTryFitInput* input, HeapSegmentPrefix** allocationSegment, UohTryFitResult* result, nuint size,
             bool protectAllocation, out int commitFailed)
         {
             commitFailed = 0;
@@ -1037,7 +1165,7 @@ namespace System.Runtime
             {
                 InternalCalls.RhpGCHeapEnterAllocationCritical();
             }
-            InternalCalls.RhpGCHeapUohRefreshTryFitInput(heap, generation, input);
+            input->Segment = *allocationSegment;
             input->HasFreeList = HasUohFreeList(input) ? 1U : 0U;
 
             while (true)

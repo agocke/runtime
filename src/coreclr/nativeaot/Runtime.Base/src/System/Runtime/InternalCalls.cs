@@ -236,15 +236,11 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe int RhpGCHeapUohGetBucketCount(void* heap, int generation);
 
-        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohInitializeTryFitInput")]
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohGetTryFitView")]
         [MethodImpl(MethodImplOptions.InternalCall)]
-        internal static extern unsafe void RhpGCHeapUohInitializeTryFitInput(
-            void* heap, int generation, nuint size, void* allocationContext, uint flags, int alignmentConstant,
-            void* input, void* buckets, void* bgcAllocLockView);
-
-        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohRefreshTryFitInput")]
-        [MethodImpl(MethodImplOptions.InternalCall)]
-        internal static extern unsafe void RhpGCHeapUohRefreshTryFitInput(void* heap, int generation, void* input);
+        internal static extern unsafe void RhpGCHeapUohGetTryFitView(
+            void* heap, int generation, RuntimeExports.UohTryFitView* view, RuntimeExports.FreeListBucket* buckets,
+            uint bucketCapacity, RuntimeExports.ExclusiveSyncView* bgcAllocLockView);
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohUpdateState")]
         [MethodImpl(MethodImplOptions.InternalCall)]
