@@ -70,6 +70,8 @@ extern "C" void F_CALL_CONV RhpGCHeapUohAllocWaitEventWorkstation(
 extern "C" uint32_t F_CALL_CONV RhpGCHeapTryBeginSohAllocationWorkstation(
     size_t size, uint32_t flags, gc_alloc_context* allocation_context,
     void* input, void* buckets, uint32_t bucket_capacity);
+extern "C" Object* F_CALL_CONV RhpGCHeapTryAllocateSohObjectWorkstation(
+    size_t requested_size, gc_alloc_context* allocation_context, uint32_t flags);
 extern "C" void F_CALL_CONV RhpGCHeapCancelSohAllocationWorkstation(size_t allocation_running_amount_before);
 extern "C" Object* F_CALL_CONV RhpGCHeapFinishSohAllocationWorkstation(
     uint8_t* start, size_t limit, size_t allocation_size,
@@ -1130,6 +1132,57 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapTryBeginSohAllocation(
 
     return RhpGCHeapTryBeginSohAllocationWorkstation(
         size, flags, threadContext, input, buckets, bucketCapacity);
+}
+
+extern "C" uint32_t F_CALL_CONV RhpGCHeapTryAllocateSohObject(
+    MethodTable* pEEType,
+    size_t allocationSize,
+    uint32_t flags,
+    gc_alloc_context* allocationContext,
+    size_t size,
+    size_t availableSpace,
+    uintptr_t numElements,
+    uint32_t isSampled,
+    size_t samplingBudget,
+    uint32_t randomizedSamplingEnabled,
+    Object** pResult)
+{
+    *pResult = nullptr;
+
+    if (GCHeapUtilities::IsStandaloneGC())
+    {
+        return 0;
+    }
+
+    Thread* pThread = ThreadStore::GetCurrentThread();
+    ASSERT(pThread->IsCurrentThreadInCooperativeMode());
+    ASSERT(pThread->IsGCAllocationCriticalSet());
+    tls_pLastAllocationEEType = pEEType;
+
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return 0;
+    }
+#endif // FEATURE_SVR_GC
+
+    Object* pObject = RhpGCHeapTryAllocateSohObjectWorkstation(
+        allocationSize, allocationContext, flags);
+    if (pObject == nullptr)
+    {
+        return 0;
+    }
+
+    if ((randomizedSamplingEnabled != 0) && (size > availableSpace) && (isSampled == 0))
+    {
+        samplingBudget = ee_alloc_context::ComputeGeometricRandom() + availableSpace;
+        isSampled = samplingBudget < size;
+    }
+
+    CompleteObjectAllocation(
+        pThread, pObject, pEEType, size, flags, numElements, isSampled, samplingBudget,
+        randomizedSamplingEnabled, pResult);
+    return 1;
 }
 
 extern "C" void F_CALL_CONV RhpGCHeapCancelSohAllocation(size_t allocation_running_amount_before)

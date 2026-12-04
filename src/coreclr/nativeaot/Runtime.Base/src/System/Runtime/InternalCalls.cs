@@ -173,6 +173,21 @@ namespace System.Runtime
             RuntimeExports.FreeListBucket* buckets,
             uint bucketCapacity);
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapTryAllocateSohObject")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe uint RhpGCHeapTryAllocateSohObject(
+            MethodTable* pEEType,
+            nuint allocationSize,
+            uint flags,
+            void* allocationContext,
+            nuint size,
+            nuint availableSpace,
+            nuint numElements,
+            uint isSampled,
+            nuint samplingBudget,
+            uint randomizedSamplingEnabled,
+            void* pResult);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapCancelSohAllocation")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern void RhpGCHeapCancelSohAllocation(nuint allocationRunningAmountBefore);

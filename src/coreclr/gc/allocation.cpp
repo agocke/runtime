@@ -2482,14 +2482,7 @@ bool gc_heap::try_begin_soh_free_list_allocation (
     }
 
     const unsigned int first_bucket = gen_allocator->first_suitable_bucket(size);
-    const bool has_free_list = init_free_list_input(
-        input, buckets, 0, size, acontext, flags, align_const, first_bucket);
-    if (!has_free_list)
-    {
-        add_saved_spinlock_info(false, me_release, mt_try_alloc, msl_entered);
-        leave_spin_lock(&more_space_lock_soh);
-        return false;
-    }
+    init_free_list_input(input, buckets, 0, size, acontext, flags, align_const, first_bucket);
     input->preserve_free_list_on_miss = 1;
 
     // new_allocation_allowed can update allocation_running_amount. Restore it on a miss so the native fallback
@@ -2533,6 +2526,23 @@ Object* gc_heap::finish_soh_free_list_allocation (
 #endif // FEATURE_PREMORTEM_FINALIZATION
     CHECK_ALLOC_AND_POSSIBLY_REGISTER_FOR_FINALIZATION(new_alloc, requested_size, flags & GC_ALLOC_FINALIZE);
     return new_alloc;
+}
+
+Object* gc_heap::try_allocate_soh_object (size_t requested_size, alloc_context* acontext, uint32_t flags)
+{
+    ASSERT_HOLDING_SPIN_LOCK(&more_space_lock_soh);
+    const int align_const = get_alignment_constant(TRUE);
+    const size_t size = Align (requested_size, align_const);
+    BOOL commit_failed = FALSE;
+    if (!a_fit_segment_end_p (0, ephemeral_heap_segment, size, acontext, flags, align_const, &commit_failed))
+    {
+        return nullptr;
+    }
+
+    uint8_t* allocated = acontext->alloc_ptr;
+    acontext->alloc_ptr += size;
+    ASSERT(acontext->alloc_ptr <= acontext->alloc_limit);
+    return reinterpret_cast<Object*> (allocated);
 }
 #endif // !MULTIPLE_HEAPS
 
@@ -2984,6 +2994,20 @@ extern "C" Object* F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapFinishSohAllocation)
     return gc_heap::finish_soh_free_list_allocation(
         start, limit, allocation_size, reinterpret_cast<alloc_context*>(allocation_context),
         flags, requested_size);
+#endif // MULTIPLE_HEAPS
+}
+
+extern "C" Object* F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapTryAllocateSohObject)(
+    size_t requested_size, gc_alloc_context* allocation_context, uint32_t flags)
+{
+#ifdef MULTIPLE_HEAPS
+    UNREFERENCED_PARAMETER(requested_size);
+    UNREFERENCED_PARAMETER(allocation_context);
+    UNREFERENCED_PARAMETER(flags);
+    return nullptr;
+#else
+    return gc_heap::try_allocate_soh_object(
+        requested_size, reinterpret_cast<alloc_context*>(allocation_context), flags);
 #endif // MULTIPLE_HEAPS
 }
 

@@ -736,9 +736,17 @@ namespace System.Runtime
             byte* start = ConsumeSohFreeListCore(&input, &limit);
             if (start is null)
             {
-                InternalCalls.RhpGCHeapCancelSohAllocation(input.AllocationRunningAmountBefore);
+                if (InternalCalls.RhpGCHeapTryAllocateSohObject(
+                    pEEType, input.Size, flags, allocationContext, requestedSize, availableSpace, numElements,
+                    isSampled ? 1u : 0u, samplingBudget, randomizedSamplingEnabled ? 1u : 0u, result) == 0)
+                {
+                    InternalCalls.RhpGCHeapCancelSohAllocation(input.AllocationRunningAmountBefore);
+                    InternalCalls.RhpGCHeapLeaveAllocationCritical();
+                    return false;
+                }
+
                 InternalCalls.RhpGCHeapLeaveAllocationCritical();
-                return false;
+                return true;
             }
 
             if (randomizedSamplingEnabled && requestedSize > availableSpace && !isSampled)

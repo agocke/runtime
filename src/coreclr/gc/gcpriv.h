@@ -5956,6 +5956,8 @@ public:
     PER_HEAP_METHOD Object* finish_soh_free_list_allocation (
         uint8_t* start, size_t limit, size_t allocation_size, alloc_context* acontext, uint32_t flags,
         size_t requested_size);
+    PER_HEAP_METHOD Object* try_allocate_soh_object (
+        size_t requested_size, alloc_context* acontext, uint32_t flags);
 #endif // !MULTIPLE_HEAPS
 #endif // FEATURE_NATIVEAOT
 
