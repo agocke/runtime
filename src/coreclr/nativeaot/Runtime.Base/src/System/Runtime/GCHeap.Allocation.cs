@@ -1,6 +1,7 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -56,7 +57,24 @@ namespace System.Runtime
             internal uint HeapVerifyGc;
             internal uint DoublyLinkedFreeList;
             internal nuint AllocationRunningAmountBefore;
-            internal uint PreserveFreeListOnMiss;
+            internal nuint SohAlignmentConstant;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal unsafe struct SohTryFitView
+        {
+            internal HeapSegmentPrefix** EphemeralHeapSegment;
+            internal uint* FgnMaxgenPercent;
+            internal int* ShouldExpandInFullGc;
+            internal uint UseRegions;
+            internal uint HasHeapHardLimit;
+        }
+
+        private unsafe struct SohTryFitResult
+        {
+            internal byte* Start;
+            internal nuint Limit;
+            internal uint IsFreeList;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -614,11 +632,6 @@ namespace System.Runtime
         {
             *limit = 0;
             bool discardIfNoFit = input->BucketCount == 1;
-            bool preserveFreeListOnMiss = input->PreserveFreeListOnMiss != 0;
-            // Stage discarded single-bucket nodes so a miss can restore the list without another traversal.
-            byte* discardedHead = null;
-            byte* discardedTail = null;
-            nuint discardedSize = 0;
             nuint paddedSize = unchecked(input->Size + input->AlignedMinObjectSize);
             for (uint bucketIndex = input->FirstBucket; bucketIndex < input->BucketCount; bucketIndex++)
             {
@@ -631,12 +644,6 @@ namespace System.Runtime
                         input->FreeObjectBaseSize + *(nuint*)(item + (nint)input->NumComponentsOffset));
                     if (paddedSize <= itemSize)
                     {
-                        if (preserveFreeListOnMiss && discardedHead is not null)
-                        {
-                            *input->FreeObjectSpace = unchecked(*input->FreeObjectSpace + discardedSize);
-                            *input->FreeListSpace = unchecked(*input->FreeListSpace - discardedSize);
-                        }
-
                         UnlinkFreeListItem(bucket, item, previous,
                             input->DoublyLinkedFreeList != 0 && !discardIfNoFit);
 
@@ -664,27 +671,9 @@ namespace System.Runtime
                     byte* next = ((byte**)item)[2];
                     if (discardIfNoFit)
                     {
-                        if (preserveFreeListOnMiss)
-                        {
-                            UnlinkFreeListItem(bucket, item, previous, false);
-                            if (discardedTail is null)
-                            {
-                                discardedHead = item;
-                            }
-                            else
-                            {
-                                ((byte**)discardedTail)[2] = item;
-                            }
-                            ((byte**)item)[2] = null;
-                            discardedTail = item;
-                            discardedSize = unchecked(discardedSize + itemSize);
-                        }
-                        else
-                        {
-                            *input->FreeObjectSpace = unchecked(*input->FreeObjectSpace + itemSize);
-                            UnlinkFreeListItem(bucket, item, previous, false);
-                            *input->FreeListSpace = unchecked(*input->FreeListSpace - itemSize);
-                        }
+                        *input->FreeObjectSpace = unchecked(*input->FreeObjectSpace + itemSize);
+                        UnlinkFreeListItem(bucket, item, previous, false);
+                        *input->FreeListSpace = unchecked(*input->FreeListSpace - itemSize);
                     }
                     else
                     {
@@ -692,13 +681,6 @@ namespace System.Runtime
                     }
                     item = next;
                 }
-            }
-
-            if (preserveFreeListOnMiss && discardedHead is not null)
-            {
-                FreeListBucket* bucket = input->Buckets + input->FirstBucket;
-                *bucket->Head = discardedHead;
-                *bucket->Tail = discardedTail;
             }
 
             return null;
@@ -732,34 +714,315 @@ namespace System.Runtime
                 isSampled = combinedLimit < allocationLimit && samplingBudget < requestedSize;
             }
 
-            nuint limit = 0;
-            byte* start = ConsumeSohFreeListCore(&input, &limit);
-            if (start is null)
+            SohTryFitView view = default;
+            if (InternalCalls.RhpGCHeapSohGetTryFitView(&view) == 0)
             {
-                if (InternalCalls.RhpGCHeapTryAllocateSohObject(
-                    pEEType, input.Size, flags, allocationContext, requestedSize, availableSpace, numElements,
-                    isSampled ? 1u : 0u, samplingBudget, randomizedSamplingEnabled ? 1u : 0u, result) == 0)
-                {
-                    InternalCalls.RhpGCHeapCancelSohAllocation(input.AllocationRunningAmountBefore);
-                    InternalCalls.RhpGCHeapLeaveAllocationCritical();
-                    return false;
-                }
+                InternalCalls.RhpGCHeapCancelSohAllocation(input.AllocationRunningAmountBefore);
+                InternalCalls.RhpGCHeapLeaveAllocationCritical();
+                return false;
+            }
 
+            SohTryFitResult fitResult = default;
+            int oomReason;
+            int state = AllocateSohMoreSpace(
+                &input, &view, allocationContext, flags, (int)input.SohAlignmentConstant, &fitResult, &oomReason);
+            if (state == SohAllocationStateRetry)
+            {
+                return false;
+            }
+
+            if (state == SohAllocationStateCantAllocate)
+            {
+                InternalCalls.RhpGCHeapSohFinishFailure(input.Size, oomReason);
                 InternalCalls.RhpGCHeapLeaveAllocationCritical();
                 return true;
             }
 
-            if (randomizedSamplingEnabled && requestedSize > availableSpace && !isSampled)
+            if (fitResult.IsFreeList != 0)
             {
-                samplingBudget = unchecked((nuint)InternalCalls.RhpGCHeapComputeGeometricRandom() + availableSpace);
-                isSampled = samplingBudget < requestedSize;
+                if (randomizedSamplingEnabled && requestedSize > availableSpace && !isSampled)
+                {
+                    samplingBudget = unchecked(
+                        (nuint)InternalCalls.RhpGCHeapComputeGeometricRandom() + availableSpace);
+                    isSampled = samplingBudget < requestedSize;
+                }
+
+                InternalCalls.RhpGCHeapFinishSohAllocation(
+                    fitResult.Start, fitResult.Limit, input.Size, allocationContext, flags, pEEType,
+                    requestedSize, numElements, isSampled ? 1u : 0u, samplingBudget,
+                    randomizedSamplingEnabled ? 1u : 0u, result);
+            }
+            else
+            {
+                InternalCalls.RhpGCHeapCompleteSohAllocation(
+                    pEEType, input.Size, flags, allocationContext, requestedSize, availableSpace, numElements,
+                    isSampled ? 1u : 0u, samplingBudget, randomizedSamplingEnabled ? 1u : 0u, result);
             }
 
-            InternalCalls.RhpGCHeapFinishSohAllocation(
-                start, limit, input.Size, allocationContext, flags, pEEType, requestedSize, numElements,
-                isSampled ? 1u : 0u, samplingBudget, randomizedSamplingEnabled ? 1u : 0u, result);
             InternalCalls.RhpGCHeapLeaveAllocationCritical();
             return true;
+        }
+
+        private static unsafe bool TryFitSoh(
+            FreeListInput* input, SohTryFitView* view, GCAllocContext* allocationContext, uint flags,
+            int alignmentConstant, int* commitFailed, int* shortSegmentEnd, SohTryFitResult* result)
+        {
+            *commitFailed = 0;
+            if (shortSegmentEnd is not null)
+            {
+                *shortSegmentEnd = 0;
+            }
+
+            *result = default;
+            byte* start = ConsumeSohFreeListCore(input, &result->Limit);
+            if (start is not null)
+            {
+                result->Start = start;
+                result->IsFreeList = 1;
+                return true;
+            }
+
+            if (shortSegmentEnd is not null)
+            {
+                *shortSegmentEnd = InternalCalls.RhpGCHeapSohShortOnEndOfSegment() != 0 ? 1 : 0;
+            }
+
+            if (shortSegmentEnd is not null && *shortSegmentEnd != 0)
+            {
+                return false;
+            }
+
+            HeapSegmentPrefix* segment = *view->EphemeralHeapSegment;
+            if (view->UseRegions == 0)
+            {
+                return InternalCalls.RhpGCHeapSohTryFitSegmentEnd(
+                    segment, input->Size, allocationContext, flags, alignmentConstant, commitFailed) != 0;
+            }
+
+            while (segment is not null)
+            {
+                if (InternalCalls.RhpGCHeapSohTryFitSegmentEnd(
+                    segment, input->Size, allocationContext, flags, alignmentConstant, commitFailed) != 0)
+                {
+                    return true;
+                }
+
+                HeapSegmentPrefix* nextSegment = InternalCalls.RhpGCHeapSohAdvanceRegion(allocationContext, segment);
+                if (nextSegment is null)
+                {
+                    *commitFailed = 1;
+                    return false;
+                }
+
+                segment = nextSegment;
+            }
+
+            return false;
+        }
+
+        private static unsafe int AllocateSohMoreSpace(
+            FreeListInput* input, SohTryFitView* view, GCAllocContext* allocationContext, uint flags,
+            int alignmentConstant, SohTryFitResult* fitResult, int* oomReason)
+        {
+            int state = SohAllocationStateStart;
+            *oomReason = OomReasonNoFailure;
+
+            InternalCalls.RhpGCHeapLeaveAllocationCritical();
+            int initialMslStatus = InternalCalls.RhpGCHeapSohSpinForBackground();
+            if (initialMslStatus == SohMslRetryDifferentHeap)
+            {
+                return SohAllocationStateRetry;
+            }
+
+            InternalCalls.RhpGCHeapEnterAllocationCritical();
+
+            while (true)
+            {
+                switch (state)
+                {
+                    case SohAllocationStateCanAllocate:
+                    case SohAllocationStateCantAllocate:
+                        return state;
+
+                    case SohAllocationStateStart:
+                        state = SohAllocationStateTryFit;
+                        break;
+
+                    case SohAllocationStateTryFit:
+                    {
+                        int commitFailed = 0;
+                        bool canUseExisting = TryFitSoh(
+                            input, view, allocationContext, flags, alignmentConstant,
+                            &commitFailed, null, fitResult);
+                        state = canUseExisting ? SohAllocationStateCanAllocate :
+                            commitFailed != 0 ? SohAllocationStateTriggerFullCompactGc :
+                            SohAllocationStateTriggerEphemeralGc;
+                        break;
+                    }
+
+                    case SohAllocationStateTryFitAfterBackgroundGc:
+                    {
+                        int commitFailed = 0;
+                        int shortSegmentEnd = 0;
+                        bool canUseExisting = TryFitSoh(
+                            input, view, allocationContext, flags, alignmentConstant,
+                            &commitFailed, &shortSegmentEnd, fitResult);
+                        state = canUseExisting ? SohAllocationStateCanAllocate :
+                            shortSegmentEnd != 0 ? SohAllocationStateTriggerSecondEphemeralGc :
+                            SohAllocationStateTriggerFullCompactGc;
+                        break;
+                    }
+
+                    case SohAllocationStateTryFitAfterCompactGc:
+                    {
+                        int commitFailed = 0;
+                        int shortSegmentEnd = 0;
+                        bool canUseExisting = TryFitSoh(
+                            input, view, allocationContext, flags, alignmentConstant,
+                            &commitFailed, &shortSegmentEnd, fitResult);
+                        if (canUseExisting)
+                        {
+                            state = SohAllocationStateCanAllocate;
+                        }
+                        else if (shortSegmentEnd != 0)
+                        {
+                            state = SohAllocationStateCantAllocate;
+                            *oomReason = OomReasonBudget;
+                        }
+                        else
+                        {
+                            Debug.Assert(commitFailed != 0 || view->HasHeapHardLimit != 0);
+                            state = SohAllocationStateCantAllocate;
+                            *oomReason = OomReasonCantCommit;
+                        }
+
+                        break;
+                    }
+
+                    case SohAllocationStateCheckAndWaitForBackground:
+                    {
+                        int didFullCompactGc = 0;
+                        int mslStatus;
+                        InternalCalls.RhpGCHeapLeaveAllocationCritical();
+                        InternalCalls.RhpGCHeapSohCheckAndWaitForBgc(&didFullCompactGc, &mslStatus);
+                        if (mslStatus == SohMslRetryDifferentHeap)
+                        {
+                            return SohAllocationStateRetry;
+                        }
+
+                        InternalCalls.RhpGCHeapEnterAllocationCritical();
+                        state = didFullCompactGc != 0 ? SohAllocationStateTryFitAfterCompactGc :
+                            SohAllocationStateTryFitAfterBackgroundGc;
+                        break;
+                    }
+
+                    case SohAllocationStateTriggerEphemeralGc:
+                    {
+                        int mslStatus;
+                        InternalCalls.RhpGCHeapLeaveAllocationCritical();
+                        bool didFullCompactGc =
+                            InternalCalls.RhpGCHeapSohTriggerEphemeralGc(&mslStatus) != 0;
+                        if (mslStatus == SohMslRetryDifferentHeap)
+                        {
+                            return SohAllocationStateRetry;
+                        }
+
+                        InternalCalls.RhpGCHeapEnterAllocationCritical();
+                        if (didFullCompactGc)
+                        {
+                            state = SohAllocationStateTryFitAfterCompactGc;
+                            break;
+                        }
+
+                        int commitFailed = 0;
+                        int shortSegmentEnd = 0;
+                        bool canUseExisting = TryFitSoh(
+                            input, view, allocationContext, flags, alignmentConstant,
+                            &commitFailed, &shortSegmentEnd, fitResult);
+                        bool backgroundGcInProgress = InternalCalls.RhpGCHeapIsBackgroundRunning() != 0;
+                        if (canUseExisting)
+                        {
+                            state = SohAllocationStateCanAllocate;
+                        }
+                        else if (shortSegmentEnd != 0)
+                        {
+                            state = view->UseRegions == 0 && *view->ShouldExpandInFullGc != 0 ?
+                                SohAllocationStateTriggerFullCompactGc :
+                                backgroundGcInProgress ? SohAllocationStateCheckAndWaitForBackground :
+                                SohAllocationStateTriggerFullCompactGc;
+                        }
+                        else if (commitFailed != 0)
+                        {
+                            state = SohAllocationStateTriggerFullCompactGc;
+                        }
+
+                        break;
+                    }
+
+                    case SohAllocationStateTriggerSecondEphemeralGc:
+                    {
+                        int mslStatus;
+                        InternalCalls.RhpGCHeapLeaveAllocationCritical();
+                        bool didFullCompactGc =
+                            InternalCalls.RhpGCHeapSohTriggerEphemeralGc(&mslStatus) != 0;
+                        if (mslStatus == SohMslRetryDifferentHeap)
+                        {
+                            return SohAllocationStateRetry;
+                        }
+
+                        InternalCalls.RhpGCHeapEnterAllocationCritical();
+                        if (didFullCompactGc)
+                        {
+                            state = SohAllocationStateTryFitAfterCompactGc;
+                            break;
+                        }
+
+                        int commitFailed = 0;
+                        int shortSegmentEnd = 0;
+                        bool canUseExisting = TryFitSoh(
+                            input, view, allocationContext, flags, alignmentConstant,
+                            &commitFailed, &shortSegmentEnd, fitResult);
+                        if (shortSegmentEnd != 0 || commitFailed != 0)
+                        {
+                            state = SohAllocationStateTriggerFullCompactGc;
+                        }
+                        else
+                        {
+                            Debug.Assert(canUseExisting);
+                            state = SohAllocationStateCanAllocate;
+                        }
+                        break;
+                    }
+
+                    case SohAllocationStateTriggerFullCompactGc:
+                    {
+                        if (*view->FgnMaxgenPercent != 0)
+                        {
+                            InternalCalls.RhpGCHeapSohSendFullGcNotification();
+                        }
+
+                        int mslStatus;
+                        int oom;
+                        InternalCalls.RhpGCHeapLeaveAllocationCritical();
+                        bool gotFullCompactGc =
+                            InternalCalls.RhpGCHeapSohTriggerFullCompactGc(&oom, &mslStatus) != 0;
+                        if (mslStatus == SohMslRetryDifferentHeap)
+                        {
+                            return SohAllocationStateRetry;
+                        }
+
+                        *oomReason = oom;
+                        InternalCalls.RhpGCHeapEnterAllocationCritical();
+                        state = gotFullCompactGc ? SohAllocationStateTryFitAfterCompactGc :
+                            SohAllocationStateCantAllocate;
+                        break;
+                    }
+
+                    default:
+                        Debug.Assert(false);
+                        break;
+                }
+            }
         }
 
         // Mirrors gc_heap::uoh_try_fit while the allocation lock is held. Native code grows segments, and
@@ -1160,16 +1423,31 @@ namespace System.Runtime
         private const int UohAllocationStateTriggerFullCompactGc = 15;
         private const int UohAllocationStateCheckRetrySegment = 18;
 
+        private const int SohAllocationStateStart = 0;
+        private const int SohAllocationStateCanAllocate = 1;
+        private const int SohAllocationStateCantAllocate = 2;
+        private const int SohAllocationStateRetry = 3;
+        private const int SohAllocationStateTryFit = 4;
+        private const int SohAllocationStateTryFitAfterCompactGc = 6;
+        private const int SohAllocationStateTryFitAfterBackgroundGc = 7;
+        private const int SohAllocationStateCheckAndWaitForBackground = 14;
+        private const int SohAllocationStateTriggerFullCompactGc = 15;
+        private const int SohAllocationStateTriggerEphemeralGc = 16;
+        private const int SohAllocationStateTriggerSecondEphemeralGc = 17;
+
         private const int UohBackgroundActionYield = 1;
         private const int UohBackgroundActionWait = 2;
         private const int UohAllocationRetryMaxCount = 2;
         private const int UohMslRetryDifferentHeap = 1;
+        private const int SohMslRetryDifferentHeap = 1;
         private const int UohWaitReasonGen0Allocation = 2;
         private const int UohWaitReasonLohOutOfSpaceBackgroundGc = 7;
         private const int UohWaitReasonAllocDuringBackgroundGc = 11;
         private const int GcReasonAllocLoh = 4;
         private const int GcReasonOutOfSpaceLoh = 6;
         private const int GcReasonBgcTuningLoh = 15;
+        private const int OomReasonNoFailure = 0;
+        private const int OomReasonBudget = 1;
         private const int OomReasonCantCommit = 2;
         private const int OomReasonUnproductiveFullGc = 6;
 

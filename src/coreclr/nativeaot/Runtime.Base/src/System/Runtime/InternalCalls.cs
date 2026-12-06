@@ -173,9 +173,49 @@ namespace System.Runtime
             RuntimeExports.FreeListBucket* buckets,
             uint bucketCapacity);
 
-        [RuntimeImport(RuntimeLibrary, "RhpGCHeapTryAllocateSohObject")]
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapSohGetTryFitView")]
         [MethodImpl(MethodImplOptions.InternalCall)]
-        internal static extern unsafe uint RhpGCHeapTryAllocateSohObject(
+        internal static extern unsafe uint RhpGCHeapSohGetTryFitView(RuntimeExports.SohTryFitView* view);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapSohTryFitSegmentEnd")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe uint RhpGCHeapSohTryFitSegmentEnd(
+            RuntimeExports.HeapSegmentPrefix* segment, nuint size, void* allocationContext, uint flags,
+            int alignmentConstant, int* commitFailed);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapSohShortOnEndOfSegment")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern uint RhpGCHeapSohShortOnEndOfSegment();
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapSohAdvanceRegion")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe RuntimeExports.HeapSegmentPrefix* RhpGCHeapSohAdvanceRegion(
+            void* allocationContext, RuntimeExports.HeapSegmentPrefix* segment);
+
+        // These helpers may block while waiting for the allocation lock or background GC.
+        [DllImport(RuntimeLibrary)]
+        internal static extern int RhpGCHeapSohSpinForBackground();
+
+        [DllImport(RuntimeLibrary)]
+        internal static extern unsafe uint RhpGCHeapSohCheckAndWaitForBgc(int* didFullCompactGc, int* mslStatus);
+
+        [DllImport(RuntimeLibrary)]
+        internal static extern unsafe uint RhpGCHeapSohTriggerEphemeralGc(int* mslStatus);
+
+        [DllImport(RuntimeLibrary)]
+        internal static extern unsafe uint RhpGCHeapSohTriggerFullCompactGc(int* oomReason, int* mslStatus);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapSohSendFullGcNotification")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern void RhpGCHeapSohSendFullGcNotification();
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapSohFinishFailure")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapSohFinishFailure(nuint size, int oomReason);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapCompleteSohAllocation")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapCompleteSohAllocation(
             MethodTable* pEEType,
             nuint allocationSize,
             uint flags,

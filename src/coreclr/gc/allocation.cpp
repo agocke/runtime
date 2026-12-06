@@ -2483,7 +2483,7 @@ bool gc_heap::try_begin_soh_free_list_allocation (
 
     const unsigned int first_bucket = gen_allocator->first_suitable_bucket(size);
     init_free_list_input(input, buckets, 0, size, acontext, flags, align_const, first_bucket);
-    input->preserve_free_list_on_miss = 1;
+    input->soh_alignment_constant = align_const;
 
     // new_allocation_allowed can update allocation_running_amount. Restore it on a miss so the native fallback
     // observes the same budget state it would without this preflight.
@@ -2528,22 +2528,6 @@ Object* gc_heap::finish_soh_free_list_allocation (
     return new_alloc;
 }
 
-Object* gc_heap::try_allocate_soh_object (size_t requested_size, alloc_context* acontext, uint32_t flags)
-{
-    ASSERT_HOLDING_SPIN_LOCK(&more_space_lock_soh);
-    const int align_const = get_alignment_constant(TRUE);
-    const size_t size = Align (requested_size, align_const);
-    BOOL commit_failed = FALSE;
-    if (!a_fit_segment_end_p (0, ephemeral_heap_segment, size, acontext, flags, align_const, &commit_failed))
-    {
-        return nullptr;
-    }
-
-    uint8_t* allocated = acontext->alloc_ptr;
-    acontext->alloc_ptr += size;
-    ASSERT(acontext->alloc_ptr <= acontext->alloc_limit);
-    return reinterpret_cast<Object*> (allocated);
-}
 #endif // !MULTIPLE_HEAPS
 
 unsigned int gc_heap::uoh_get_bucket_count (int gen_number)
@@ -2947,6 +2931,135 @@ extern "C" int32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohGetOuterAllocatio
     return gc_heap::uoh_get_outer_allocation_view (thread_context, generation, view) ? 1 : 0;
 }
 
+extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohGetTryFitView)(soh_try_fit_view* view)
+{
+#ifdef MULTIPLE_HEAPS
+    UNREFERENCED_PARAMETER(view);
+    return 0;
+#else
+    gc_heap::soh_get_try_fit_view (view);
+    return 1;
+#endif // MULTIPLE_HEAPS
+}
+
+extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohTryFitSegmentEnd)(
+    heap_segment* segment, size_t size, gc_alloc_context* allocation_context, uint32_t flags,
+    int32_t align_const, int32_t* commit_failed)
+{
+#ifdef MULTIPLE_HEAPS
+    UNREFERENCED_PARAMETER(segment);
+    UNREFERENCED_PARAMETER(size);
+    UNREFERENCED_PARAMETER(allocation_context);
+    UNREFERENCED_PARAMETER(flags);
+    UNREFERENCED_PARAMETER(align_const);
+    UNREFERENCED_PARAMETER(commit_failed);
+    return 0;
+#else
+    BOOL commit_failed_value = FALSE;
+    BOOL result = gc_heap::soh_try_fit_segment_end(
+        segment, size, reinterpret_cast<alloc_context*>(allocation_context), flags,
+        align_const, &commit_failed_value);
+    *commit_failed = commit_failed_value ? 1 : 0;
+    return result ? 1 : 0;
+#endif // MULTIPLE_HEAPS
+}
+
+extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohShortOnEndOfSegment)()
+{
+#ifdef MULTIPLE_HEAPS
+    return 0;
+#else
+    return gc_heap::soh_short_on_end_of_seg() ? 1 : 0;
+#endif // MULTIPLE_HEAPS
+}
+
+extern "C" heap_segment* F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohAdvanceRegion)(
+    gc_alloc_context* allocation_context, heap_segment* segment)
+{
+#ifdef MULTIPLE_HEAPS
+    UNREFERENCED_PARAMETER(allocation_context);
+    UNREFERENCED_PARAMETER(segment);
+    return nullptr;
+#else
+    return gc_heap::soh_advance_region(reinterpret_cast<alloc_context*>(allocation_context), segment);
+#endif // MULTIPLE_HEAPS
+}
+
+extern "C" int32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohSpinForBackground)()
+{
+#ifdef MULTIPLE_HEAPS
+    return 1;
+#else
+    return gc_heap::soh_spin_for_background();
+#endif // MULTIPLE_HEAPS
+}
+
+extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohCheckAndWaitForBgc)(
+    int32_t* did_full_compact_gc, int32_t* msl_status)
+{
+#ifdef MULTIPLE_HEAPS
+    *did_full_compact_gc = 0;
+    *msl_status = 1;
+    return 0;
+#else
+    BOOL did_full_compact_gc_value = FALSE;
+    enter_msl_status status = msl_entered;
+    BOOL result = gc_heap::soh_check_and_wait_for_bgc(&did_full_compact_gc_value, &status);
+    *did_full_compact_gc = did_full_compact_gc_value ? 1 : 0;
+    *msl_status = status;
+    return result ? 1 : 0;
+#endif // MULTIPLE_HEAPS
+}
+
+extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohTriggerEphemeralGc)(
+    int32_t* msl_status)
+{
+#ifdef MULTIPLE_HEAPS
+    *msl_status = 1;
+    return 0;
+#else
+    enter_msl_status status = msl_entered;
+    BOOL result = gc_heap::soh_trigger_ephemeral_gc(&status);
+    *msl_status = status;
+    return result ? 1 : 0;
+#endif // MULTIPLE_HEAPS
+}
+
+extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohTriggerFullCompactGc)(
+    int32_t* oom_reason_value, int32_t* msl_status)
+{
+#ifdef MULTIPLE_HEAPS
+    *oom_reason_value = oom_no_failure;
+    *msl_status = 1;
+    return 0;
+#else
+    oom_reason oom_r = oom_no_failure;
+    enter_msl_status status = msl_entered;
+    BOOL result = gc_heap::soh_trigger_full_compact_gc(&oom_r, &status);
+    *oom_reason_value = oom_r;
+    *msl_status = status;
+    return result ? 1 : 0;
+#endif // MULTIPLE_HEAPS
+}
+
+extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohSendFullGcNotification)()
+{
+#ifndef MULTIPLE_HEAPS
+    gc_heap::soh_send_full_gc_notification();
+#endif // !MULTIPLE_HEAPS
+}
+
+extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohFinishFailure)(
+    size_t size, int32_t reason)
+{
+#ifndef MULTIPLE_HEAPS
+    gc_heap::soh_finish_failure(size, static_cast<oom_reason>(reason));
+#else
+    UNREFERENCED_PARAMETER(size);
+    UNREFERENCED_PARAMETER(reason);
+#endif // !MULTIPLE_HEAPS
+}
+
 extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapTryBeginSohAllocation)(
     size_t requested_size, uint32_t flags, gc_alloc_context* allocation_context,
     free_list_input* input, free_list_bucket* buckets, uint32_t bucket_capacity)
@@ -2994,20 +3107,6 @@ extern "C" Object* F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapFinishSohAllocation)
     return gc_heap::finish_soh_free_list_allocation(
         start, limit, allocation_size, reinterpret_cast<alloc_context*>(allocation_context),
         flags, requested_size);
-#endif // MULTIPLE_HEAPS
-}
-
-extern "C" Object* F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapTryAllocateSohObject)(
-    size_t requested_size, gc_alloc_context* allocation_context, uint32_t flags)
-{
-#ifdef MULTIPLE_HEAPS
-    UNREFERENCED_PARAMETER(requested_size);
-    UNREFERENCED_PARAMETER(allocation_context);
-    UNREFERENCED_PARAMETER(flags);
-    return nullptr;
-#else
-    return gc_heap::try_allocate_soh_object(
-        requested_size, reinterpret_cast<alloc_context*>(allocation_context), flags);
 #endif // MULTIPLE_HEAPS
 }
 
@@ -3756,6 +3855,149 @@ BOOL gc_heap::trigger_ephemeral_gc (gc_reason gr, enter_msl_status* msl_status)
     }
 
     return did_full_compact_gc;
+}
+
+void gc_heap::soh_get_try_fit_view (soh_try_fit_view* view)
+{
+    view->ephemeral_heap_segment = &ephemeral_heap_segment;
+    view->fgn_maxgen_percent = &fgn_maxgen_percent;
+#ifdef USE_REGIONS
+    view->should_expand_in_full_gc = nullptr;
+#else
+    view->should_expand_in_full_gc = &should_expand_in_full_gc;
+#endif // USE_REGIONS
+#ifdef USE_REGIONS
+    view->use_regions = 1;
+#else
+    view->use_regions = 0;
+#endif // USE_REGIONS
+    view->has_heap_hard_limit = heap_hard_limit != 0 ? 1U : 0U;
+}
+
+BOOL gc_heap::soh_try_fit_segment_end (
+    heap_segment* segment, size_t size, alloc_context* acontext, uint32_t flags,
+    int align_const, BOOL* commit_failed_p)
+{
+    return a_fit_segment_end_p (0, segment, size, acontext, flags, align_const, commit_failed_p);
+}
+
+BOOL gc_heap::soh_short_on_end_of_seg ()
+{
+    return short_on_end_of_seg (ephemeral_heap_segment);
+}
+
+heap_segment* gc_heap::soh_advance_region (alloc_context* acontext, heap_segment* segment)
+{
+    fix_allocation_context (acontext, TRUE, FALSE);
+    fix_youngest_allocation_area();
+
+    heap_segment* next_seg = heap_segment_next (segment);
+    bool new_seg = false;
+    if (!next_seg)
+    {
+        assert (segment == generation_tail_region (generation_of (0)));
+        next_seg = get_new_region (0);
+        new_seg = true;
+    }
+
+    if (next_seg)
+    {
+        ephemeral_heap_segment = next_seg;
+        if (new_seg)
+        {
+            GCToEEInterface::DiagAddNewRegion(
+                heap_segment_gen_num (next_seg),
+                heap_segment_mem (next_seg),
+                heap_segment_allocated (next_seg),
+                heap_segment_reserved (next_seg)
+            );
+        }
+
+        alloc_allocated = heap_segment_allocated (next_seg);
+    }
+
+    return next_seg;
+}
+
+enter_msl_status gc_heap::soh_spin_for_background ()
+{
+    enter_msl_status msl_status = msl_entered;
+#if defined (BACKGROUND_GC) && !defined (MULTIPLE_HEAPS)
+    if (background_running_p())
+    {
+        background_soh_alloc_count++;
+        if ((background_soh_alloc_count % bgc_alloc_spin_count) == 0)
+        {
+            leave_spin_lock (&more_space_lock_soh);
+            bool cooperative_mode = enable_preemptive();
+            GCToOSInterface::Sleep (bgc_alloc_spin);
+            disable_preemptive (cooperative_mode);
+
+            msl_status = enter_spin_lock_msl (&more_space_lock_soh);
+        }
+    }
+#endif // BACKGROUND_GC && !MULTIPLE_HEAPS
+    if (msl_status == msl_entered)
+    {
+        soh_restore_lock_owner();
+    }
+    return msl_status;
+}
+
+BOOL gc_heap::soh_check_and_wait_for_bgc (
+    BOOL* did_full_compact_gc, enter_msl_status* msl_status)
+{
+    BOOL result = check_and_wait_for_bgc (awr_gen0_oos_bgc, did_full_compact_gc, false, msl_status);
+    if (*msl_status == msl_entered)
+    {
+        soh_restore_lock_owner();
+    }
+    return result;
+}
+
+BOOL gc_heap::soh_trigger_ephemeral_gc (enter_msl_status* msl_status)
+{
+    BOOL result = trigger_ephemeral_gc (reason_oos_soh, msl_status);
+    if (*msl_status == msl_entered)
+    {
+        soh_restore_lock_owner();
+    }
+    return result;
+}
+
+BOOL gc_heap::soh_trigger_full_compact_gc (
+    oom_reason* oom_r, enter_msl_status* msl_status)
+{
+    BOOL result = trigger_full_compact_gc(reason_oos_soh, oom_r, false, msl_status);
+    if (*msl_status == msl_entered)
+    {
+        soh_restore_lock_owner();
+    }
+    return result;
+}
+
+void gc_heap::soh_restore_lock_owner ()
+{
+#ifdef _DEBUG
+    more_space_lock_soh.holding_thread = GCToEEInterface::GetThread();
+#endif // _DEBUG
+}
+
+void gc_heap::soh_send_full_gc_notification ()
+{
+    send_full_gc_notification (max_generation, FALSE);
+}
+
+void gc_heap::soh_finish_failure (size_t size, oom_reason reason)
+{
+    assert (reason != oom_no_failure);
+    handle_oom (reason,
+                size,
+                heap_segment_allocated (ephemeral_heap_segment),
+                heap_segment_reserved (ephemeral_heap_segment));
+
+    add_saved_spinlock_info (false, me_release, mt_alloc_small_cant, msl_entered);
+    leave_spin_lock (&more_space_lock_soh);
 }
 
 BOOL gc_heap::soh_try_fit (int gen_number,

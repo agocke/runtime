@@ -70,8 +70,21 @@ extern "C" void F_CALL_CONV RhpGCHeapUohAllocWaitEventWorkstation(
 extern "C" uint32_t F_CALL_CONV RhpGCHeapTryBeginSohAllocationWorkstation(
     size_t size, uint32_t flags, gc_alloc_context* allocation_context,
     void* input, void* buckets, uint32_t bucket_capacity);
-extern "C" Object* F_CALL_CONV RhpGCHeapTryAllocateSohObjectWorkstation(
-    size_t requested_size, gc_alloc_context* allocation_context, uint32_t flags);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGetTryFitViewWorkstation(void* view);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSohTryFitSegmentEndWorkstation(
+    void* segment, size_t size, gc_alloc_context* allocation_context, uint32_t flags,
+    int32_t align_const, int32_t* commit_failed);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSohShortOnEndOfSegmentWorkstation();
+extern "C" void* F_CALL_CONV RhpGCHeapSohAdvanceRegionWorkstation(
+    gc_alloc_context* allocation_context, void* segment);
+extern "C" int32_t F_CALL_CONV RhpGCHeapSohSpinForBackgroundWorkstation();
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSohCheckAndWaitForBgcWorkstation(
+    int32_t* did_full_compact_gc, int32_t* msl_status);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSohTriggerEphemeralGcWorkstation(int32_t* msl_status);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSohTriggerFullCompactGcWorkstation(
+    int32_t* oom_reason, int32_t* msl_status);
+extern "C" void F_CALL_CONV RhpGCHeapSohSendFullGcNotificationWorkstation();
+extern "C" void F_CALL_CONV RhpGCHeapSohFinishFailureWorkstation(size_t size, int32_t reason);
 extern "C" void F_CALL_CONV RhpGCHeapCancelSohAllocationWorkstation(size_t allocation_running_amount_before);
 extern "C" Object* F_CALL_CONV RhpGCHeapFinishSohAllocationWorkstation(
     uint8_t* start, size_t limit, size_t allocation_size,
@@ -126,6 +139,21 @@ extern "C" void F_CALL_CONV RhpGCHeapUohAllocWaitEventServer(
 extern "C" uint32_t F_CALL_CONV RhpGCHeapTryBeginSohAllocationServer(
     size_t size, uint32_t flags, gc_alloc_context* allocation_context,
     void* input, void* buckets, uint32_t bucket_capacity);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGetTryFitViewServer(void* view);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSohTryFitSegmentEndServer(
+    void* segment, size_t size, gc_alloc_context* allocation_context, uint32_t flags,
+    int32_t align_const, int32_t* commit_failed);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSohShortOnEndOfSegmentServer();
+extern "C" void* F_CALL_CONV RhpGCHeapSohAdvanceRegionServer(
+    gc_alloc_context* allocation_context, void* segment);
+extern "C" int32_t F_CALL_CONV RhpGCHeapSohSpinForBackgroundServer();
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSohCheckAndWaitForBgcServer(
+    int32_t* did_full_compact_gc, int32_t* msl_status);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSohTriggerEphemeralGcServer(int32_t* msl_status);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSohTriggerFullCompactGcServer(
+    int32_t* oom_reason, int32_t* msl_status);
+extern "C" void F_CALL_CONV RhpGCHeapSohSendFullGcNotificationServer();
+extern "C" void F_CALL_CONV RhpGCHeapSohFinishFailureServer(size_t size, int32_t reason);
 extern "C" void F_CALL_CONV RhpGCHeapCancelSohAllocationServer();
 extern "C" Object* F_CALL_CONV RhpGCHeapFinishSohAllocationServer(
     uint8_t* start, size_t limit, size_t allocation_size,
@@ -1134,7 +1162,169 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapTryBeginSohAllocation(
         size, flags, threadContext, input, buckets, bucketCapacity);
 }
 
-extern "C" uint32_t F_CALL_CONV RhpGCHeapTryAllocateSohObject(
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGetTryFitView(void* view)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapSohGetTryFitViewServer(view);
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapSohGetTryFitViewWorkstation(view);
+}
+
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSohTryFitSegmentEnd(
+    void* segment, size_t size, gc_alloc_context* allocationContext, uint32_t flags,
+    int32_t alignConst, int32_t* commitFailed)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapSohTryFitSegmentEndServer(
+            segment, size, allocationContext, flags, alignConst, commitFailed);
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapSohTryFitSegmentEndWorkstation(
+        segment, size, allocationContext, flags, alignConst, commitFailed);
+}
+
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSohShortOnEndOfSegment()
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapSohShortOnEndOfSegmentServer();
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapSohShortOnEndOfSegmentWorkstation();
+}
+
+extern "C" void* F_CALL_CONV RhpGCHeapSohAdvanceRegion(
+    gc_alloc_context* allocationContext, void* segment)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapSohAdvanceRegionServer(allocationContext, segment);
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapSohAdvanceRegionWorkstation(allocationContext, segment);
+}
+
+extern "C" int32_t QCALLTYPE RhpGCHeapSohSpinForBackground()
+{
+    Thread* pThread = ThreadStore::GetCurrentThread();
+    pThread->DeferTransitionFrame();
+    pThread->DisablePreemptiveMode();
+
+    int32_t status;
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        status = RhpGCHeapSohSpinForBackgroundServer();
+    }
+    else
+#endif // FEATURE_SVR_GC
+    {
+        status = RhpGCHeapSohSpinForBackgroundWorkstation();
+    }
+
+    pThread->EnablePreemptiveMode();
+    return status;
+}
+
+extern "C" uint32_t QCALLTYPE RhpGCHeapSohCheckAndWaitForBgc(
+    int32_t* didFullCompactGc, int32_t* mslStatus)
+{
+    Thread* pThread = ThreadStore::GetCurrentThread();
+    pThread->DeferTransitionFrame();
+    pThread->DisablePreemptiveMode();
+
+    uint32_t result;
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        result = RhpGCHeapSohCheckAndWaitForBgcServer(didFullCompactGc, mslStatus);
+    }
+    else
+#endif // FEATURE_SVR_GC
+    {
+        result = RhpGCHeapSohCheckAndWaitForBgcWorkstation(didFullCompactGc, mslStatus);
+    }
+
+    pThread->EnablePreemptiveMode();
+    return result;
+}
+
+extern "C" uint32_t QCALLTYPE RhpGCHeapSohTriggerEphemeralGc(int32_t* mslStatus)
+{
+    Thread* pThread = ThreadStore::GetCurrentThread();
+    pThread->DeferTransitionFrame();
+    pThread->DisablePreemptiveMode();
+
+    uint32_t result;
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        result = RhpGCHeapSohTriggerEphemeralGcServer(mslStatus);
+    }
+    else
+#endif // FEATURE_SVR_GC
+    {
+        result = RhpGCHeapSohTriggerEphemeralGcWorkstation(mslStatus);
+    }
+
+    pThread->EnablePreemptiveMode();
+    return result;
+}
+
+extern "C" uint32_t QCALLTYPE RhpGCHeapSohTriggerFullCompactGc(int32_t* oomReason, int32_t* mslStatus)
+{
+    Thread* pThread = ThreadStore::GetCurrentThread();
+    pThread->DeferTransitionFrame();
+    pThread->DisablePreemptiveMode();
+
+    uint32_t result;
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        result = RhpGCHeapSohTriggerFullCompactGcServer(oomReason, mslStatus);
+    }
+    else
+#endif // FEATURE_SVR_GC
+    {
+        result = RhpGCHeapSohTriggerFullCompactGcWorkstation(oomReason, mslStatus);
+    }
+
+    pThread->EnablePreemptiveMode();
+    return result;
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapSohSendFullGcNotification()
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        RhpGCHeapSohSendFullGcNotificationServer();
+        return;
+    }
+#endif // FEATURE_SVR_GC
+    RhpGCHeapSohSendFullGcNotificationWorkstation();
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapSohFinishFailure(size_t size, int32_t reason)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        RhpGCHeapSohFinishFailureServer(size, reason);
+        return;
+    }
+#endif // FEATURE_SVR_GC
+    RhpGCHeapSohFinishFailureWorkstation(size, reason);
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapCompleteSohAllocation(
     MethodTable* pEEType,
     size_t allocationSize,
     uint32_t flags,
@@ -1149,9 +1339,9 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapTryAllocateSohObject(
 {
     *pResult = nullptr;
 
-    if (GCHeapUtilities::IsStandaloneGC())
+    if (GCHeapUtilities::IsStandaloneGC() || GCHeapUtilities::IsServerHeap())
     {
-        return 0;
+        return;
     }
 
     Thread* pThread = ThreadStore::GetCurrentThread();
@@ -1159,19 +1349,9 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapTryAllocateSohObject(
     ASSERT(pThread->IsGCAllocationCriticalSet());
     tls_pLastAllocationEEType = pEEType;
 
-#ifdef FEATURE_SVR_GC
-    if (GCHeapUtilities::IsServerHeap())
-    {
-        return 0;
-    }
-#endif // FEATURE_SVR_GC
-
-    Object* pObject = RhpGCHeapTryAllocateSohObjectWorkstation(
-        allocationSize, allocationContext, flags);
-    if (pObject == nullptr)
-    {
-        return 0;
-    }
+    Object* pObject = reinterpret_cast<Object*>(allocationContext->alloc_ptr);
+    allocationContext->alloc_ptr += allocationSize;
+    ASSERT(allocationContext->alloc_ptr <= allocationContext->alloc_limit);
 
     if ((randomizedSamplingEnabled != 0) && (size > availableSpace) && (isSampled == 0))
     {
@@ -1182,7 +1362,6 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapTryAllocateSohObject(
     CompleteObjectAllocation(
         pThread, pObject, pEEType, size, flags, numElements, isSampled, samplingBudget,
         randomizedSamplingEnabled, pResult);
-    return 1;
 }
 
 extern "C" void F_CALL_CONV RhpGCHeapCancelSohAllocation(size_t allocation_running_amount_before)
