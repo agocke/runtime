@@ -2940,6 +2940,17 @@ extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohGetTryFitView)(s
 #endif // MULTIPLE_HEAPS
 }
 
+extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohGetShortOnEndOfSegView)(soh_try_fit_view* view)
+{
+#ifdef MULTIPLE_HEAPS
+    UNREFERENCED_PARAMETER(view);
+    return 0;
+#else
+    gc_heap::soh_get_short_on_end_of_seg_view (view);
+    return 1;
+#endif // MULTIPLE_HEAPS
+}
+
 extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohGrowSegment)(
     heap_segment* segment, uint8_t* high_address, int32_t* hard_limit_short_segment_end)
 {
@@ -2952,15 +2963,6 @@ extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohGrowSegment)(
 #endif // MULTIPLE_HEAPS
     *hard_limit_short_segment_end = hard_limit_short_segment_end_value ? 1 : 0;
     return result ? 1 : 0;
-}
-
-extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohShortOnEndOfSegment)()
-{
-#ifdef MULTIPLE_HEAPS
-    return 0;
-#else
-    return gc_heap::soh_short_on_end_of_seg() ? 1 : 0;
-#endif // MULTIPLE_HEAPS
 }
 
 #ifdef FEATURE_NATIVEAOT
@@ -3874,17 +3876,35 @@ void gc_heap::soh_get_try_fit_view (soh_try_fit_view* view)
 #endif //VERIFY_HEAP && _DEBUG
 }
 
+void gc_heap::soh_get_short_on_end_of_seg_view (soh_try_fit_view* view)
+{
+#ifdef USE_REGIONS
+    view->end_gen0_region_space = end_gen0_region_space;
+    view->free_regions_space =
+        (free_regions[basic_free_region].get_num_free_regions() * ((size_t)1 << min_segment_size_shr)) +
+        global_region_allocator.get_free();
+    view->total_commit_space =
+        end_gen0_region_committed_space + free_regions[basic_free_region].get_size_committed_in_free();
+#else
+    view->end_gen0_region_space = 0;
+    view->free_regions_space = 0;
+    view->total_commit_space = 0;
+#endif // USE_REGIONS
+    view->heap_hard_limit = heap_hard_limit;
+    view->current_total_committed = current_total_committed;
+    view->end_space_after_gc_dynamic_data = reinterpret_cast<uint8_t*>(dynamic_data_of(0));
+    view->end_space_after_gc_min_size_offset = offsetof(dynamic_data, min_size);
+    view->end_space_after_gc_fl = END_SPACE_AFTER_GC_FL;
+    view->sufficient_gen0_space_p = sufficient_gen0_space_p ? 1U : 0U;
+    view->num_heaps = (uint32_t)get_num_heaps();
+}
+
 BOOL gc_heap::soh_grow_segment (
     heap_segment* segment, uint8_t* high_address, bool* hard_limit_short_segment_end_p)
 {
     return grow_heap_segment(segment, high_address, hard_limit_short_segment_end_p);
 }
 #endif // FEATURE_NATIVEAOT
-
-BOOL gc_heap::soh_short_on_end_of_seg ()
-{
-    return short_on_end_of_seg (ephemeral_heap_segment);
-}
 
 #ifdef FEATURE_NATIVEAOT
 heap_segment* gc_heap::soh_advance_region (alloc_context* acontext, heap_segment* segment)

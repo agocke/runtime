@@ -69,6 +69,16 @@ namespace System.Runtime
             internal uint UseRegions;
             internal uint HasHeapHardLimit;
             internal uint ClearSyncBlock;
+            internal nuint EndGen0RegionSpace;
+            internal nuint FreeRegionsSpace;
+            internal nuint TotalCommitSpace;
+            internal nuint HeapHardLimit;
+            internal nuint CurrentTotalCommitted;
+            internal byte* EndSpaceAfterGcDynamicData;
+            internal nuint EndSpaceAfterGcMinSizeOffset;
+            internal nuint EndSpaceAfterGcFl;
+            internal uint SufficientGen0Space;
+            internal uint NumHeaps;
         }
 
         private unsafe struct SohTryFitResult
@@ -775,7 +785,7 @@ namespace System.Runtime
 
             if (shortSegmentEnd is not null)
             {
-                *shortSegmentEnd = InternalCalls.RhpGCHeapSohShortOnEndOfSegment() != 0 ? 1 : 0;
+                *shortSegmentEnd = IsShortOnEndOfSegment(view) ? 1 : 0;
             }
 
             if (shortSegmentEnd is not null && *shortSegmentEnd != 0)
@@ -807,6 +817,51 @@ namespace System.Runtime
             }
 
             return false;
+        }
+
+        private static unsafe bool IsShortOnEndOfSegment(SohTryFitView* view)
+        {
+            if (InternalCalls.RhpGCHeapSohGetShortOnEndOfSegView(view) == 0)
+            {
+                return false;
+            }
+
+            nuint endSpaceAfterGc = EndSpaceAfterGc(
+                view->EndSpaceAfterGcDynamicData,
+                view->EndSpaceAfterGcMinSizeOffset,
+                view->EndSpaceAfterGcFl);
+            bool sufficientSpace;
+            if (view->UseRegions != 0)
+            {
+                Debug.Assert(view->EndGen0RegionSpace != unchecked((nuint)(-1)));
+                sufficientSpace = SufficientSpaceRegionsForAllocation(
+                    view->EndGen0RegionSpace,
+                    endSpaceAfterGc,
+                    view->FreeRegionsSpace,
+                    view->TotalCommitSpace,
+                    view->HeapHardLimit,
+                    view->CurrentTotalCommitted,
+                    view->NumHeaps) != 0;
+            }
+            else
+            {
+                HeapSegmentPrefix* segment = *view->EphemeralHeapSegment;
+                sufficientSpace = SufficientSpaceEndSeg(
+                    segment->Allocated,
+                    segment->Committed,
+                    segment->Reserved,
+                    endSpaceAfterGc,
+                    view->HeapHardLimit,
+                    view->CurrentTotalCommitted,
+                    view->NumHeaps) != 0;
+            }
+
+            if (!sufficientSpace)
+            {
+                sufficientSpace = view->SufficientGen0Space != 0;
+            }
+
+            return !sufficientSpace;
         }
 
         private static unsafe bool TryFitSohSegmentEnd(

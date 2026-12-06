@@ -71,9 +71,9 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapTryBeginSohAllocationWorkstation(
     size_t size, uint32_t flags, gc_alloc_context* allocation_context,
     void* input, void* buckets, uint32_t bucket_capacity);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGetTryFitViewWorkstation(void* view);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGetShortOnEndOfSegViewWorkstation(void* view);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGrowSegmentWorkstation(
     void* segment, void* high_address, int32_t* hard_limit_short_segment_end);
-extern "C" uint32_t F_CALL_CONV RhpGCHeapSohShortOnEndOfSegmentWorkstation();
 extern "C" void* F_CALL_CONV RhpGCHeapSohAdvanceRegionWorkstation(
     gc_alloc_context* allocation_context, void* segment);
 extern "C" int32_t F_CALL_CONV RhpGCHeapSohSpinForBackgroundWorkstation();
@@ -139,9 +139,9 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapTryBeginSohAllocationServer(
     size_t size, uint32_t flags, gc_alloc_context* allocation_context,
     void* input, void* buckets, uint32_t bucket_capacity);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGetTryFitViewServer(void* view);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGetShortOnEndOfSegViewServer(void* view);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGrowSegmentServer(
     void* segment, void* high_address, int32_t* hard_limit_short_segment_end);
-extern "C" uint32_t F_CALL_CONV RhpGCHeapSohShortOnEndOfSegmentServer();
 extern "C" void* F_CALL_CONV RhpGCHeapSohAdvanceRegionServer(
     gc_alloc_context* allocation_context, void* segment);
 extern "C" int32_t F_CALL_CONV RhpGCHeapSohSpinForBackgroundServer();
@@ -1171,6 +1171,17 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGetTryFitView(void* view)
     return RhpGCHeapSohGetTryFitViewWorkstation(view);
 }
 
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGetShortOnEndOfSegView(void* view)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapSohGetShortOnEndOfSegViewServer(view);
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapSohGetShortOnEndOfSegViewWorkstation(view);
+}
+
 extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGrowSegment(
     void* segment, void* highAddress, int32_t* hardLimitShortSegmentEnd)
 {
@@ -1181,17 +1192,6 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGrowSegment(
     }
 #endif // FEATURE_SVR_GC
     return RhpGCHeapSohGrowSegmentWorkstation(segment, highAddress, hardLimitShortSegmentEnd);
-}
-
-extern "C" uint32_t F_CALL_CONV RhpGCHeapSohShortOnEndOfSegment()
-{
-#ifdef FEATURE_SVR_GC
-    if (GCHeapUtilities::IsServerHeap())
-    {
-        return RhpGCHeapSohShortOnEndOfSegmentServer();
-    }
-#endif // FEATURE_SVR_GC
-    return RhpGCHeapSohShortOnEndOfSegmentWorkstation();
 }
 
 extern "C" void* F_CALL_CONV RhpGCHeapSohAdvanceRegion(

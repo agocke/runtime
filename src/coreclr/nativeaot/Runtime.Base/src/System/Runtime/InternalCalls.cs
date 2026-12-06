@@ -177,14 +177,14 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe uint RhpGCHeapSohGetTryFitView(RuntimeExports.SohTryFitView* view);
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapSohGetShortOnEndOfSegView")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe uint RhpGCHeapSohGetShortOnEndOfSegView(RuntimeExports.SohTryFitView* view);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapSohGrowSegment")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe uint RhpGCHeapSohGrowSegment(
             RuntimeExports.HeapSegmentPrefix* segment, byte* highAddress, int* hardLimitShortSegmentEnd);
-
-        [RuntimeImport(RuntimeLibrary, "RhpGCHeapSohShortOnEndOfSegment")]
-        [MethodImpl(MethodImplOptions.InternalCall)]
-        internal static extern uint RhpGCHeapSohShortOnEndOfSegment();
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapSohAdvanceRegion")]
         [MethodImpl(MethodImplOptions.InternalCall)]

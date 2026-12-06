@@ -470,6 +470,16 @@ struct soh_try_fit_view
     uint32_t use_regions;
     uint32_t has_heap_hard_limit;
     uint32_t clear_sync_block;
+    size_t end_gen0_region_space;
+    size_t free_regions_space;
+    size_t total_commit_space;
+    size_t heap_hard_limit;
+    size_t current_total_committed;
+    uint8_t* end_space_after_gc_dynamic_data;
+    size_t end_space_after_gc_min_size_offset;
+    size_t end_space_after_gc_fl;
+    uint32_t sufficient_gen0_space_p;
+    uint32_t num_heaps;
 };
 
 struct uoh_budget_view
@@ -5925,11 +5935,11 @@ public:
     /***************************************************************************************************/
 #ifdef FEATURE_NATIVEAOT
     PER_HEAP_METHOD void soh_get_try_fit_view (soh_try_fit_view* view);
+    PER_HEAP_METHOD void soh_get_short_on_end_of_seg_view (soh_try_fit_view* view);
     PER_HEAP_METHOD BOOL soh_grow_segment (
         heap_segment* segment, uint8_t* high_address, bool* hard_limit_short_segment_end_p);
     PER_HEAP_METHOD heap_segment* soh_advance_region (alloc_context* acontext, heap_segment* segment);
 #endif // FEATURE_NATIVEAOT
-    PER_HEAP_METHOD BOOL soh_short_on_end_of_seg ();
     PER_HEAP_METHOD enter_msl_status soh_spin_for_background ();
     PER_HEAP_METHOD BOOL soh_check_and_wait_for_bgc (
         BOOL* did_full_compact_gc, enter_msl_status* msl_status);
