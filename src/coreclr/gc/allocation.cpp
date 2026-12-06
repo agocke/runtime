@@ -2416,7 +2416,6 @@ bool gc_heap::init_free_list_input (free_list_input* input, free_list_bucket* bu
         0,
 #endif // DOUBLY_LINKED_FL
         0,
-        0,
     };
 
     return has_free_list;
@@ -2483,7 +2482,6 @@ bool gc_heap::try_begin_soh_free_list_allocation (
 
     const unsigned int first_bucket = gen_allocator->first_suitable_bucket(size);
     init_free_list_input(input, buckets, 0, size, acontext, flags, align_const, first_bucket);
-    input->soh_alignment_constant = align_const;
 
     // new_allocation_allowed can update allocation_running_amount. Restore it on a miss so the native fallback
     // observes the same budget state it would without this preflight.
@@ -2509,12 +2507,12 @@ void gc_heap::cancel_soh_free_list_allocation(size_t allocation_running_amount_b
 
 Object* gc_heap::finish_soh_free_list_allocation (
     uint8_t* start, size_t limit, size_t allocation_size, alloc_context* acontext, uint32_t flags,
-    size_t requested_size)
+    heap_segment* segment, size_t requested_size)
 {
     ASSERT_HOLDING_SPIN_LOCK(&more_space_lock_soh);
     ASSERT((flags & GC_ALLOC_FINALIZE) == 0);
     const int align_const = get_alignment_constant(TRUE);
-    adjust_limit_clr(start, limit, allocation_size, acontext, flags, nullptr, align_const, 0, true);
+    adjust_limit_clr(start, limit, allocation_size, acontext, flags, segment, align_const, 0, true);
 
     uint8_t* allocated = acontext->alloc_ptr;
     acontext->alloc_ptr += allocation_size;
@@ -2942,26 +2940,18 @@ extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohGetTryFitView)(s
 #endif // MULTIPLE_HEAPS
 }
 
-extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohTryFitSegmentEnd)(
-    heap_segment* segment, size_t size, gc_alloc_context* allocation_context, uint32_t flags,
-    int32_t align_const, int32_t* commit_failed)
+extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohGrowSegment)(
+    heap_segment* segment, uint8_t* high_address, int32_t* hard_limit_short_segment_end)
 {
+    bool hard_limit_short_segment_end_value = false;
 #ifdef MULTIPLE_HEAPS
-    UNREFERENCED_PARAMETER(segment);
-    UNREFERENCED_PARAMETER(size);
-    UNREFERENCED_PARAMETER(allocation_context);
-    UNREFERENCED_PARAMETER(flags);
-    UNREFERENCED_PARAMETER(align_const);
-    UNREFERENCED_PARAMETER(commit_failed);
-    return 0;
+    gc_heap* heap = seg_mapping_table_heap_of(heap_segment_mem(segment));
+    BOOL result = heap->soh_grow_segment(segment, high_address, &hard_limit_short_segment_end_value);
 #else
-    BOOL commit_failed_value = FALSE;
-    BOOL result = gc_heap::soh_try_fit_segment_end(
-        segment, size, reinterpret_cast<alloc_context*>(allocation_context), flags,
-        align_const, &commit_failed_value);
-    *commit_failed = commit_failed_value ? 1 : 0;
-    return result ? 1 : 0;
+    BOOL result = gc_heap::soh_grow_segment(segment, high_address, &hard_limit_short_segment_end_value);
 #endif // MULTIPLE_HEAPS
+    *hard_limit_short_segment_end = hard_limit_short_segment_end_value ? 1 : 0;
+    return result ? 1 : 0;
 }
 
 extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohShortOnEndOfSegment)()
@@ -2973,6 +2963,7 @@ extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohShortOnEndOfSegm
 #endif // MULTIPLE_HEAPS
 }
 
+#ifdef FEATURE_NATIVEAOT
 extern "C" heap_segment* F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohAdvanceRegion)(
     gc_alloc_context* allocation_context, heap_segment* segment)
 {
@@ -2984,6 +2975,7 @@ extern "C" heap_segment* F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohAdvanceRegi
     return gc_heap::soh_advance_region(reinterpret_cast<alloc_context*>(allocation_context), segment);
 #endif // MULTIPLE_HEAPS
 }
+#endif // FEATURE_NATIVEAOT
 
 extern "C" int32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohSpinForBackground)()
 {
@@ -3092,7 +3084,7 @@ extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapCancelSohAllocation)(
 
 extern "C" Object* F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapFinishSohAllocation)(
     uint8_t* start, size_t limit, size_t allocation_size, gc_alloc_context* allocation_context,
-    uint32_t flags, size_t requested_size)
+    uint32_t flags, heap_segment* segment, size_t requested_size)
 {
 #ifdef MULTIPLE_HEAPS
     UNREFERENCED_PARAMETER(start);
@@ -3100,13 +3092,14 @@ extern "C" Object* F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapFinishSohAllocation)
     UNREFERENCED_PARAMETER(allocation_size);
     UNREFERENCED_PARAMETER(allocation_context);
     UNREFERENCED_PARAMETER(flags);
+    UNREFERENCED_PARAMETER(segment);
     UNREFERENCED_PARAMETER(requested_size);
     ASSERT(!"SOH free-list completion is workstation-only");
     return nullptr;
 #else
     return gc_heap::finish_soh_free_list_allocation(
         start, limit, allocation_size, reinterpret_cast<alloc_context*>(allocation_context),
-        flags, requested_size);
+        flags, segment, requested_size);
 #endif // MULTIPLE_HEAPS
 }
 
@@ -3857,9 +3850,11 @@ BOOL gc_heap::trigger_ephemeral_gc (gc_reason gr, enter_msl_status* msl_status)
     return did_full_compact_gc;
 }
 
+#ifdef FEATURE_NATIVEAOT
 void gc_heap::soh_get_try_fit_view (soh_try_fit_view* view)
 {
     view->ephemeral_heap_segment = &ephemeral_heap_segment;
+    view->allocated = &alloc_allocated;
     view->fgn_maxgen_percent = &fgn_maxgen_percent;
 #ifdef USE_REGIONS
     view->should_expand_in_full_gc = nullptr;
@@ -3872,20 +3867,26 @@ void gc_heap::soh_get_try_fit_view (soh_try_fit_view* view)
     view->use_regions = 0;
 #endif // USE_REGIONS
     view->has_heap_hard_limit = heap_hard_limit != 0 ? 1U : 0U;
+#if defined (VERIFY_HEAP) && defined (_DEBUG)
+    view->clear_sync_block = 1;
+#else
+    view->clear_sync_block = 0;
+#endif //VERIFY_HEAP && _DEBUG
 }
 
-BOOL gc_heap::soh_try_fit_segment_end (
-    heap_segment* segment, size_t size, alloc_context* acontext, uint32_t flags,
-    int align_const, BOOL* commit_failed_p)
+BOOL gc_heap::soh_grow_segment (
+    heap_segment* segment, uint8_t* high_address, bool* hard_limit_short_segment_end_p)
 {
-    return a_fit_segment_end_p (0, segment, size, acontext, flags, align_const, commit_failed_p);
+    return grow_heap_segment(segment, high_address, hard_limit_short_segment_end_p);
 }
+#endif // FEATURE_NATIVEAOT
 
 BOOL gc_heap::soh_short_on_end_of_seg ()
 {
     return short_on_end_of_seg (ephemeral_heap_segment);
 }
 
+#ifdef FEATURE_NATIVEAOT
 heap_segment* gc_heap::soh_advance_region (alloc_context* acontext, heap_segment* segment)
 {
     fix_allocation_context (acontext, TRUE, FALSE);
@@ -3918,6 +3919,7 @@ heap_segment* gc_heap::soh_advance_region (alloc_context* acontext, heap_segment
 
     return next_seg;
 }
+#endif // FEATURE_NATIVEAOT
 
 enter_msl_status gc_heap::soh_spin_for_background ()
 {

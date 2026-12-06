@@ -177,11 +177,10 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe uint RhpGCHeapSohGetTryFitView(RuntimeExports.SohTryFitView* view);
 
-        [RuntimeImport(RuntimeLibrary, "RhpGCHeapSohTryFitSegmentEnd")]
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapSohGrowSegment")]
         [MethodImpl(MethodImplOptions.InternalCall)]
-        internal static extern unsafe uint RhpGCHeapSohTryFitSegmentEnd(
-            RuntimeExports.HeapSegmentPrefix* segment, nuint size, void* allocationContext, uint flags,
-            int alignmentConstant, int* commitFailed);
+        internal static extern unsafe uint RhpGCHeapSohGrowSegment(
+            RuntimeExports.HeapSegmentPrefix* segment, byte* highAddress, int* hardLimitShortSegmentEnd);
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapSohShortOnEndOfSegment")]
         [MethodImpl(MethodImplOptions.InternalCall)]
@@ -213,21 +212,6 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapSohFinishFailure(nuint size, int oomReason);
 
-        [RuntimeImport(RuntimeLibrary, "RhpGCHeapCompleteSohAllocation")]
-        [MethodImpl(MethodImplOptions.InternalCall)]
-        internal static extern unsafe void RhpGCHeapCompleteSohAllocation(
-            MethodTable* pEEType,
-            nuint allocationSize,
-            uint flags,
-            void* allocationContext,
-            nuint size,
-            nuint availableSpace,
-            nuint numElements,
-            uint isSampled,
-            nuint samplingBudget,
-            uint randomizedSamplingEnabled,
-            void* pResult);
-
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapCancelSohAllocation")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern void RhpGCHeapCancelSohAllocation(nuint allocationRunningAmountBefore);
@@ -240,6 +224,7 @@ namespace System.Runtime
             nuint allocationSize,
             void* allocationContext,
             uint flags,
+            RuntimeExports.HeapSegmentPrefix* segment,
             MethodTable* pEEType,
             nuint size,
             nuint numElements,

@@ -71,9 +71,8 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapTryBeginSohAllocationWorkstation(
     size_t size, uint32_t flags, gc_alloc_context* allocation_context,
     void* input, void* buckets, uint32_t bucket_capacity);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGetTryFitViewWorkstation(void* view);
-extern "C" uint32_t F_CALL_CONV RhpGCHeapSohTryFitSegmentEndWorkstation(
-    void* segment, size_t size, gc_alloc_context* allocation_context, uint32_t flags,
-    int32_t align_const, int32_t* commit_failed);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGrowSegmentWorkstation(
+    void* segment, void* high_address, int32_t* hard_limit_short_segment_end);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapSohShortOnEndOfSegmentWorkstation();
 extern "C" void* F_CALL_CONV RhpGCHeapSohAdvanceRegionWorkstation(
     gc_alloc_context* allocation_context, void* segment);
@@ -88,7 +87,7 @@ extern "C" void F_CALL_CONV RhpGCHeapSohFinishFailureWorkstation(size_t size, in
 extern "C" void F_CALL_CONV RhpGCHeapCancelSohAllocationWorkstation(size_t allocation_running_amount_before);
 extern "C" Object* F_CALL_CONV RhpGCHeapFinishSohAllocationWorkstation(
     uint8_t* start, size_t limit, size_t allocation_size,
-    gc_alloc_context* allocation_context, uint32_t flags, size_t requested_size);
+    gc_alloc_context* allocation_context, uint32_t flags, void* segment, size_t requested_size);
 extern "C" size_t F_CALL_CONV RhpGCHeapGarbageCollectGenerationWorkstation(uint32_t generation, int32_t reason);
 extern "C" int32_t F_CALL_CONV RhpGCHeapUohGetOuterAllocationViewWorkstation(
     gc_alloc_context* thread_context, int32_t generation, void* view);
@@ -140,9 +139,8 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapTryBeginSohAllocationServer(
     size_t size, uint32_t flags, gc_alloc_context* allocation_context,
     void* input, void* buckets, uint32_t bucket_capacity);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGetTryFitViewServer(void* view);
-extern "C" uint32_t F_CALL_CONV RhpGCHeapSohTryFitSegmentEndServer(
-    void* segment, size_t size, gc_alloc_context* allocation_context, uint32_t flags,
-    int32_t align_const, int32_t* commit_failed);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGrowSegmentServer(
+    void* segment, void* high_address, int32_t* hard_limit_short_segment_end);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapSohShortOnEndOfSegmentServer();
 extern "C" void* F_CALL_CONV RhpGCHeapSohAdvanceRegionServer(
     gc_alloc_context* allocation_context, void* segment);
@@ -157,7 +155,7 @@ extern "C" void F_CALL_CONV RhpGCHeapSohFinishFailureServer(size_t size, int32_t
 extern "C" void F_CALL_CONV RhpGCHeapCancelSohAllocationServer();
 extern "C" Object* F_CALL_CONV RhpGCHeapFinishSohAllocationServer(
     uint8_t* start, size_t limit, size_t allocation_size,
-    gc_alloc_context* allocation_context, uint32_t flags, size_t requested_size);
+    gc_alloc_context* allocation_context, uint32_t flags, void* segment, size_t requested_size);
 extern "C" size_t F_CALL_CONV RhpGCHeapGarbageCollectGenerationServer(uint32_t generation, int32_t reason);
 extern "C" int32_t F_CALL_CONV RhpGCHeapUohGetOuterAllocationViewServer(
     gc_alloc_context* thread_context, int32_t generation, void* view);
@@ -1173,19 +1171,16 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGetTryFitView(void* view)
     return RhpGCHeapSohGetTryFitViewWorkstation(view);
 }
 
-extern "C" uint32_t F_CALL_CONV RhpGCHeapSohTryFitSegmentEnd(
-    void* segment, size_t size, gc_alloc_context* allocationContext, uint32_t flags,
-    int32_t alignConst, int32_t* commitFailed)
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGrowSegment(
+    void* segment, void* highAddress, int32_t* hardLimitShortSegmentEnd)
 {
 #ifdef FEATURE_SVR_GC
     if (GCHeapUtilities::IsServerHeap())
     {
-        return RhpGCHeapSohTryFitSegmentEndServer(
-            segment, size, allocationContext, flags, alignConst, commitFailed);
+        return RhpGCHeapSohGrowSegmentServer(segment, highAddress, hardLimitShortSegmentEnd);
     }
 #endif // FEATURE_SVR_GC
-    return RhpGCHeapSohTryFitSegmentEndWorkstation(
-        segment, size, allocationContext, flags, alignConst, commitFailed);
+    return RhpGCHeapSohGrowSegmentWorkstation(segment, highAddress, hardLimitShortSegmentEnd);
 }
 
 extern "C" uint32_t F_CALL_CONV RhpGCHeapSohShortOnEndOfSegment()
@@ -1324,46 +1319,6 @@ extern "C" void F_CALL_CONV RhpGCHeapSohFinishFailure(size_t size, int32_t reaso
     RhpGCHeapSohFinishFailureWorkstation(size, reason);
 }
 
-extern "C" void F_CALL_CONV RhpGCHeapCompleteSohAllocation(
-    MethodTable* pEEType,
-    size_t allocationSize,
-    uint32_t flags,
-    gc_alloc_context* allocationContext,
-    size_t size,
-    size_t availableSpace,
-    uintptr_t numElements,
-    uint32_t isSampled,
-    size_t samplingBudget,
-    uint32_t randomizedSamplingEnabled,
-    Object** pResult)
-{
-    *pResult = nullptr;
-
-    if (GCHeapUtilities::IsStandaloneGC() || GCHeapUtilities::IsServerHeap())
-    {
-        return;
-    }
-
-    Thread* pThread = ThreadStore::GetCurrentThread();
-    ASSERT(pThread->IsCurrentThreadInCooperativeMode());
-    ASSERT(pThread->IsGCAllocationCriticalSet());
-    tls_pLastAllocationEEType = pEEType;
-
-    Object* pObject = reinterpret_cast<Object*>(allocationContext->alloc_ptr);
-    allocationContext->alloc_ptr += allocationSize;
-    ASSERT(allocationContext->alloc_ptr <= allocationContext->alloc_limit);
-
-    if ((randomizedSamplingEnabled != 0) && (size > availableSpace) && (isSampled == 0))
-    {
-        samplingBudget = ee_alloc_context::ComputeGeometricRandom() + availableSpace;
-        isSampled = samplingBudget < size;
-    }
-
-    CompleteObjectAllocation(
-        pThread, pObject, pEEType, size, flags, numElements, isSampled, samplingBudget,
-        randomizedSamplingEnabled, pResult);
-}
-
 extern "C" void F_CALL_CONV RhpGCHeapCancelSohAllocation(size_t allocation_running_amount_before)
 {
     ASSERT(!GCHeapUtilities::IsStandaloneGC());
@@ -1386,6 +1341,7 @@ extern "C" void F_CALL_CONV RhpGCHeapFinishSohAllocation(
     size_t allocationSize,
     gc_alloc_context* allocationContext,
     uint32_t flags,
+    void* segment,
     MethodTable* pEEType,
     size_t size,
     uintptr_t numElements,
@@ -1404,13 +1360,13 @@ extern "C" void F_CALL_CONV RhpGCHeapFinishSohAllocation(
     if (GCHeapUtilities::IsServerHeap())
     {
         pObject = RhpGCHeapFinishSohAllocationServer(
-            start, limit, allocationSize, allocationContext, flags, size);
+            start, limit, allocationSize, allocationContext, flags, segment, size);
     }
     else
 #endif // FEATURE_SVR_GC
     {
         pObject = RhpGCHeapFinishSohAllocationWorkstation(
-            start, limit, allocationSize, allocationContext, flags, size);
+            start, limit, allocationSize, allocationContext, flags, segment, size);
     }
 
     CompleteObjectAllocation(

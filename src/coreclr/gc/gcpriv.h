@@ -442,7 +442,6 @@ struct free_list_input
     uint32_t heap_verify_gc;
     uint32_t doubly_linked_free_list;
     size_t allocation_running_amount_before;
-    size_t soh_alignment_constant;
 };
 
 struct exclusive_sync_view
@@ -465,10 +464,12 @@ struct uoh_outer_allocation_view
 struct soh_try_fit_view
 {
     heap_segment** ephemeral_heap_segment;
+    uint8_t** allocated;
     uint32_t* fgn_maxgen_percent;
     BOOL* should_expand_in_full_gc;
     uint32_t use_regions;
     uint32_t has_heap_hard_limit;
+    uint32_t clear_sync_block;
 };
 
 struct uoh_budget_view
@@ -5922,12 +5923,13 @@ public:
     /***************************************************************************************************/
     // public methods                                                                                  //
     /***************************************************************************************************/
+#ifdef FEATURE_NATIVEAOT
     PER_HEAP_METHOD void soh_get_try_fit_view (soh_try_fit_view* view);
-    PER_HEAP_METHOD BOOL soh_try_fit_segment_end (
-        heap_segment* segment, size_t size, alloc_context* acontext, uint32_t flags,
-        int align_const, BOOL* commit_failed_p);
-    PER_HEAP_METHOD BOOL soh_short_on_end_of_seg ();
+    PER_HEAP_METHOD BOOL soh_grow_segment (
+        heap_segment* segment, uint8_t* high_address, bool* hard_limit_short_segment_end_p);
     PER_HEAP_METHOD heap_segment* soh_advance_region (alloc_context* acontext, heap_segment* segment);
+#endif // FEATURE_NATIVEAOT
+    PER_HEAP_METHOD BOOL soh_short_on_end_of_seg ();
     PER_HEAP_METHOD enter_msl_status soh_spin_for_background ();
     PER_HEAP_METHOD BOOL soh_check_and_wait_for_bgc (
         BOOL* did_full_compact_gc, enter_msl_status* msl_status);
@@ -5980,7 +5982,7 @@ public:
     PER_HEAP_METHOD void cancel_soh_free_list_allocation (size_t allocation_running_amount_before);
     PER_HEAP_METHOD Object* finish_soh_free_list_allocation (
         uint8_t* start, size_t limit, size_t allocation_size, alloc_context* acontext, uint32_t flags,
-        size_t requested_size);
+        heap_segment* segment, size_t requested_size);
 #endif // !MULTIPLE_HEAPS
 #endif // FEATURE_NATIVEAOT
 

@@ -57,24 +57,25 @@ namespace System.Runtime
             internal uint HeapVerifyGc;
             internal uint DoublyLinkedFreeList;
             internal nuint AllocationRunningAmountBefore;
-            internal nuint SohAlignmentConstant;
         }
 
         [StructLayout(LayoutKind.Sequential)]
         internal unsafe struct SohTryFitView
         {
             internal HeapSegmentPrefix** EphemeralHeapSegment;
+            internal byte** Allocated;
             internal uint* FgnMaxgenPercent;
             internal int* ShouldExpandInFullGc;
             internal uint UseRegions;
             internal uint HasHeapHardLimit;
+            internal uint ClearSyncBlock;
         }
 
         private unsafe struct SohTryFitResult
         {
             internal byte* Start;
             internal nuint Limit;
-            internal uint IsFreeList;
+            internal HeapSegmentPrefix* Segment;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -725,7 +726,7 @@ namespace System.Runtime
             SohTryFitResult fitResult = default;
             int oomReason;
             int state = AllocateSohMoreSpace(
-                &input, &view, allocationContext, flags, (int)input.SohAlignmentConstant, &fitResult, &oomReason);
+                &input, &view, allocationContext, &fitResult, &oomReason);
             if (state == SohAllocationStateRetry)
             {
                 return false;
@@ -738,34 +739,25 @@ namespace System.Runtime
                 return true;
             }
 
-            if (fitResult.IsFreeList != 0)
+            if (randomizedSamplingEnabled && requestedSize > availableSpace && !isSampled)
             {
-                if (randomizedSamplingEnabled && requestedSize > availableSpace && !isSampled)
-                {
-                    samplingBudget = unchecked(
-                        (nuint)InternalCalls.RhpGCHeapComputeGeometricRandom() + availableSpace);
-                    isSampled = samplingBudget < requestedSize;
-                }
+                samplingBudget = unchecked(
+                    (nuint)InternalCalls.RhpGCHeapComputeGeometricRandom() + availableSpace);
+                isSampled = samplingBudget < requestedSize;
+            }
 
-                InternalCalls.RhpGCHeapFinishSohAllocation(
-                    fitResult.Start, fitResult.Limit, input.Size, allocationContext, flags, pEEType,
-                    requestedSize, numElements, isSampled ? 1u : 0u, samplingBudget,
-                    randomizedSamplingEnabled ? 1u : 0u, result);
-            }
-            else
-            {
-                InternalCalls.RhpGCHeapCompleteSohAllocation(
-                    pEEType, input.Size, flags, allocationContext, requestedSize, availableSpace, numElements,
-                    isSampled ? 1u : 0u, samplingBudget, randomizedSamplingEnabled ? 1u : 0u, result);
-            }
+            InternalCalls.RhpGCHeapFinishSohAllocation(
+                fitResult.Start, fitResult.Limit, input.Size, allocationContext, flags, fitResult.Segment, pEEType,
+                requestedSize, numElements, isSampled ? 1u : 0u, samplingBudget,
+                randomizedSamplingEnabled ? 1u : 0u, result);
 
             InternalCalls.RhpGCHeapLeaveAllocationCritical();
             return true;
         }
 
         private static unsafe bool TryFitSoh(
-            FreeListInput* input, SohTryFitView* view, GCAllocContext* allocationContext, uint flags,
-            int alignmentConstant, int* commitFailed, int* shortSegmentEnd, SohTryFitResult* result)
+            FreeListInput* input, SohTryFitView* view, GCAllocContext* allocationContext,
+            int* commitFailed, int* shortSegmentEnd, SohTryFitResult* result)
         {
             *commitFailed = 0;
             if (shortSegmentEnd is not null)
@@ -778,7 +770,6 @@ namespace System.Runtime
             if (start is not null)
             {
                 result->Start = start;
-                result->IsFreeList = 1;
                 return true;
             }
 
@@ -793,18 +784,16 @@ namespace System.Runtime
             }
 
             HeapSegmentPrefix* segment = *view->EphemeralHeapSegment;
-            if (view->UseRegions == 0)
-            {
-                return InternalCalls.RhpGCHeapSohTryFitSegmentEnd(
-                    segment, input->Size, allocationContext, flags, alignmentConstant, commitFailed) != 0;
-            }
-
             while (segment is not null)
             {
-                if (InternalCalls.RhpGCHeapSohTryFitSegmentEnd(
-                    segment, input->Size, allocationContext, flags, alignmentConstant, commitFailed) != 0)
+                if (TryFitSohSegmentEnd(input, view, segment, commitFailed, result))
                 {
                     return true;
+                }
+
+                if (view->UseRegions == 0)
+                {
+                    return false;
                 }
 
                 HeapSegmentPrefix* nextSegment = InternalCalls.RhpGCHeapSohAdvanceRegion(allocationContext, segment);
@@ -820,9 +809,80 @@ namespace System.Runtime
             return false;
         }
 
+        private static unsafe bool TryFitSohSegmentEnd(
+            FreeListInput* input, SohTryFitView* view, HeapSegmentPrefix* segment,
+            int* commitFailed, SohTryFitResult* result)
+        {
+            *commitFailed = 0;
+            nuint pad = input->AlignedMinObjectSize;
+            byte* allocated = *view->Allocated;
+            byte* end = segment->Committed - (nint)pad;
+            nuint limit;
+
+            if (SizeFits(input, input->Size, allocated, end))
+            {
+                limit = LimitFromSize(input, input->Size, (nuint)(end - allocated));
+            }
+            else
+            {
+                end = segment->Reserved - (nint)pad;
+                if (segment->Reserved == segment->Committed ||
+                    !SizeFits(input, input->Size, allocated, end))
+                {
+                    return false;
+                }
+
+                limit = LimitFromSize(input, input->Size, (nuint)(end - allocated));
+                int hardLimitShortSegmentEnd;
+                if (InternalCalls.RhpGCHeapSohGrowSegment(
+                    segment, allocated + (nint)limit, &hardLimitShortSegmentEnd) == 0)
+                {
+                    if (view->UseRegions != 0 || hardLimitShortSegmentEnd == 0)
+                    {
+                        *commitFailed = 1;
+                    }
+                    else
+                    {
+                        Debug.Assert(view->HasHeapHardLimit != 0);
+                    }
+
+                    return false;
+                }
+            }
+
+            *input->NewAllocation = unchecked(*input->NewAllocation - (nint)limit);
+
+            if (view->ClearSyncBlock != 0)
+            {
+                ((void**)allocated)[-1] = null;
+                Interlocked.MemoryBarrier();
+            }
+
+            byte* oldAllocated = allocated;
+            if (input->ZeroingOptional != 0 &&
+                (allocated == *input->AllocLimit ||
+                    allocated == *input->AllocLimit + (nint)pad))
+            {
+                Debug.Assert(input->IsYoungestGeneration != 0);
+                Debug.Assert(allocated > *input->AllocPtr);
+
+                nuint extra = (nuint)(allocated - *input->AllocPtr);
+                limit = unchecked(limit - extra);
+                *input->NewAllocation = unchecked(*input->NewAllocation + (nint)extra);
+                limit = unchecked(limit + pad);
+            }
+
+            *view->Allocated = oldAllocated + (nint)limit;
+            PrepareAllocationContext(input, oldAllocated, limit);
+            result->Start = oldAllocated;
+            result->Limit = limit;
+            result->Segment = segment;
+            return true;
+        }
+
         private static unsafe int AllocateSohMoreSpace(
-            FreeListInput* input, SohTryFitView* view, GCAllocContext* allocationContext, uint flags,
-            int alignmentConstant, SohTryFitResult* fitResult, int* oomReason)
+            FreeListInput* input, SohTryFitView* view, GCAllocContext* allocationContext,
+            SohTryFitResult* fitResult, int* oomReason)
         {
             int state = SohAllocationStateStart;
             *oomReason = OomReasonNoFailure;
@@ -852,8 +912,7 @@ namespace System.Runtime
                     {
                         int commitFailed = 0;
                         bool canUseExisting = TryFitSoh(
-                            input, view, allocationContext, flags, alignmentConstant,
-                            &commitFailed, null, fitResult);
+                            input, view, allocationContext, &commitFailed, null, fitResult);
                         state = canUseExisting ? SohAllocationStateCanAllocate :
                             commitFailed != 0 ? SohAllocationStateTriggerFullCompactGc :
                             SohAllocationStateTriggerEphemeralGc;
@@ -865,8 +924,7 @@ namespace System.Runtime
                         int commitFailed = 0;
                         int shortSegmentEnd = 0;
                         bool canUseExisting = TryFitSoh(
-                            input, view, allocationContext, flags, alignmentConstant,
-                            &commitFailed, &shortSegmentEnd, fitResult);
+                            input, view, allocationContext, &commitFailed, &shortSegmentEnd, fitResult);
                         state = canUseExisting ? SohAllocationStateCanAllocate :
                             shortSegmentEnd != 0 ? SohAllocationStateTriggerSecondEphemeralGc :
                             SohAllocationStateTriggerFullCompactGc;
@@ -878,8 +936,7 @@ namespace System.Runtime
                         int commitFailed = 0;
                         int shortSegmentEnd = 0;
                         bool canUseExisting = TryFitSoh(
-                            input, view, allocationContext, flags, alignmentConstant,
-                            &commitFailed, &shortSegmentEnd, fitResult);
+                            input, view, allocationContext, &commitFailed, &shortSegmentEnd, fitResult);
                         if (canUseExisting)
                         {
                             state = SohAllocationStateCanAllocate;
@@ -937,8 +994,7 @@ namespace System.Runtime
                         int commitFailed = 0;
                         int shortSegmentEnd = 0;
                         bool canUseExisting = TryFitSoh(
-                            input, view, allocationContext, flags, alignmentConstant,
-                            &commitFailed, &shortSegmentEnd, fitResult);
+                            input, view, allocationContext, &commitFailed, &shortSegmentEnd, fitResult);
                         bool backgroundGcInProgress = InternalCalls.RhpGCHeapIsBackgroundRunning() != 0;
                         if (canUseExisting)
                         {
@@ -980,8 +1036,7 @@ namespace System.Runtime
                         int commitFailed = 0;
                         int shortSegmentEnd = 0;
                         bool canUseExisting = TryFitSoh(
-                            input, view, allocationContext, flags, alignmentConstant,
-                            &commitFailed, &shortSegmentEnd, fitResult);
+                            input, view, allocationContext, &commitFailed, &shortSegmentEnd, fitResult);
                         if (shortSegmentEnd != 0 || commitFailed != 0)
                         {
                             state = SohAllocationStateTriggerFullCompactGc;
