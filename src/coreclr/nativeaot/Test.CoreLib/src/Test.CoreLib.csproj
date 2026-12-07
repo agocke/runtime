@@ -51,6 +51,9 @@
     <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.Gc.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.Gc.cs</Link>
     </Compile>
+    <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.GCDesc.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.GCDesc.cs</Link>
+    </Compile>
     <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.GcEE.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.GcEE.cs</Link>
     </Compile>
