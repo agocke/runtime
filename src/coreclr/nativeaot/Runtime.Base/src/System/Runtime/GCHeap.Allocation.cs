@@ -60,6 +60,23 @@ namespace System.Runtime
         }
 
         [StructLayout(LayoutKind.Sequential)]
+        internal unsafe struct CommitAccountingView
+        {
+            internal nuint* HeapHardLimit;
+            internal nuint* HeapHardLimitOh;
+            internal nuint* CurrentTotalCommitted;
+            internal nuint* CurrentTotalCommittedBookkeeping;
+            internal nuint* CommittedByOh;
+            internal nuint* CommittedByOhPerHeap;
+            internal nuint PageSize;
+            internal nuint CommitMinThreshold;
+            internal int HeapNumber;
+            internal int IgnoredBucket;
+            internal uint UseRegions;
+            internal uint TotalOhCount;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         internal unsafe struct SohTryFitView
         {
             internal HeapSegmentPrefix** EphemeralHeapSegment;
@@ -79,6 +96,7 @@ namespace System.Runtime
             internal nuint EndSpaceAfterGcFl;
             internal uint SufficientGen0Space;
             internal uint NumHeaps;
+            internal CommitAccountingView CommitAccounting;
         }
 
         private unsafe struct SohTryFitResult
@@ -186,6 +204,7 @@ namespace System.Runtime
             internal uint* FgnMaxgenPercent;
             internal nuint* FullCompactGcCount;
             internal HeapSegmentPrefix** Segment;
+            internal CommitAccountingView CommitAccounting;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -889,8 +908,8 @@ namespace System.Runtime
 
                 limit = LimitFromSize(input, input->Size, (nuint)(end - allocated));
                 int hardLimitShortSegmentEnd;
-                if (InternalCalls.RhpGCHeapSohGrowSegment(
-                    segment, allocated + (nint)limit, &hardLimitShortSegmentEnd) == 0)
+                if (!TryGrowHeapSegment(
+                    &view->CommitAccounting, segment, allocated + (nint)limit, &hardLimitShortSegmentEnd))
                 {
                     if (view->UseRegions != 0 || hardLimitShortSegmentEnd == 0)
                     {
@@ -933,6 +952,56 @@ namespace System.Runtime
             result->Limit = limit;
             result->Segment = segment;
             return true;
+        }
+
+        private static unsafe bool TryGrowHeapSegment(
+            CommitAccountingView* accounting, HeapSegmentPrefix* segment, byte* highAddress,
+            int* hardLimitExceeded)
+        {
+            Debug.Assert(highAddress <= segment->Reserved);
+
+            if (hardLimitExceeded is not null)
+            {
+                *hardLimitExceeded = 0;
+            }
+
+            nuint committed = (nuint)segment->Committed;
+            nuint reserved = (nuint)segment->Reserved;
+            if (AlignOnPage((nuint)highAddress, accounting->PageSize) > reserved)
+            {
+                return false;
+            }
+
+            if ((nuint)highAddress <= committed)
+            {
+                return true;
+            }
+
+            nuint commitSize = AlignOnPage(
+                unchecked((nuint)(highAddress - segment->Committed)), accounting->PageSize);
+            if (commitSize < accounting->CommitMinThreshold)
+            {
+                commitSize = accounting->CommitMinThreshold;
+            }
+
+            nuint available = unchecked(reserved - committed);
+            if (commitSize > available)
+            {
+                commitSize = available;
+            }
+
+            if (commitSize == 0)
+            {
+                return false;
+            }
+
+            return TryVirtualCommitForSegment(accounting, segment, highAddress, commitSize, hardLimitExceeded);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static nuint AlignOnPage(nuint value, nuint pageSize)
+        {
+            return unchecked((value + pageSize - 1) & ~(pageSize - 1));
         }
 
         private static unsafe int AllocateSohMoreSpace(
@@ -1174,10 +1243,11 @@ namespace System.Runtime
             *bgcAllocLockView = default;
             *result = default;
             *oomReason = 0;
+            CommitAccountingView commitAccounting = default;
 
             HeapSegmentPrefix** allocationSegment = PopulateUohTryFitInput(
                 heap, generation, size, allocationContext, flags, alignmentConstant, input, buckets, bucketCount,
-                bgcAllocLockView);
+                bgcAllocLockView, &commitAccounting);
 
             int state = UohAllocationStateStart;
             nuint currentFullCompactGcCount = 0;
@@ -1240,7 +1310,7 @@ namespace System.Runtime
                     {
                         int commitFailed;
                         bool canUseExisting = TryFitUohWithGrowth(
-                            heap, input, allocationSegment, result, size, protectAllocation, out commitFailed);
+                            input, &commitAccounting, allocationSegment, result, size, protectAllocation, out commitFailed);
                         if (commitFailed != 0)
                         {
                             *oomReason = OomReasonCantCommit;
@@ -1444,7 +1514,8 @@ namespace System.Runtime
 
         private static unsafe HeapSegmentPrefix** PopulateUohTryFitInput(
             void* heap, int generation, nuint size, void* allocationContext, uint flags, int alignmentConstant,
-            UohTryFitInput* input, FreeListBucket* buckets, int bucketCount, ExclusiveSyncView* bgcAllocLockView)
+            UohTryFitInput* input, FreeListBucket* buckets, int bucketCount, ExclusiveSyncView* bgcAllocLockView,
+            CommitAccountingView* commitAccounting)
         {
             UohTryFitView* view = stackalloc UohTryFitView[1];
             InternalCalls.RhpGCHeapUohGetTryFitView(
@@ -1483,6 +1554,7 @@ namespace System.Runtime
             common->UseRegions = view->UseRegions;
             common->HeapVerifyGc = view->HeapVerifyGc;
             common->DoublyLinkedFreeList = view->DoublyLinkedFreeList;
+            *commitAccounting = view->CommitAccounting;
 
             input->FreeListAllocated = view->FreeListAllocated;
             input->ConcurrentMarkInProgress = view->ConcurrentMarkInProgress;
@@ -1586,8 +1658,8 @@ namespace System.Runtime
         }
 
         private static unsafe bool TryFitUohWithGrowth(
-            void* heap, UohTryFitInput* input, HeapSegmentPrefix** allocationSegment, UohTryFitResult* result, nuint size,
-            bool protectAllocation, out int commitFailed)
+            UohTryFitInput* input, CommitAccountingView* commitAccounting, HeapSegmentPrefix** allocationSegment,
+            UohTryFitResult* result, nuint size, bool protectAllocation, out int commitFailed)
         {
             commitFailed = 0;
             input->Common.Size = size;
@@ -1618,10 +1690,10 @@ namespace System.Runtime
                 }
 
                 int hardLimitShortSegmentEnd;
-                int grew = InternalCalls.RhpGCHeapUohGrowSegment(
-                    heap, result->Segment, result->Segment->Allocated + (nint)result->Limit,
-                    &hardLimitShortSegmentEnd);
-                if (grew == 0)
+                bool grew = TryGrowHeapSegment(
+                    commitAccounting, result->Segment,
+                    result->Segment->Allocated + (nint)result->Limit, &hardLimitShortSegmentEnd);
+                if (!grew)
                 {
                     if (input->Common.UseRegions != 0 || hardLimitShortSegmentEnd == 0)
                     {

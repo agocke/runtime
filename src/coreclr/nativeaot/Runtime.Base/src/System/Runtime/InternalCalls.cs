@@ -181,10 +181,18 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe uint RhpGCHeapSohGetShortOnEndOfSegView(RuntimeExports.SohTryFitView* view);
 
-        [RuntimeImport(RuntimeLibrary, "RhpGCHeapSohGrowSegment")]
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapCommitAccountingBegin")]
         [MethodImpl(MethodImplOptions.InternalCall)]
-        internal static extern unsafe uint RhpGCHeapSohGrowSegment(
-            RuntimeExports.HeapSegmentPrefix* segment, byte* highAddress, int* hardLimitShortSegmentEnd);
+        internal static extern unsafe void RhpGCHeapCommitAccountingBegin(
+            int shouldCount, int logAttempt, int bucket, byte* address, nuint size, int heapNumber,
+            RuntimeExports.HeapSegmentPrefix* segment, byte* highAddress);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapCommitAccountingEnd")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe uint RhpGCHeapCommitAccountingEnd(
+            int shouldCount, int exceeded, int globalLimitExceeded, nuint baseValue, nuint size, nuint limit,
+            byte* address, nuint hardLimit, int* hardLimitExceeded, int rollback, nuint rollbackCurrentTotal,
+            RuntimeExports.HeapSegmentPrefix* segment, byte* highAddress, int heapNumber);
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapSohAdvanceRegion")]
         [MethodImpl(MethodImplOptions.InternalCall)]
@@ -293,11 +301,6 @@ namespace System.Runtime
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapLeaveAllocationCritical")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern void RhpGCHeapLeaveAllocationCritical();
-
-        [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohGrowSegment")]
-        [MethodImpl(MethodImplOptions.InternalCall)]
-        internal static extern unsafe int RhpGCHeapUohGrowSegment(
-            void* heap, void* segment, void* highAddress, int* hardLimitShortSegmentEnd);
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapUohSendFullGcNotification")]
         [MethodImpl(MethodImplOptions.InternalCall)]

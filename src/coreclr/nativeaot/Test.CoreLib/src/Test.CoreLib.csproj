@@ -60,6 +60,9 @@
     <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.Interface.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.Interface.cs</Link>
     </Compile>
+    <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.Memory.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.Memory.cs</Link>
+    </Compile>
     <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.PlanPhase.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.PlanPhase.cs</Link>
     </Compile>

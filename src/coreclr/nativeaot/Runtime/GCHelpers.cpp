@@ -72,8 +72,13 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapTryBeginSohAllocationWorkstation(
     void* input, void* buckets, uint32_t bucket_capacity);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGetTryFitViewWorkstation(void* view);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGetShortOnEndOfSegViewWorkstation(void* view);
-extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGrowSegmentWorkstation(
-    void* segment, void* high_address, int32_t* hard_limit_short_segment_end);
+extern "C" void F_CALL_CONV RhpGCHeapCommitAccountingBeginWorkstation(
+    int32_t should_count, int32_t log_attempt, int32_t bucket, void* address, size_t size, int32_t h_number,
+    void* segment, void* high_address);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapCommitAccountingEndWorkstation(
+    int32_t should_count, int32_t exceeded, int32_t global_limit_exceeded, size_t base, size_t size,
+    size_t limit, void* address, size_t hard_limit, int32_t* hard_limit_exceeded_p,
+    int32_t rollback, size_t rollback_current_total, void* segment, void* high_address, int32_t h_number);
 extern "C" void* F_CALL_CONV RhpGCHeapSohAdvanceRegionWorkstation(
     gc_alloc_context* allocation_context, void* segment);
 extern "C" int32_t F_CALL_CONV RhpGCHeapSohSpinForBackgroundWorkstation();
@@ -102,8 +107,6 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapUohGetBucketCountWorkstation(void* heap
 extern "C" void F_CALL_CONV RhpGCHeapUohGetTryFitViewWorkstation(
     void* heap, int32_t generation, void* view, void* buckets, uint32_t bucket_capacity, void* bgc_alloc_lock_view);
 extern "C" void F_CALL_CONV RhpGCHeapUohUpdateStateWorkstation(void* heap, int32_t state);
-extern "C" int32_t F_CALL_CONV RhpGCHeapUohGrowSegmentWorkstation(
-    void* heap, void* segment, void* high_address, int32_t* hard_limit_short_segment_end);
 extern "C" void F_CALL_CONV RhpGCHeapUohGetRetryMetricsWorkstation(
     void* heap, uint64_t* allocated_since_compact_gc, uint64_t* total_allocated_since_compact_gc);
 extern "C" void F_CALL_CONV RhpGCHeapUohGetOtherHeapRetryDataWorkstation(
@@ -140,8 +143,13 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapTryBeginSohAllocationServer(
     void* input, void* buckets, uint32_t bucket_capacity);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGetTryFitViewServer(void* view);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGetShortOnEndOfSegViewServer(void* view);
-extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGrowSegmentServer(
-    void* segment, void* high_address, int32_t* hard_limit_short_segment_end);
+extern "C" void F_CALL_CONV RhpGCHeapCommitAccountingBeginServer(
+    int32_t should_count, int32_t log_attempt, int32_t bucket, void* address, size_t size, int32_t h_number,
+    void* segment, void* high_address);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapCommitAccountingEndServer(
+    int32_t should_count, int32_t exceeded, int32_t global_limit_exceeded, size_t base, size_t size,
+    size_t limit, void* address, size_t hard_limit, int32_t* hard_limit_exceeded_p,
+    int32_t rollback, size_t rollback_current_total, void* segment, void* high_address, int32_t h_number);
 extern "C" void* F_CALL_CONV RhpGCHeapSohAdvanceRegionServer(
     gc_alloc_context* allocation_context, void* segment);
 extern "C" int32_t F_CALL_CONV RhpGCHeapSohSpinForBackgroundServer();
@@ -170,8 +178,6 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapUohGetBucketCountServer(void* heap, int
 extern "C" void F_CALL_CONV RhpGCHeapUohGetTryFitViewServer(
     void* heap, int32_t generation, void* view, void* buckets, uint32_t bucket_capacity, void* bgc_alloc_lock_view);
 extern "C" void F_CALL_CONV RhpGCHeapUohUpdateStateServer(void* heap, int32_t state);
-extern "C" int32_t F_CALL_CONV RhpGCHeapUohGrowSegmentServer(
-    void* heap, void* segment, void* high_address, int32_t* hard_limit_short_segment_end);
 extern "C" void F_CALL_CONV RhpGCHeapUohGetRetryMetricsServer(
     void* heap, uint64_t* allocated_since_compact_gc, uint64_t* total_allocated_since_compact_gc);
 extern "C" void F_CALL_CONV RhpGCHeapUohGetOtherHeapRetryDataServer(
@@ -538,18 +544,6 @@ extern "C" void F_CALL_CONV RhpGCHeapUohUpdateState(void* heap, int32_t state)
     }
 #endif // FEATURE_SVR_GC
     RhpGCHeapUohUpdateStateWorkstation(heap, state);
-}
-
-extern "C" int32_t F_CALL_CONV RhpGCHeapUohGrowSegment(
-    void* heap, void* segment, void* high_address, int32_t* hard_limit_short_segment_end)
-{
-#ifdef FEATURE_SVR_GC
-    if (GCHeapUtilities::IsServerHeap())
-    {
-        return RhpGCHeapUohGrowSegmentServer(heap, segment, high_address, hard_limit_short_segment_end);
-    }
-#endif // FEATURE_SVR_GC
-    return RhpGCHeapUohGrowSegmentWorkstation(heap, segment, high_address, hard_limit_short_segment_end);
 }
 
 extern "C" void F_CALL_CONV RhpGCHeapUohGetRetryMetrics(
@@ -1182,16 +1176,38 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGetShortOnEndOfSegView(void* view)
     return RhpGCHeapSohGetShortOnEndOfSegViewWorkstation(view);
 }
 
-extern "C" uint32_t F_CALL_CONV RhpGCHeapSohGrowSegment(
-    void* segment, void* highAddress, int32_t* hardLimitShortSegmentEnd)
+extern "C" void F_CALL_CONV RhpGCHeapCommitAccountingBegin(
+    int32_t shouldCount, int32_t logAttempt, int32_t bucket, void* address, size_t size, int32_t heapNumber,
+    void* segment, void* highAddress)
 {
 #ifdef FEATURE_SVR_GC
     if (GCHeapUtilities::IsServerHeap())
     {
-        return RhpGCHeapSohGrowSegmentServer(segment, highAddress, hardLimitShortSegmentEnd);
+        RhpGCHeapCommitAccountingBeginServer(
+            shouldCount, logAttempt, bucket, address, size, heapNumber, segment, highAddress);
+        return;
     }
 #endif // FEATURE_SVR_GC
-    return RhpGCHeapSohGrowSegmentWorkstation(segment, highAddress, hardLimitShortSegmentEnd);
+    RhpGCHeapCommitAccountingBeginWorkstation(
+        shouldCount, logAttempt, bucket, address, size, heapNumber, segment, highAddress);
+}
+
+extern "C" uint32_t F_CALL_CONV RhpGCHeapCommitAccountingEnd(
+    int32_t shouldCount, int32_t exceeded, int32_t globalLimitExceeded, size_t base, size_t size,
+    size_t limit, void* address, size_t hardLimit, int32_t* hardLimitExceeded, int32_t rollback,
+    size_t rollbackCurrentTotal, void* segment, void* highAddress, int32_t heapNumber)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapCommitAccountingEndServer(
+            shouldCount, exceeded, globalLimitExceeded, base, size, limit, address, hardLimit,
+            hardLimitExceeded, rollback, rollbackCurrentTotal, segment, highAddress, heapNumber);
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapCommitAccountingEndWorkstation(
+        shouldCount, exceeded, globalLimitExceeded, base, size, limit, address, hardLimit,
+        hardLimitExceeded, rollback, rollbackCurrentTotal, segment, highAddress, heapNumber);
 }
 
 extern "C" void* F_CALL_CONV RhpGCHeapSohAdvanceRegion(

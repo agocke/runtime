@@ -2645,12 +2645,7 @@ void gc_heap::uoh_get_try_fit_view (
     view->clear_sync_block = 0;
 #endif //VERIFY_HEAP && _DEBUG
     view->segment = &generation_allocation_segment (gen);
-}
-
-BOOL gc_heap::uoh_grow_try_fit_segment (
-    heap_segment* segment, uint8_t* high_address, bool* hard_limit_short_segment_end_p)
-{
-    return grow_heap_segment (segment, high_address, hard_limit_short_segment_end_p);
+    get_commit_accounting_view(&view->commit_accounting);
 }
 
 void gc_heap::uoh_update_allocation_state (int state)
@@ -2951,20 +2946,6 @@ extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohGetShortOnEndOfS
 #endif // MULTIPLE_HEAPS
 }
 
-extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohGrowSegment)(
-    heap_segment* segment, uint8_t* high_address, int32_t* hard_limit_short_segment_end)
-{
-    bool hard_limit_short_segment_end_value = false;
-#ifdef MULTIPLE_HEAPS
-    gc_heap* heap = seg_mapping_table_heap_of(heap_segment_mem(segment));
-    BOOL result = heap->soh_grow_segment(segment, high_address, &hard_limit_short_segment_end_value);
-#else
-    BOOL result = gc_heap::soh_grow_segment(segment, high_address, &hard_limit_short_segment_end_value);
-#endif // MULTIPLE_HEAPS
-    *hard_limit_short_segment_end = hard_limit_short_segment_end_value ? 1 : 0;
-    return result ? 1 : 0;
-}
-
 #ifdef FEATURE_NATIVEAOT
 extern "C" heap_segment* F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapSohAdvanceRegion)(
     gc_alloc_context* allocation_context, heap_segment* segment)
@@ -3155,16 +3136,6 @@ extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohGetTryFitView)(
 extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohUpdateState)(void* heap, int32_t state)
 {
     static_cast<gc_heap*>(heap)->uoh_update_allocation_state (state);
-}
-
-extern "C" int32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohGrowSegment)(
-    void* heap, heap_segment* segment, uint8_t* high_address, int32_t* hard_limit_short_segment_end)
-{
-    bool hard_limit_short_segment_end_value = false;
-    BOOL result = static_cast<gc_heap*>(heap)->uoh_grow_try_fit_segment (
-        segment, high_address, &hard_limit_short_segment_end_value);
-    *hard_limit_short_segment_end = hard_limit_short_segment_end_value ? 1 : 0;
-    return result ? 1 : 0;
 }
 
 extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapUohGetRetryMetrics)(
@@ -3874,6 +3845,7 @@ void gc_heap::soh_get_try_fit_view (soh_try_fit_view* view)
 #else
     view->clear_sync_block = 0;
 #endif //VERIFY_HEAP && _DEBUG
+    get_commit_accounting_view(&view->commit_accounting);
 }
 
 void gc_heap::soh_get_short_on_end_of_seg_view (soh_try_fit_view* view)
@@ -3899,11 +3871,6 @@ void gc_heap::soh_get_short_on_end_of_seg_view (soh_try_fit_view* view)
     view->num_heaps = (uint32_t)get_num_heaps();
 }
 
-BOOL gc_heap::soh_grow_segment (
-    heap_segment* segment, uint8_t* high_address, bool* hard_limit_short_segment_end_p)
-{
-    return grow_heap_segment(segment, high_address, hard_limit_short_segment_end_p);
-}
 #endif // FEATURE_NATIVEAOT
 
 #ifdef FEATURE_NATIVEAOT

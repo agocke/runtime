@@ -28,6 +28,144 @@ bool gc_heap::virtual_alloc_commit_for_heap (void* addr, size_t size, int h_numb
     return GCToOSInterface::VirtualCommit(addr, size);
 }
 
+#ifdef FEATURE_NATIVEAOT
+void gc_heap::get_commit_accounting_view (commit_accounting_view* view)
+{
+    view->heap_hard_limit = &heap_hard_limit;
+    view->heap_hard_limit_oh = heap_hard_limit_oh;
+    view->current_total_committed = &current_total_committed;
+    view->current_total_committed_bookkeeping = &current_total_committed_bookkeeping;
+    view->committed_by_oh = committed_by_oh;
+#if defined(MULTIPLE_HEAPS) && defined(_DEBUG)
+    view->committed_by_oh_per_heap = committed_by_oh_per_heap;
+#else
+    view->committed_by_oh_per_heap = nullptr;
+#endif // MULTIPLE_HEAPS && _DEBUG
+    view->page_size = OS_PAGE_SIZE;
+    view->commit_min_threshold = commit_min_th;
+    view->owner_heap_number = heap_number;
+#ifdef USE_REGIONS
+    view->ignored_bucket = -1;
+    view->use_regions = 1;
+#else
+    view->ignored_bucket = recorded_committed_ignored_bucket;
+    view->use_regions = 0;
+#endif // USE_REGIONS
+    view->total_oh_count = total_oh_count;
+}
+
+void gc_heap::commit_accounting_begin (
+    bool should_count, bool log_attempt, int bucket, void* address, size_t size, int h_number,
+    heap_segment* segment, uint8_t* high_address)
+{
+    if (log_attempt)
+    {
+        STRESS_LOG2(LF_GC, LL_INFO10000,
+                    "Growing heap_segment: %zx high address: %zx\n",
+                    (size_t)segment, (size_t)high_address);
+        dprintf(3, ("commit-accounting:  commit in %d [%p, %p) for heap %d",
+            bucket, address, ((uint8_t*)address + size), h_number));
+    }
+
+    if (should_count)
+    {
+        check_commit_cs.Enter();
+    }
+}
+
+bool gc_heap::commit_accounting_end (
+    bool should_count, bool exceeded, bool global_limit_exceeded, size_t base, size_t size,
+    size_t limit, void* address, size_t hard_limit, int32_t* hard_limit_exceeded_p,
+    bool rollback, size_t rollback_current_total, heap_segment* segment,
+    uint8_t* high_address, int h_number)
+{
+    if (rollback)
+    {
+        dprintf(1, ("commit failed, updating %zd to %zd",
+            rollback_current_total, (rollback_current_total - size)));
+        check_commit_cs.Leave();
+        return false;
+    }
+
+    if (global_limit_exceeded)
+    {
+        dprintf(2, ("%zd + %zd = %zd > limit %zd ", base, size, (base + size), limit));
+    }
+
+    if (should_count)
+    {
+        check_commit_cs.Leave();
+        if (hard_limit_exceeded_p != nullptr)
+        {
+            *hard_limit_exceeded_p = exceeded ? 1 : 0;
+        }
+    }
+
+    if (exceeded)
+    {
+        dprintf(1, ("can't commit %zx for %zd bytes > HARD LIMIT %zd", (size_t)address, size, hard_limit));
+        return false;
+    }
+
+    return commit_segment_for_heap(segment, high_address, size, h_number);
+}
+
+bool gc_heap::commit_segment_for_heap (
+    heap_segment* segment, uint8_t* high_address, size_t size, int h_number)
+{
+    uint8_t* committed = heap_segment_committed(segment);
+    bool commit_succeeded_p = ((h_number >= 0) ? (never_decommit_p ? true :
+        virtual_alloc_commit_for_heap(committed, size, h_number)) :
+        GCToOSInterface::VirtualCommit(committed, size));
+    if (commit_succeeded_p)
+    {
+        heap_segment_committed(segment) += size;
+        STRESS_LOG1(LF_GC, LL_INFO10000, "New commit: %zx\n",
+                    (size_t)heap_segment_committed(segment));
+
+        assert(heap_segment_committed(segment) <= heap_segment_reserved(segment));
+        assert(high_address <= heap_segment_committed(segment));
+
+#if defined(MULTIPLE_HEAPS) && !defined(USE_REGIONS)
+        gc_heap* hp = g_heaps[h_number];
+        assert(!hp->gradual_decommit_in_progress_p ||
+                (segment != hp->ephemeral_heap_segment) ||
+                (heap_segment_committed(segment) <= heap_segment_decommit_target(segment)));
+#endif // MULTIPLE_HEAPS && !USE_REGIONS
+    }
+
+    return commit_succeeded_p;
+}
+
+#ifdef MULTIPLE_HEAPS
+#define RH_GC_POLICY_EXPORT(name) name##Server
+#else
+#define RH_GC_POLICY_EXPORT(name) name##Workstation
+#endif // MULTIPLE_HEAPS
+
+extern "C" void F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapCommitAccountingBegin)(
+    int32_t should_count, int32_t log_attempt, int32_t bucket, void* address, size_t size, int32_t h_number,
+    void* segment, void* high_address)
+{
+    gc_heap::commit_accounting_begin(
+        should_count != 0, log_attempt != 0, bucket, address, size, h_number,
+        static_cast<heap_segment*>(segment), static_cast<uint8_t*>(high_address));
+}
+
+extern "C" uint32_t F_CALL_CONV RH_GC_POLICY_EXPORT(RhpGCHeapCommitAccountingEnd)(
+    int32_t should_count, int32_t exceeded, int32_t global_limit_exceeded, size_t base, size_t size,
+    size_t limit, void* address, size_t hard_limit, int32_t* hard_limit_exceeded_p,
+    int32_t rollback, size_t rollback_current_total, void* segment, void* high_address, int32_t h_number)
+{
+    return gc_heap::commit_accounting_end(
+        should_count != 0, exceeded != 0, global_limit_exceeded != 0, base, size, limit,
+        address, hard_limit, hard_limit_exceeded_p, rollback != 0, rollback_current_total,
+        static_cast<heap_segment*>(segment), static_cast<uint8_t*>(high_address), h_number) ? 1U : 0U;
+}
+
+#undef RH_GC_POLICY_EXPORT
+#endif // FEATURE_NATIVEAOT
+
 bool gc_heap::virtual_commit (void* address, size_t size, int bucket, int h_number, bool* hard_limit_exceeded_p)
 {
     /**

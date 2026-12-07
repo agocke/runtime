@@ -461,6 +461,27 @@ struct uoh_outer_allocation_view
     uint32_t is_multiple_heaps;
 };
 
+struct commit_accounting_view
+{
+    size_t* heap_hard_limit;
+    size_t* heap_hard_limit_oh;
+    size_t* current_total_committed;
+    size_t* current_total_committed_bookkeeping;
+    size_t* committed_by_oh;
+    size_t* committed_by_oh_per_heap;
+    size_t page_size;
+    size_t commit_min_threshold;
+    int32_t owner_heap_number;
+    int32_t ignored_bucket;
+    uint32_t use_regions;
+    uint32_t total_oh_count;
+};
+
+static_assert(offsetof(commit_accounting_view, page_size) == 6 * sizeof(void*));
+static_assert(offsetof(commit_accounting_view, owner_heap_number) == 8 * sizeof(size_t));
+static_assert(sizeof(commit_accounting_view) ==
+    (6 * sizeof(void*)) + (2 * sizeof(size_t)) + (4 * sizeof(uint32_t)));
+
 struct soh_try_fit_view
 {
     heap_segment** ephemeral_heap_segment;
@@ -480,6 +501,7 @@ struct soh_try_fit_view
     size_t end_space_after_gc_fl;
     uint32_t sufficient_gen0_space_p;
     uint32_t num_heaps;
+    commit_accounting_view commit_accounting;
 };
 
 struct uoh_budget_view
@@ -539,6 +561,7 @@ struct uoh_try_fit_view
     uint32_t* fgn_maxgen_percent;
     size_t* full_compact_gc_count;
     heap_segment** segment;
+    commit_accounting_view commit_accounting;
 };
 
 static_assert(offsetof(uoh_try_fit_view, buckets) == 0);
@@ -547,7 +570,12 @@ static_assert(offsetof(uoh_try_fit_view, bucket_count) ==
     offsetof(uoh_try_fit_view, default_alignment_constant) + sizeof(size_t));
 static_assert(offsetof(uoh_try_fit_view, bgc_alloc_lock) ==
     offsetof(uoh_try_fit_view, uoh_alloc_thread_count) + sizeof(exclusive_sync_view*));
-static_assert(offsetof(uoh_try_fit_view, segment) + sizeof(heap_segment**) == sizeof(uoh_try_fit_view));
+static_assert(offsetof(soh_try_fit_view, commit_accounting) + sizeof(commit_accounting_view) ==
+    sizeof(soh_try_fit_view));
+static_assert(offsetof(uoh_try_fit_view, commit_accounting) ==
+    offsetof(uoh_try_fit_view, segment) + sizeof(heap_segment**));
+static_assert(offsetof(uoh_try_fit_view, commit_accounting) + sizeof(commit_accounting_view) ==
+    sizeof(uoh_try_fit_view));
 
 static_assert(offsetof(uoh_outer_allocation_view, heap_hard_limit) == 0);
 static_assert(offsetof(uoh_outer_allocation_view, loh_pad) == sizeof(void*));
@@ -5936,8 +5964,6 @@ public:
 #ifdef FEATURE_NATIVEAOT
     PER_HEAP_METHOD void soh_get_try_fit_view (soh_try_fit_view* view);
     PER_HEAP_METHOD void soh_get_short_on_end_of_seg_view (soh_try_fit_view* view);
-    PER_HEAP_METHOD BOOL soh_grow_segment (
-        heap_segment* segment, uint8_t* high_address, bool* hard_limit_short_segment_end_p);
     PER_HEAP_METHOD heap_segment* soh_advance_region (alloc_context* acontext, heap_segment* segment);
 #endif // FEATURE_NATIVEAOT
     PER_HEAP_METHOD enter_msl_status soh_spin_for_background ();
@@ -5951,6 +5977,17 @@ public:
     PER_HEAP_METHOD void soh_finish_failure (size_t size, oom_reason reason);
 
 #ifdef FEATURE_NATIVEAOT
+    PER_HEAP_METHOD void get_commit_accounting_view (commit_accounting_view* view);
+    PER_HEAP_ISOLATED_METHOD void commit_accounting_begin (
+        bool should_count, bool log_attempt, int bucket, void* address, size_t size, int h_number,
+        heap_segment* segment, uint8_t* high_address);
+    PER_HEAP_ISOLATED_METHOD bool commit_accounting_end (
+        bool should_count, bool exceeded, bool global_limit_exceeded, size_t base, size_t size,
+        size_t limit, void* address, size_t hard_limit, int32_t* hard_limit_exceeded_p,
+        bool rollback, size_t rollback_current_total, heap_segment* segment,
+        uint8_t* high_address, int h_number);
+    PER_HEAP_ISOLATED_METHOD bool commit_segment_for_heap (
+        heap_segment* segment, uint8_t* high_address, size_t size, int h_number);
     PER_HEAP_ISOLATED_METHOD bool uoh_get_outer_allocation_view (
         gc_alloc_context* thread_context, int gen_number, uoh_outer_allocation_view* view);
     PER_HEAP_ISOLATED_METHOD gc_heap* uoh_select_heap (
@@ -5964,8 +6001,6 @@ public:
     PER_HEAP_METHOD void uoh_get_try_fit_view (
         uoh_try_fit_view* view, free_list_bucket* buckets, uint32_t bucket_capacity,
         exclusive_sync_view* bgc_alloc_lock_view, int gen_number);
-    PER_HEAP_METHOD BOOL uoh_grow_try_fit_segment (
-        heap_segment* segment, uint8_t* high_address, bool* hard_limit_short_segment_end_p);
     PER_HEAP_METHOD void uoh_update_allocation_state (int state);
     PER_HEAP_METHOD void uoh_get_retry_metrics (
         uint64_t* allocated_since_compact_gc, uint64_t* total_allocated_since_compact_gc);
