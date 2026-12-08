@@ -3,6 +3,65 @@
 
 #include "gcinternal.h"
 
+#if defined(FEATURE_NATIVEAOT) && defined(MH_SC_MARK) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS)
+struct mark_phase_heap_view
+{
+    uint8_t*** mark_stack_array;
+    int* mark_stack_busy;
+    size_t* mark_stack_array_length;
+    uint16_t numa_node;
+    uint8_t** gc_low;
+    uint8_t** gc_high;
+    uint8_t** min_overflow_address;
+    uint8_t** max_overflow_address;
+    uint8_t*** mark_list_index;
+    uint8_t*** mark_list_end;
+    size_t** survived_per_region;
+    size_t* promoted_bytes;
+    uint8_t** mark_queue_slots;
+    size_t* mark_queue_current_slot_index;
+};
+
+struct mark_phase_view
+{
+    mark_phase_heap_view* heaps;
+    int heap_count;
+    int current_heap_number;
+    int snoop_level_count;
+    int partial_reference_count;
+    int partial_size_threshold;
+    int condemned_generation;
+    int max_generation;
+    int uses_regions;
+    int region_generation_mask;
+    int segment_shift;
+    int mark_queue_slot_count;
+    int gc_config_driven;
+    uint8_t* lowest_address;
+    uint8_t* highest_address;
+    uint8_t* region_generation_map;
+    void* segment_mapping_table;
+    void** heap_identity_keys;
+    int* heap_identity_indexes;
+    int heap_identity_lookup_capacity;
+    int mark_stack_element_size;
+};
+
+static_assert(offsetof(mark_phase_heap_view, mark_stack_busy) == sizeof(void*));
+static_assert(offsetof(mark_phase_heap_view, numa_node) == sizeof(void*) * 3);
+static_assert(offsetof(mark_phase_heap_view, gc_low) == (sizeof(void*) * 3 + sizeof(uint16_t) + sizeof(void*) - 1) / sizeof(void*) * sizeof(void*));
+static_assert(sizeof(mark_phase_heap_view) == sizeof(void*) * 14);
+static_assert(offsetof(mark_phase_view, heap_count) == sizeof(void*));
+static_assert(offsetof(mark_phase_view, lowest_address) == sizeof(void*) + sizeof(int) * 12);
+static_assert(sizeof(mark_phase_view) == ((sizeof(void*) * 7 + sizeof(int) * 14 + sizeof(void*) - 1) / sizeof(void*)) * sizeof(void*));
+
+static mark_phase_heap_view mark_phase_heaps[MAX_SUPPORTED_HEAPS];
+static void* mark_phase_heap_identity_keys[MAX_SUPPORTED_HEAPS * 2];
+static int mark_phase_heap_identity_indexes[MAX_SUPPORTED_HEAPS * 2];
+
+extern "C" void F_CALL_CONV RhpGCHeapMarkPhase(mark_phase_view* view);
+#endif // FEATURE_NATIVEAOT && MH_SC_MARK && !COLLECTIBLE_CLASS && !SNOOP_STATS
+
 #ifdef SERVER_GC
 namespace SVR
 {
@@ -2939,6 +2998,58 @@ void gc_heap::mark_phase (int condemned_gen_number)
         }
 #endif //MH_SC_MARK
 
+#if defined(FEATURE_NATIVEAOT) && defined(MH_SC_MARK) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS)
+        if (do_mark_steal_p)
+        {
+            constexpr size_t heap_identity_lookup_capacity = MAX_SUPPORTED_HEAPS * 2;
+            static_assert((heap_identity_lookup_capacity & (heap_identity_lookup_capacity - 1)) == 0);
+            memset(mark_phase_heap_identity_keys, 0, sizeof(mark_phase_heap_identity_keys));
+            memset(mark_phase_heap_identity_indexes, 0, sizeof(mark_phase_heap_identity_indexes));
+
+            for (int i = 0; i < n_heaps; i++)
+            {
+                gc_heap* hp = g_heaps[i];
+                mark_phase_heap_view& view = mark_phase_heaps[i];
+                view.mark_stack_array = reinterpret_cast<uint8_t***>(&hp->mark_stack_array);
+                view.mark_stack_busy = &hp->mark_stack_busy();
+                view.mark_stack_array_length = &hp->mark_stack_array_length;
+                view.numa_node = heap_select::find_numa_node_from_heap_no(i);
+                view.gc_low = &hp->gc_low;
+                view.gc_high = &hp->gc_high;
+                view.min_overflow_address = &hp->min_overflow_address;
+                view.max_overflow_address = &hp->max_overflow_address;
+                view.mark_list_index = &hp->mark_list_index;
+                view.mark_list_end = &hp->mark_list_end;
+#ifdef USE_REGIONS
+                view.survived_per_region = &hp->survived_per_region;
+#else //USE_REGIONS
+                view.survived_per_region = nullptr;
+#endif //USE_REGIONS
+#if !defined(USE_REGIONS) || defined(_DEBUG)
+                view.promoted_bytes = &g_promoted[i * 16];
+#else //USE_REGIONS || !_DEBUG
+                view.promoted_bytes = nullptr;
+#endif //!USE_REGIONS || _DEBUG
+#ifdef MARK_PHASE_PREFETCH
+                view.mark_queue_slots = hp->mark_queue.mark_phase_slots();
+                view.mark_queue_current_slot_index = hp->mark_queue.mark_phase_current_slot_index();
+#else //MARK_PHASE_PREFETCH
+                view.mark_queue_slots = nullptr;
+                view.mark_queue_current_slot_index = nullptr;
+#endif //MARK_PHASE_PREFETCH
+#ifndef USE_REGIONS
+                size_t hash = (((size_t)hp >> 3) ^ ((size_t)hp >> 13)) & (heap_identity_lookup_capacity - 1);
+                while (mark_phase_heap_identity_keys[hash] != nullptr)
+                {
+                    hash = (hash + 1) & (heap_identity_lookup_capacity - 1);
+                }
+                mark_phase_heap_identity_keys[hash] = hp;
+                mark_phase_heap_identity_indexes[hash] = i;
+#endif //!USE_REGIONS
+            }
+        }
+#endif // FEATURE_NATIVEAOT && MH_SC_MARK && !COLLECTIBLE_CLASS && !SNOOP_STATS
+
         gc_t_join.restart();
 #endif //MULTIPLE_HEAPS
     }
@@ -3175,8 +3286,55 @@ void gc_heap::mark_phase (int condemned_gen_number)
 #ifdef MH_SC_MARK
     if (do_mark_steal_p)
     {
+#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS)
+        mark_phase_view view{};
+        view.heaps = mark_phase_heaps;
+        view.heap_count = n_heaps;
+        view.current_heap_number = heap_number;
+        view.snoop_level_count = max_snoop_level;
+        view.partial_reference_count = num_partial_refs;
+        view.partial_size_threshold = partial_size_th;
+        view.condemned_generation = settings.condemned_generation;
+        view.max_generation = max_generation;
+#ifdef USE_REGIONS
+        view.uses_regions = 1;
+        view.region_generation_mask = gc_heap::RI_GEN_MASK;
+        view.region_generation_map = (uint8_t*)gc_heap::map_region_to_generation_skewed;
+#else //USE_REGIONS
+        view.uses_regions = 0;
+        view.region_generation_mask = 0;
+        view.region_generation_map = nullptr;
+        view.segment_mapping_table = seg_mapping_table;
+        view.heap_identity_keys = mark_phase_heap_identity_keys;
+        view.heap_identity_indexes = mark_phase_heap_identity_indexes;
+        view.heap_identity_lookup_capacity = MAX_SUPPORTED_HEAPS * 2;
+        static_assert(offsetof(seg_mapping, boundary) == 0);
+        static_assert(offsetof(seg_mapping, h0) == sizeof(void*));
+        static_assert(offsetof(seg_mapping, h1) == sizeof(void*) * 2);
+        static_assert(offsetof(seg_mapping, seg0) == sizeof(void*) * 3);
+        static_assert(offsetof(seg_mapping, seg1) == sizeof(void*) * 4);
+        static_assert(sizeof(seg_mapping) == sizeof(void*) * 5);
+#endif //USE_REGIONS
+        view.segment_shift = gc_heap::min_segment_size_shr;
+#ifdef MARK_PHASE_PREFETCH
+        view.mark_queue_slot_count = 16;
+#else //MARK_PHASE_PREFETCH
+        view.mark_queue_slot_count = 0;
+#endif //MARK_PHASE_PREFETCH
+#ifdef GC_CONFIG_DRIVEN
+        view.gc_config_driven = 1;
+#else //GC_CONFIG_DRIVEN
+        view.gc_config_driven = 0;
+#endif //GC_CONFIG_DRIVEN
+        view.lowest_address = g_gc_lowest_address;
+        view.highest_address = g_gc_highest_address;
+        view.mark_stack_element_size = sizeof(mark);
+
+        RhpGCHeapMarkPhase(&view);
+#else // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS
         mark_steal();
         drain_mark_queue();
+#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS
         fire_mark_event (ETW::GC_ROOT_STEAL, current_promoted_bytes, last_promoted_bytes);
     }
 #endif //MH_SC_MARK

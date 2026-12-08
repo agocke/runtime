@@ -530,6 +530,9 @@
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.Memory.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.Memory.cs</Link>
     </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.MarkPhase.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.MarkPhase.cs</Link>
+    </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.PlanPhase.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.PlanPhase.cs</Link>
     </Compile>

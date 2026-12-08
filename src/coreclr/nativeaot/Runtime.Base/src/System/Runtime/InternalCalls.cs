@@ -102,6 +102,10 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern void RhpGCHeapYieldProcessor();
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapSleepForGcNoTransition")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern void RhpGCHeapSleepForGcNoTransition(uint milliseconds);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapYieldThread")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern void RhpGCHeapYieldThread();

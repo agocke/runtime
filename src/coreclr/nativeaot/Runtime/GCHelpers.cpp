@@ -1547,6 +1547,12 @@ extern "C" void F_CALL_CONV RhpGCHeapYieldThread()
     GCToOSInterface::YieldThread(0);
 }
 
+// Avoid the P/Invoke transition: its return would wait for the in-progress collection to finish.
+extern "C" void F_CALL_CONV RhpGCHeapSleepForGcNoTransition(uint32_t milliseconds)
+{
+    GCToOSInterface::Sleep(milliseconds);
+}
+
 static Object* GcAllocInternal(MethodTable* pEEType, uint32_t uFlags, uintptr_t numElements, Thread* pThread)
 {
     ASSERT(!pThread->IsDoNotTriggerGcSet());

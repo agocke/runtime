@@ -1809,6 +1809,11 @@ public:
     uint8_t* get_next_marked();
 
     void verify_empty();
+
+#if defined(FEATURE_NATIVEAOT) && defined(MARK_PHASE_PREFETCH)
+    uint8_t** mark_phase_slots() { return slot_table; }
+    size_t* mark_phase_current_slot_index() { return &curr_slot_index; }
+#endif //FEATURE_NATIVEAOT && MARK_PHASE_PREFETCH
 };
 
 float median_of_3 (float a, float b, float c);
