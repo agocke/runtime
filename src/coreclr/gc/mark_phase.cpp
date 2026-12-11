@@ -102,6 +102,7 @@ extern "C" void F_CALL_CONV RhpGCHeapMarkThroughCardsRange(
     size_t object_alignment,
     size_t card_size_in_bytes,
     size_t brick_size_in_bytes,
+    int update_bricks,
     uint8_t* lowest_address,
     short* brick_table,
     uint32_t* card_table,
@@ -109,6 +110,155 @@ extern "C" void F_CALL_CONV RhpGCHeapMarkThroughCardsRange(
     size_t end_card,
     int is_full_gc,
     card_mark_scan_result* result);
+#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS
+
+#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS)
+#ifdef SERVER_GC
+namespace SVR
+{
+#else // SERVER_GC
+namespace WKS
+{
+#endif // SERVER_GC
+
+void gc_heap::mark_through_cards_for_uoh_objects_nativeaot(
+    uint8_t*& object,
+    uint8_t* start_address,
+    uint8_t* limit,
+    size_t& card,
+    size_t end_card,
+    size_t& n_eph,
+    size_t& n_gen,
+    size_t& total_cards_cleared
+    CARD_MARKING_STEALING_ARG(gc_heap* hpt))
+{
+#if defined(MULTIPLE_HEAPS)
+    gc_heap* mark_heap = this;
+#ifdef FEATURE_CARD_MARKING_STEALING
+    mark_heap = hpt;
+#endif // FEATURE_CARD_MARKING_STEALING
+    int mark_heap_number = mark_heap->heap_number;
+#else // MULTIPLE_HEAPS
+    int mark_heap_number = 0;
+#endif // MULTIPLE_HEAPS
+
+#ifndef MULTIPLE_HEAPS
+    mark_phase_heap_view& heap_view = mark_phase_heaps[0];
+    heap_view.mark_stack_array = reinterpret_cast<uint8_t***>(&gc_heap::mark_stack_array);
+#ifdef MH_SC_MARK
+    heap_view.mark_stack_busy = &gc_heap::mark_stack_busy();
+#else // MH_SC_MARK
+    heap_view.mark_stack_busy = nullptr;
+#endif // MH_SC_MARK
+    heap_view.mark_stack_array_length = &gc_heap::mark_stack_array_length;
+    heap_view.numa_node = 0;
+    heap_view.gc_low = &gc_heap::gc_low;
+    heap_view.gc_high = &gc_heap::gc_high;
+    heap_view.min_overflow_address = &gc_heap::min_overflow_address;
+    heap_view.max_overflow_address = &gc_heap::max_overflow_address;
+    heap_view.mark_list_index = &gc_heap::mark_list_index;
+    heap_view.mark_list_end = &gc_heap::mark_list_end;
+#ifdef USE_REGIONS
+    heap_view.survived_per_region = &gc_heap::survived_per_region;
+#else // USE_REGIONS
+    heap_view.survived_per_region = nullptr;
+#endif // USE_REGIONS
+#if !defined(USE_REGIONS) || defined(_DEBUG)
+    heap_view.promoted_bytes = &g_promoted;
+#else // USE_REGIONS || !_DEBUG
+    heap_view.promoted_bytes = nullptr;
+#endif // !USE_REGIONS || _DEBUG
+    heap_view.mark_queue_slots = nullptr;
+    heap_view.mark_queue_current_slot_index = nullptr;
+    heap_view.ephemeral_low = &gc_heap::ephemeral_low;
+    heap_view.ephemeral_high = &gc_heap::ephemeral_high;
+    heap_view.marked_low = &gc_heap::slow;
+    heap_view.marked_high = &gc_heap::shigh;
+#endif // !MULTIPLE_HEAPS
+
+    mark_phase_view view{};
+    view.heaps = mark_phase_heaps;
+    view.heap_count = n_heaps;
+    view.current_heap_number = mark_heap_number;
+    view.snoop_level_count = 0;
+    view.partial_reference_count = num_partial_refs;
+    view.partial_size_threshold = partial_size_th;
+    view.condemned_generation = settings.condemned_generation;
+    view.max_generation = max_generation;
+#ifdef USE_REGIONS
+    view.uses_regions = 1;
+    view.region_generation_mask = gc_heap::RI_GEN_MASK;
+    view.region_generation_map = (uint8_t*)gc_heap::map_region_to_generation_skewed;
+#else // USE_REGIONS
+    view.uses_regions = 0;
+    view.region_generation_mask = 0;
+    view.region_generation_map = nullptr;
+    view.segment_mapping_table = seg_mapping_table;
+    view.heap_identity_keys = mark_phase_heap_identity_keys;
+    view.heap_identity_indexes = mark_phase_heap_identity_indexes;
+    view.heap_identity_lookup_capacity = MAX_SUPPORTED_HEAPS * 2;
+#endif // USE_REGIONS
+    view.segment_shift = gc_heap::min_segment_size_shr;
+    view.mark_queue_slot_count = 0;
+#ifdef GC_CONFIG_DRIVEN
+    view.gc_config_driven = 1;
+#else // GC_CONFIG_DRIVEN
+    view.gc_config_driven = 0;
+#endif // GC_CONFIG_DRIVEN
+    view.lowest_address = g_gc_lowest_address;
+    view.highest_address = g_gc_highest_address;
+    view.mark_stack_element_size = sizeof(mark);
+
+    uint8_t* generation_boundaries[total_generation_count]{};
+#ifndef USE_REGIONS
+    for (int generation_number = 0; generation_number <= max_generation; generation_number++)
+    {
+        generation_boundaries[generation_number] =
+            generation_allocation_start(generation_of(generation_number));
+    }
+#endif // !USE_REGIONS
+
+    card_mark_scan_result result{};
+#ifdef USE_REGIONS
+    uint8_t* next_boundary = nullptr;
+    uint8_t* nhigh = nullptr;
+#else // USE_REGIONS
+    uint8_t* next_boundary = ephemeral_low;
+    uint8_t* nhigh = ephemeral_high;
+#endif // USE_REGIONS
+    RhpGCHeapMarkThroughCardsRange(
+        &view,
+        mark_heap_number,
+        heap_number,
+        object,
+        start_address,
+        limit,
+        next_boundary,
+        nhigh,
+        ephemeral_low,
+        ephemeral_high,
+        generation_boundaries,
+        max_generation,
+        0,
+        AlignQword(1),
+        card_size,
+        brick_size,
+        0,
+        g_gc_lowest_address,
+        brick_table,
+        card_table,
+        card,
+        end_card,
+        settings.condemned_generation == max_generation,
+        &result);
+
+    object = result.last_object;
+    n_eph += result.cross_generation_references;
+    n_gen += result.condemned_references;
+    total_cards_cleared += result.cleared_cards;
+    card = end_card;
+}
+}
 #endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS
 
 #ifdef SERVER_GC
@@ -4105,6 +4255,7 @@ void gc_heap::mark_through_cards_for_segments (card_fn fn, BOOL relocating CARD_
                 Align(1),
                 card_size,
                 brick_size,
+                1,
                 lowest_address,
                 brick_table,
                 card_table,

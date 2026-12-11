@@ -3570,6 +3570,12 @@ private:
     PER_HEAP_METHOD void relocate_in_uoh_objects (int gen_num);
     PER_HEAP_METHOD void mark_through_cards_for_uoh_objects(card_fn fn, int oldest_gen_num, BOOL relocating
                                               CARD_MARKING_STEALING_ARG(gc_heap* hpt));
+#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS)
+    PER_HEAP_METHOD void mark_through_cards_for_uoh_objects_nativeaot(
+        uint8_t*& object, uint8_t* start_address, uint8_t* limit, size_t& card, size_t end_card,
+        size_t& n_eph, size_t& n_gen, size_t& total_cards_cleared
+        CARD_MARKING_STEALING_ARG(gc_heap* hpt));
+#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS
     PER_HEAP_METHOD void descr_generations (const char* msg);
 
     PER_HEAP_ISOLATED_METHOD void descr_generations_to_profiler (gen_walk_fn fn, void *context);

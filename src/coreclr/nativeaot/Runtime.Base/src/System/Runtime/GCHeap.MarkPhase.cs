@@ -114,6 +114,7 @@ namespace System.Runtime
             nuint objectAlignment,
             nuint cardSize,
             nuint brickSize,
+            int updateBricks,
             byte* lowestAddress,
             short* brickTable,
             uint* cardTable,
@@ -248,7 +249,10 @@ namespace System.Runtime
                     }
                 }
 
-                FixBrickToHighest(brickTable, lowestAddress, brickSize, objectAddress, nextObject);
+                if (updateBricks != 0)
+                {
+                    FixBrickToHighest(brickTable, lowestAddress, brickSize, objectAddress, nextObject);
+                }
                 if (nextObject > limit)
                 {
                     result->LastObject = objectAddress;

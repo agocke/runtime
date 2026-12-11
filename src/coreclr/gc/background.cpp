@@ -4401,6 +4401,30 @@ void gc_heap::mark_through_cards_for_uoh_objects (card_fn fn,
         }
 
         assert (card_set_p (card));
+#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS)
+        if ((card_address (end_card) == limit) &&
+            !relocating &&
+            (fn == &gc_heap::mark_object_simple)
+#ifdef BACKGROUND_GC
+            && !background_running_p()
+            && !consider_bgc_mark_p
+#endif //BACKGROUND_GC
+            )
+        {
+            mark_through_cards_for_uoh_objects_nativeaot(
+                o,
+                start_address,
+                limit,
+                card,
+                end_card,
+                n_eph,
+                n_gen,
+                total_cards_cleared
+                CARD_MARKING_STEALING_ARG(hpt));
+            cg_pointers_found = 0;
+            continue;
+        }
+#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS
         {
             dprintf(3,("card %zx: o: %zx, l: %zx[ ",
                        card, (size_t)o, (size_t)limit));
