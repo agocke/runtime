@@ -11,6 +11,8 @@ namespace System.Runtime
 {
     internal static partial class RuntimeExports
     {
+        private const int CardWordWidth = sizeof(uint) * 8;
+
         [StructLayout(LayoutKind.Sequential)]
         internal unsafe struct MarkPhaseHeapView
         {
@@ -28,6 +30,10 @@ namespace System.Runtime
             internal nuint* PromotedBytes;
             internal byte** MarkQueueSlots;
             internal nuint* MarkQueueCurrentSlotIndex;
+            internal byte** EphemeralLow;
+            internal byte** EphemeralHigh;
+            internal byte** MarkedLow;
+            internal byte** MarkedHigh;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -57,6 +63,17 @@ namespace System.Runtime
         }
 
         [StructLayout(LayoutKind.Sequential)]
+        internal unsafe struct CardMarkScanResult
+        {
+            internal byte* LastObject;
+            internal nuint CrossGenerationReferences;
+            internal nuint CondemnedReferences;
+            internal nuint ClearedCards;
+            internal byte* NextBoundary;
+            internal int CurrentGeneration;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         private unsafe struct MarkPhaseSegmentMappingView
         {
             internal byte* Boundary;
@@ -77,6 +94,177 @@ namespace System.Runtime
             MarkPhaseHeapView* heap = &view->Heaps[view->CurrentHeapNumber];
             MarkSteal(view, heap);
             DrainMarkQueue(view, heap);
+        }
+
+        [RuntimeExport("RhpGCHeapMarkThroughCardsRange")]
+        internal static unsafe void RhpGCHeapMarkThroughCardsRange(
+            MarkPhaseView* view,
+            int heapNumber,
+            int scanHeapNumber,
+            byte* firstObject,
+            byte* startAddress,
+            byte* limit,
+            byte* nextBoundary,
+            byte* nhigh,
+            byte* ephemeralLow,
+            byte* ephemeralHigh,
+            byte** generationBoundaries,
+            int currentGeneration,
+            int isEphemeralSegment,
+            nuint objectAlignment,
+            nuint cardSize,
+            nuint brickSize,
+            byte* lowestAddress,
+            short* brickTable,
+            uint* cardTable,
+            nuint firstCard,
+            nuint endCard,
+            int isFullGc,
+            CardMarkScanResult* result)
+        {
+            Debug.Assert(view is not null);
+            Debug.Assert((uint)heapNumber < (uint)view->HeapCount);
+            Debug.Assert(firstObject is not null);
+            Debug.Assert(startAddress is not null);
+            Debug.Assert(limit is not null);
+            Debug.Assert(generationBoundaries is not null || view->UsesRegions != 0);
+            Debug.Assert(result is not null);
+
+            result->LastObject = firstObject;
+            result->CrossGenerationReferences = 0;
+            result->CondemnedReferences = 0;
+            result->ClearedCards = 0;
+            result->NextBoundary = nextBoundary;
+            result->CurrentGeneration = currentGeneration;
+
+            MarkPhaseHeapView* heap = &view->Heaps[heapNumber];
+            nuint retainedCardCount = 0;
+            ClearCards(cardTable, firstCard, endCard);
+
+            byte* objectAddress = firstObject;
+            while (objectAddress < limit)
+            {
+                if (isEphemeralSegment != 0 && objectAddress >= nextBoundary)
+                {
+                    currentGeneration--;
+                    nextBoundary = generationBoundaries[currentGeneration - 1];
+                }
+
+                nuint objectSize = GetObjectSize(objectAddress);
+                byte* nextObject = (byte*)((nuint)objectAddress +
+                    ((objectSize + objectAlignment - 1) & ~(objectAlignment - 1)));
+
+                if (ContainsGCPointers(objectAddress))
+                {
+                    MethodTable* methodTable = GetMethodTable(objectAddress);
+                    GCDescSlotEnumerator slots = default;
+                    slots.Initialize(
+                        methodTable,
+                        objectAddress,
+                        objectSize,
+                        startAddress,
+                        useStartAddress: true,
+                        (byte*)((nuint)objectAddress + objectSize - (nuint)sizeof(nuint)));
+
+                    while (slots.MoveNext())
+                    {
+                        byte** slot = slots.Current;
+                        if ((byte*)slot >= limit)
+                        {
+                            break;
+                        }
+
+                        byte* referencedObject = *slot;
+                        if (referencedObject is null)
+                        {
+                            continue;
+                        }
+
+                        if (view->UsesRegions != 0)
+                        {
+                            if (referencedObject < ephemeralLow || referencedObject >= ephemeralHigh)
+                            {
+                                continue;
+                            }
+
+                            int referencedGeneration = GetRegionGeneration(view, referencedObject);
+                            if (referencedGeneration <= view->CondemnedGeneration)
+                            {
+                                result->CondemnedReferences++;
+                                MarkCardReference(view, heap, referencedObject, isFullGc == 0);
+                            }
+
+                            if (referencedGeneration < currentGeneration)
+                            {
+                                result->CrossGenerationReferences++;
+                                if (SetCard(cardTable, (nuint)slot / cardSize))
+                                {
+                                    retainedCardCount++;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            int ownerHeapNumber = -1;
+                            if (referencedObject >= view->LowestAddress && referencedObject < view->HighestAddress)
+                            {
+                                if (view->HeapCount == 1)
+                                {
+                                    ownerHeapNumber = IsInHeapRange(&view->Heaps[0], referencedObject) ? 0 : -1;
+                                }
+                                else
+                                {
+                                    ownerHeapNumber = FindHeapForObject(view, referencedObject);
+                                }
+                            }
+
+                            if (ownerHeapNumber >= 0 && IsInHeapRange(&view->Heaps[ownerHeapNumber], referencedObject))
+                            {
+                                result->CondemnedReferences++;
+                                MarkCardReference(view, heap, referencedObject, isFullGc == 0);
+                            }
+
+                            bool isCrossGenerationReference =
+                                (referencedObject >= nextBoundary && referencedObject < nhigh);
+                            if (!isCrossGenerationReference &&
+                                ownerHeapNumber >= 0 &&
+                                ownerHeapNumber != scanHeapNumber)
+                            {
+                                MarkPhaseHeapView* ownerHeap = &view->Heaps[ownerHeapNumber];
+                                isCrossGenerationReference =
+                                    referencedObject >= *ownerHeap->EphemeralLow &&
+                                    referencedObject < *ownerHeap->EphemeralHigh;
+                            }
+
+                            if (isCrossGenerationReference)
+                            {
+                                result->CrossGenerationReferences++;
+                                if (SetCard(cardTable, (nuint)slot / cardSize))
+                                {
+                                    retainedCardCount++;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                FixBrickToHighest(brickTable, lowestAddress, brickSize, objectAddress, nextObject);
+                if (nextObject > limit)
+                {
+                    result->LastObject = objectAddress;
+                    result->ClearedCards = endCard - firstCard - retainedCardCount;
+                    result->NextBoundary = nextBoundary;
+                    result->CurrentGeneration = currentGeneration;
+                    return;
+                }
+
+                objectAddress = nextObject;
+            }
+
+            result->LastObject = objectAddress;
+            result->ClearedCards = endCard - firstCard - retainedCardCount;
+            result->NextBoundary = nextBoundary;
+            result->CurrentGeneration = currentGeneration;
         }
 
         private static unsafe void MarkSteal(MarkPhaseView* view, MarkPhaseHeapView* currentHeap)
@@ -262,7 +450,8 @@ namespace System.Runtime
             MarkPhaseView* view,
             MarkPhaseHeapView* heap,
             byte* objectAddress,
-            byte* start)
+            byte* start,
+            bool updateMarkList = false)
         {
             byte** markStack = (byte**)*heap->MarkStackArray;
             byte** markStackTop = markStack;
@@ -316,6 +505,12 @@ namespace System.Runtime
                                 byte* newlyMarked = QueueMark(view, heap, *slots.Current);
                                 if (newlyMarked is not null)
                                 {
+                                    UpdateMarkBoundaries(heap, newlyMarked);
+                                    if (updateMarkList)
+                                    {
+                                        UpdateMarkList(view, heap, newlyMarked);
+                                    }
+
                                     AddToPromotedBytes(view, heap, newlyMarked, GetObjectSize(newlyMarked));
                                     if (ContainsGCPointers(newlyMarked))
                                     {
@@ -370,6 +565,12 @@ namespace System.Runtime
                                 byte* newlyMarked = QueueMark(view, heap, *slots.Current);
                                 if (newlyMarked is not null)
                                 {
+                                    UpdateMarkBoundaries(heap, newlyMarked);
+                                    if (updateMarkList)
+                                    {
+                                        UpdateMarkList(view, heap, newlyMarked);
+                                    }
+
                                     AddToPromotedBytes(view, heap, newlyMarked, GetObjectSize(newlyMarked));
                                     if (ContainsGCPointers(newlyMarked))
                                     {
@@ -437,7 +638,7 @@ namespace System.Runtime
         private static unsafe nuint GetObjectSize(byte* objectAddress)
         {
             MethodTable* methodTable = GetMethodTable(objectAddress);
-            nuint size = methodTable->BaseSize;
+            nuint size = methodTable->RawBaseSize;
             if (methodTable->HasComponentSize)
             {
                 uint componentCount = *(uint*)(objectAddress + sizeof(nuint));
@@ -523,6 +724,125 @@ namespace System.Runtime
         private static unsafe bool IsInHeapRange(MarkPhaseHeapView* heap, byte* objectAddress)
         {
             return objectAddress >= *heap->GcLow && objectAddress < *heap->GcHigh;
+        }
+
+        private static unsafe void MarkCardReference(
+            MarkPhaseView* view,
+            MarkPhaseHeapView* heap,
+            byte* objectAddress,
+            bool updateMarkList)
+        {
+            byte* newlyMarked = QueueMark(view, heap, objectAddress);
+            if (newlyMarked is null)
+            {
+                return;
+            }
+
+            UpdateMarkList(view, heap, newlyMarked);
+            UpdateMarkBoundaries(heap, newlyMarked);
+            nuint objectSize = GetObjectSize(newlyMarked);
+            AddToPromotedBytes(view, heap, newlyMarked, objectSize);
+            if (ContainsGCPointers(newlyMarked))
+            {
+                MarkObjectSimple1(view, heap, newlyMarked, newlyMarked, updateMarkList);
+            }
+        }
+
+        private static unsafe void UpdateMarkBoundaries(MarkPhaseHeapView* heap, byte* objectAddress)
+        {
+            if (heap->MarkedLow is not null && objectAddress < *heap->MarkedLow)
+            {
+                *heap->MarkedLow = objectAddress;
+            }
+
+            if (heap->MarkedHigh is not null && objectAddress > *heap->MarkedHigh)
+            {
+                *heap->MarkedHigh = objectAddress;
+            }
+        }
+
+        private static unsafe int GetRegionGeneration(MarkPhaseView* view, byte* objectAddress)
+        {
+            return view->RegionGenerationMap[(nuint)objectAddress >> view->SegmentShift] & view->RegionGenerationMask;
+        }
+
+        private static unsafe bool SetCard(uint* cardTable, nuint card)
+        {
+            uint mask = 1u << (int)(card % CardWordWidth);
+            ref uint word = ref cardTable[card / CardWordWidth];
+            bool wasClear = (word & mask) == 0;
+            word |= mask;
+            return wasClear;
+        }
+
+        private static unsafe void ClearCards(uint* cardTable, nuint startCard, nuint endCard)
+        {
+            if (startCard >= endCard)
+            {
+                return;
+            }
+
+            nuint startWord = startCard / CardWordWidth;
+            nuint endWord = endCard / CardWordWidth;
+            int startBit = (int)(startCard % CardWordWidth);
+            int endBit = (int)(endCard % CardWordWidth);
+
+            if (startWord == endWord)
+            {
+                uint startMask = (1u << startBit) - 1;
+                uint endMask = ~((1u << endBit) - 1);
+                cardTable[startWord] &= startMask | endMask;
+                return;
+            }
+
+            cardTable[startWord] &= (1u << startBit) - 1;
+            for (nuint word = startWord + 1; word < endWord; word++)
+            {
+                cardTable[word] = 0;
+            }
+
+            if (endBit != 0)
+            {
+                cardTable[endWord] &= ~((1u << endBit) - 1);
+            }
+        }
+
+        private static unsafe void FixBrickToHighest(
+            short* brickTable,
+            byte* lowestAddress,
+            nuint brickSize,
+            byte* objectAddress,
+            byte* nextObject)
+        {
+            if ((nuint)objectAddress / brickSize == (nuint)nextObject / brickSize)
+            {
+                return;
+            }
+
+            nuint currentBrick = ((nuint)objectAddress - (nuint)lowestAddress) / brickSize;
+            if (brickTable[currentBrick] >= 0)
+            {
+                return;
+            }
+
+            nuint nextBrick = ((nuint)nextObject - (nuint)lowestAddress) / brickSize;
+            nint offset = (nint)((nuint)objectAddress - ((nuint)lowestAddress + currentBrick * brickSize));
+            SetBrick(brickTable, currentBrick, offset);
+
+            for (nuint brick = currentBrick + 1; brick < nextBrick; brick++)
+            {
+                SetBrick(brickTable, brick, (nint)currentBrick - (nint)brick);
+            }
+        }
+
+        private static unsafe void SetBrick(short* brickTable, nuint brick, nint value)
+        {
+            if (value < -32767)
+            {
+                value = -32767;
+            }
+
+            brickTable[brick] = value >= 0 ? (short)(value + 1) : (short)value;
         }
 
         private static unsafe int FindHeapForObject(MarkPhaseView* view, byte* objectAddress)
