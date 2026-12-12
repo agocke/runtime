@@ -59,6 +59,7 @@
     <Compile Include="$(RepoRoot)src\tasks\Common\InvocationCache\InvocationOutputs.cs" Link="InvocationCache\InvocationOutputs.cs" />
     <Compile Include="$(RepoRoot)src\tasks\Common\InvocationCache\InvocationDescription.cs" Link="InvocationCache\InvocationDescription.cs" />
     <Compile Include="$(RepoRoot)src\tasks\Common\InvocationCache\InvocationInputs.cs" Link="InvocationCache\InvocationInputs.cs" />
+    <Compile Include="$(RepoRoot)src\tasks\Common\TaskSandbox\TaskPaths.cs" Link="TaskSandbox\TaskPaths.cs" />
     <InternalsVisibleTo Include="ILLink.Tasks.Tests" />
 
     <ProjectReference Include="..\ILLink.CodeFix\ILLink.CodeFixProvider.csproj" ReferenceOutputAssembly="false" PackAsAnalyzer="true" />
@@ -71,6 +72,16 @@
     <PackageDownloadAndReference Include="Microsoft.Build.Utilities.Core" Version="$(MicrosoftBuildUtilitiesCoreVersion)" Folder="ref/net472" Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net472'))" />
     <PackageDownloadAndReference Include="Microsoft.Build.Utilities.Core" Version="$(MicrosoftBuildUtilitiesCoreVersion)" Folder="ref/net8.0" Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))" />
     <PackageReference Include="System.Reflection.Metadata" Version="$(SystemReflectionMetadataToolsetVersion)" Condition="'$(TargetFrameworkIdentifier)' == '.NETFramework'" />
+  </ItemGroup>
+
+  <!-- The experimental task sandbox (eng/TaskSandbox.targets) needs the tasks' I/O contracts. Other builds, including
+       official ones, compile them out, leaving TaskPaths as an identity mapping. -->
+  <PropertyGroup Condition="'$(EnableExperimentalTaskSandbox)' == 'true'">
+    <DefineConstants>$(DefineConstants);TASK_SANDBOX</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(EnableExperimentalTaskSandbox)' == 'true'">
+    <Compile Include="$(RepoRoot)src\tasks\Common\TaskSandbox\MSBuildDeclaredIOTaskAttribute.cs" Link="TaskSandbox\MSBuildDeclaredIOTaskAttribute.cs" />
   </ItemGroup>
 
   <Import Project="$(RepositoryEngineeringDir)PackageDownloadAndReference.targets" />

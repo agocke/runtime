@@ -1,0 +1,49 @@
+<Project>
+
+  <!--
+    Experimental: validates the I/O contracts of runtime tasks marked with [MSBuildDeclaredIOTask] (opt-in, Linux only):
+
+      ./build.sh ... -mt false /p:EnableExperimentalTaskSandbox=true
+
+    MSBuild's multithreaded mode (-mt, on by default) rejects custom task factories, so the sandbox needs
+    a build without it.
+
+    Each listed task runs every invocation in its own host process under Landlock, and the tools it starts
+    inherit the restrictions. The task may read only its DeclaredInputs, the execution image (runtime,
+    MSBuild and task assemblies) and system files. Its writes are staged privately; after it succeeds they
+    must be exactly its DeclaredOutputs, which are then published. Pure tasks may read and write no files.
+    Violations fail the build.
+
+    A task listed here must be marked in source. Its call sites must declare DeclaredInputs and
+    DeclaredOutputs, and it must map the files and output directories it writes through TaskPaths
+    (src/tasks/Common/TaskSandbox). The marks, the Declared* parameters and the call sites that pass them
+    exist only in builds with this property, so official builds and shipped task assemblies don't change.
+  -->
+
+  <UsingTask TaskName="CombineLinkerXmlFiles"
+             AssemblyFile="$(TaskSandboxAssemblyPath)"
+             TaskFactory="TaskSandboxFactory"
+             Override="true"
+             Condition="'$(EnableExperimentalTaskSandbox)' == 'true' and '$(ILLinkTasksAssembly)' != ''">
+    <Task Evaluate="true">$(ILLinkTasksAssembly)</Task>
+  </UsingTask>
+
+  <UsingTask TaskName="CreateRuntimeRootILLinkDescriptorFile"
+             AssemblyFile="$(TaskSandboxAssemblyPath)"
+             TaskFactory="TaskSandboxFactory"
+             Override="true"
+             Condition="'$(EnableExperimentalTaskSandbox)' == 'true' and '$(ILLinkTasksAssembly)' != ''">
+    <Task Evaluate="true">$(ILLinkTasksAssembly)</Task>
+  </UsingTask>
+
+  <!-- Only where ILLinkTrimAssembly (eng/illink.targets) declares the call. The SDK's _RunILLink, which projects
+       that publish trimmed with live ILLink also run, cannot declare its I/O. -->
+  <UsingTask TaskName="ILLink"
+             AssemblyFile="$(TaskSandboxAssemblyPath)"
+             TaskFactory="TaskSandboxFactory"
+             Override="true"
+             Condition="'$(EnableExperimentalTaskSandbox)' == 'true' and '$(ILLinkTasksAssembly)' != '' and '$(ILLinkTrimAssembly)' == 'true'">
+    <Task Evaluate="true">$(ILLinkTasksAssembly)</Task>
+  </UsingTask>
+
+</Project>

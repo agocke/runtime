@@ -11,10 +11,14 @@ using System.Reflection.PortableExecutable;
 using System.Text;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
+using Microsoft.DotNet.TaskSandbox;
 using Microsoft.NET.Build.Tasks;
 
 namespace ILLink.Tasks
 {
+#if TASK_SANDBOX
+    [MSBuildDeclaredIOTask(SandboxVersion = 1)]
+#endif
     public class ILLink : ToolTask
     {
         private static readonly InvocationCacheConfiguration s_cacheConfiguration =
@@ -241,6 +245,19 @@ namespace ILLink.Tasks
         /// </summary>
         public ITaskItem[] KeepMetadata { get; set; }
 
+#if TASK_SANDBOX
+        /// <summary>
+        ///   The files the tool reads, including every assembly, reference and root descriptor passed to it and the
+        ///   symbols beside them that it loads; validated by the task sandbox.
+        /// </summary>
+        public ITaskItem[] DeclaredInputs { get; set; }
+
+        /// <summary>
+        ///   The files the tool writes into <see cref="OutputDirectory"/>; validated by the task sandbox.
+        /// </summary>
+        public ITaskItem[] DeclaredOutputs { get; set; }
+#endif
+
         private const string DotNetHostPathEnvironmentName = "DOTNET_HOST_PATH";
 
         private string _dotnetPath;
@@ -278,7 +295,7 @@ namespace ILLink.Tasks
         {
             try
             {
-                string outputDirectory = Path.GetFullPath(OutputDirectory.ItemSpec);
+                string outputDirectory = TaskPaths.GetExecutionDirectory(Path.GetFullPath(OutputDirectory.ItemSpec));
                 if (Directory.Exists(outputDirectory))
                     Directory.Delete(outputDirectory, recursive: true);
                 Directory.CreateDirectory(outputDirectory);
@@ -528,7 +545,7 @@ namespace ILLink.Tasks
             if (RootDescriptorFiles != null)
             {
                 foreach (var rootFile in RootDescriptorFiles)
-                    args.Append("-x ").AppendLine(Quote(rootFile.ItemSpec));
+                    args.Append("-x ").AppendLine(Quote(TaskPaths.GetInputPath(rootFile.ItemSpec)));
             }
 
             foreach (var assemblyItem in RootAssemblyNames)
@@ -582,7 +599,9 @@ namespace ILLink.Tasks
                 if (!assemblyNames.Add(assemblyName))
                     continue;
 
-                args.Append("-reference ").AppendLine(Quote(assemblyPath));
+                // ILLink also probes files and directories next to an assembly (symbols, satellite assemblies),
+                // so it receives the mapped path, whose directory holds only declared files.
+                args.Append("-reference ").AppendLine(Quote(TaskPaths.GetInputPath(assemblyPath)));
 
                 string assemblyTrimMode = assembly.GetMetadata("TrimMode");
                 string isTrimmable = assembly.GetMetadata("IsTrimmable");
@@ -645,7 +664,7 @@ namespace ILLink.Tasks
                     if (assemblyNames.Contains(assemblyName))
                         continue;
 
-                    args.Append("-reference ").AppendLine(Quote(assemblyPath));
+                    args.Append("-reference ").AppendLine(Quote(TaskPaths.GetInputPath(assemblyPath)));
 
                     // Treat reference assemblies as "skip". Ideally we
                     // would not even look at the IL, but only use them to
@@ -764,7 +783,7 @@ namespace ILLink.Tasks
 
             // Keep the tool's output directory consistent with the directory owned by the task.
             if (OutputDirectory is not null)
-                args.Append("-out ").AppendLine(Quote(OutputDirectory.ItemSpec));
+                args.Append("-out ").AppendLine(Quote(TaskPaths.GetExecutionDirectory(OutputDirectory.ItemSpec)));
 
             return args.ToString();
         }

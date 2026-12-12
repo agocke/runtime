@@ -5,12 +5,16 @@ using System.Xml;
 using System.Xml.Linq;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
+using Microsoft.DotNet.TaskSandbox;
 
 namespace ILLink.Tasks
 {
     /// <summary>
     /// Combines multiple ILLink xml files into a single xml file.
     /// </summary>
+#if TASK_SANDBOX
+    [MSBuildDeclaredIOTask(SandboxVersion = 1)]
+#endif
     public class CombineLinkerXmlFiles : Task
     {
         /// <summary>
@@ -25,12 +29,24 @@ namespace ILLink.Tasks
         [Required]
         public string CombinedLinkerXmlFile { get; set; }
 
+#if TASK_SANDBOX
+        /// <summary>
+        /// The files the task reads; validated by the task sandbox.
+        /// </summary>
+        public ITaskItem[] DeclaredInputs { get; set; }
+
+        /// <summary>
+        /// The files the task writes; validated by the task sandbox.
+        /// </summary>
+        public ITaskItem[] DeclaredOutputs { get; set; }
+#endif
+
         public override bool Execute()
         {
             var combined = new XElement("linker");
             foreach (var linkerXmlFile in LinkerXmlFiles)
             {
-                XDocument subFile = XDocument.Load(linkerXmlFile.ItemSpec);
+                XDocument subFile = XDocument.Load(TaskPaths.GetInputPath(linkerXmlFile.ItemSpec));
 
                 foreach (var element in subFile.Root.Elements())
                 {
@@ -46,7 +62,7 @@ namespace ILLink.Tasks
                 OmitXmlDeclaration = true
             };
 
-            using (XmlWriter xw = XmlWriter.Create(CombinedLinkerXmlFile, xws))
+            using (XmlWriter xw = XmlWriter.Create(TaskPaths.GetOutputPath(CombinedLinkerXmlFile), xws))
             {
                 xdoc.Save(xw);
             }

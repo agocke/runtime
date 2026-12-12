@@ -8,9 +8,13 @@ using System.Linq;
 using System.Xml;
 using Microsoft.Build.Framework; // ITaskItem
 using Microsoft.Build.Utilities; // Task
+using Microsoft.DotNet.TaskSandbox;
 
 namespace ILLink.Tasks
 {
+#if TASK_SANDBOX
+    [MSBuildDeclaredIOTask(SandboxVersion = 1)]
+#endif
     public class CreateRuntimeRootILLinkDescriptorFile : Task
     {
         /// <summary>
@@ -50,6 +54,18 @@ namespace ILLink.Tasks
         /// </summary>
         [Required]
         public ITaskItem RuntimeRootDescriptorFilePath { get; set; }
+
+#if TASK_SANDBOX
+        /// <summary>
+        ///   The files the task reads; validated by the task sandbox.
+        /// </summary>
+        public ITaskItem[] DeclaredInputs { get; set; }
+
+        /// <summary>
+        ///   The files the task writes; validated by the task sandbox.
+        /// </summary>
+        public ITaskItem[] DeclaredOutputs { get; set; }
+#endif
 
         sealed class ClassMembers
         {
@@ -151,7 +167,7 @@ namespace ILLink.Tasks
 
         void ProcessNamespaces(string namespaceFile)
         {
-            string[] namespaces = File.ReadAllLines(namespaceFile);
+            string[] namespaces = File.ReadAllLines(TaskPaths.GetInputPath(namespaceFile));
 
             // Process definitions of the form
             // #define g_SystemNS          "System"
@@ -184,7 +200,7 @@ namespace ILLink.Tasks
 
         void ProcessMscorlib(string typeFile)
         {
-            string[] types = File.ReadAllLines(typeFile);
+            string[] types = File.ReadAllLines(TaskPaths.GetInputPath(typeFile));
             DefineTracker defineTracker = new DefineTracker(defineConstants, Log, typeFile);
             string classId;
             FeatureSwitchMembers? currentFeatureSwitch = null;
@@ -290,7 +306,7 @@ namespace ILLink.Tasks
 
         public void ProcessCoreTypes(string corTypeFile)
         {
-            string[] corTypes = File.ReadAllLines(corTypeFile);
+            string[] corTypes = File.ReadAllLines(TaskPaths.GetInputPath(corTypeFile));
             DefineTracker defineTracker = new DefineTracker(defineConstants, Log, corTypeFile);
 
             foreach (string def in corTypes)
@@ -313,7 +329,7 @@ namespace ILLink.Tasks
 
         public void ProcessExceptionTypes(string excTypeFile)
         {
-            string[] excTypes = File.ReadAllLines(excTypeFile);
+            string[] excTypes = File.ReadAllLines(TaskPaths.GetInputPath(excTypeFile));
             DefineTracker defineTracker = new DefineTracker(defineConstants, Log, excTypeFile);
 
             foreach (string def in excTypes)
@@ -338,7 +354,7 @@ namespace ILLink.Tasks
         void OutputXml(string iLLinkTrimXmlFilePath, string outputFileName)
         {
             XmlDocument doc = new XmlDocument();
-            using (var sr = new StreamReader(iLLinkTrimXmlFilePath))
+            using (var sr = new StreamReader(TaskPaths.GetInputPath(iLLinkTrimXmlFilePath)))
             {
                 using XmlReader reader = XmlReader.Create(sr, new XmlReaderSettings() { XmlResolver = null });
                 doc.Load(reader);
@@ -385,7 +401,7 @@ namespace ILLink.Tasks
             {
                 AddXmlTypeNode(doc, assemblyNode, type.Key, type.Value);
             }
-            doc.Save(outputFileName);
+            doc.Save(TaskPaths.GetOutputPath(outputFileName));
         }
 
         static void AddXmlTypeNode(XmlDocument doc, XmlNode assemblyNode, string typeName, ClassMembers members)

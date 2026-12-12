@@ -112,7 +112,13 @@
     </PropertyGroup>
 
     <CombineLinkerXmlFiles LinkerXmlFiles="@(ILLinkDescriptorsXmls)"
-                           CombinedLinkerXmlFile="$(ILLinkDescriptorsXml)" />
+                           CombinedLinkerXmlFile="$(ILLinkDescriptorsXml)"
+                           Condition="'$(EnableExperimentalTaskSandbox)' != 'true'" />
+    <CombineLinkerXmlFiles LinkerXmlFiles="@(ILLinkDescriptorsXmls)"
+                           CombinedLinkerXmlFile="$(ILLinkDescriptorsXml)"
+                           DeclaredInputs="@(ILLinkDescriptorsXmls)"
+                           DeclaredOutputs="$(ILLinkDescriptorsXml)"
+                           Condition="'$(EnableExperimentalTaskSandbox)' == 'true'" />
 
     <ItemGroup>
       <FileWrites Include="$(ILLinkDescriptorsXml)" />
@@ -152,7 +158,13 @@
     </PropertyGroup>
 
     <CombineLinkerXmlFiles LinkerXmlFiles="@(ILLinkSubstitutionsXmls)"
-                           CombinedLinkerXmlFile="$(ILLinkSubstitutionsXml)" />
+                           CombinedLinkerXmlFile="$(ILLinkSubstitutionsXml)"
+                           Condition="'$(EnableExperimentalTaskSandbox)' != 'true'" />
+    <CombineLinkerXmlFiles LinkerXmlFiles="@(ILLinkSubstitutionsXmls)"
+                           CombinedLinkerXmlFile="$(ILLinkSubstitutionsXml)"
+                           DeclaredInputs="@(ILLinkSubstitutionsXmls)"
+                           DeclaredOutputs="$(ILLinkSubstitutionsXml)"
+                           Condition="'$(EnableExperimentalTaskSandbox)' == 'true'" />
 
     <ItemGroup>
       <FileWrites Include="$(ILLinkSubstitutionsXml)" />
@@ -168,7 +180,13 @@
     </PropertyGroup>
 
     <CombineLinkerXmlFiles LinkerXmlFiles="@(ILLinkLinkAttributesXmls)"
-                           CombinedLinkerXmlFile="$(ILLinkLinkAttributesXml)" />
+                           CombinedLinkerXmlFile="$(ILLinkLinkAttributesXml)"
+                           Condition="'$(EnableExperimentalTaskSandbox)' != 'true'" />
+    <CombineLinkerXmlFiles LinkerXmlFiles="@(ILLinkLinkAttributesXmls)"
+                           CombinedLinkerXmlFile="$(ILLinkLinkAttributesXml)"
+                           DeclaredInputs="@(ILLinkLinkAttributesXmls)"
+                           DeclaredOutputs="$(ILLinkLinkAttributesXml)"
+                           Condition="'$(EnableExperimentalTaskSandbox)' == 'true'" />
 
     <ItemGroup>
       <FileWrites Include="$(ILLinkLinkAttributesXml)" />
@@ -212,6 +230,12 @@
       <LinkerNoWarn>$(LinkerNoWarn);IL2008;IL2009;IL2121;IL2025;IL2035</LinkerNoWarn>
     </PropertyGroup>
 
+    <!-- Experimental task sandbox: decided before the PDB moves below, to select the declared symbol input and output.
+         The sandbox writes the trimmed PDB into a private staging directory, so it always preserves the compiler's PDB path. -->
+    <PropertyGroup Condition="'$(EnableExperimentalTaskSandbox)' == 'true'">
+      <_ILLinkRewriteSymbols Condition="'$(ILLinkRewritePDBs)' == 'true' and Exists('$(ILLinkTrimAssemblySymbols)')">true</_ILLinkRewriteSymbols>
+    </PropertyGroup>
+
     <!-- Preserve argument ordering and overrides for callers supplying custom linker arguments. -->
     <PropertyGroup Condition="'$(_ILLinkHasCustomArgs)' == 'true'">
       <!-- default action for assemblies with IsTrimmable attribute -->
@@ -221,7 +245,7 @@
       <!-- trim the target assembly -->
       <ILLinkArgs>$(ILLinkArgs) --action link $(TargetName)</ILLinkArgs>
       <ILLinkArgs Condition="'$(ILLinkRewritePDBs)' == 'true' and Exists('$(ILLinkTrimAssemblySymbols)')">$(ILLinkArgs) -b true</ILLinkArgs>
-      <ILLinkArgs Condition="'$(ILLinkRewritePDBs)' == 'true' and Exists('$(ILLinkTrimAssemblySymbols)') and '$(DeterministicSourcePaths)' == 'true'">$(ILLinkArgs) --preserve-symbol-paths</ILLinkArgs>
+      <ILLinkArgs Condition="'$(ILLinkRewritePDBs)' == 'true' and Exists('$(ILLinkTrimAssemblySymbols)') and ('$(DeterministicSourcePaths)' == 'true' or '$(EnableExperimentalTaskSandbox)' == 'true')">$(ILLinkArgs) --preserve-symbol-paths</ILLinkArgs>
       <!-- pass the non-embedded descriptors xml file on the command line -->
       <ILLinkArgs Condition="'@(ILLinkDescriptorsLibraryBuildXml)' != ''">$(ILLinkArgs) -x "@(ILLinkDescriptorsLibraryBuildXml->'%(FullPath)', '" -x "')"</ILLinkArgs>
       <ILLinkArgs Condition="'$(ILLinkSubstitutionsLibraryBuildXml)' != ''">$(ILLinkArgs) --substitutions "$(ILLinkSubstitutionsLibraryBuildXml)"</ILLinkArgs>
@@ -236,7 +260,7 @@
       <_ILLinkNoWarn>$(LinkerNoWarn)</_ILLinkNoWarn>
       <_ILLinkRemoveSymbols>true</_ILLinkRemoveSymbols>
       <_ILLinkRemoveSymbols Condition="'$(ILLinkRewritePDBs)' == 'true' and Exists('$(ILLinkTrimAssemblySymbols)')">false</_ILLinkRemoveSymbols>
-      <_ILLinkPreserveSymbolPaths Condition="'$(_ILLinkRemoveSymbols)' == 'false' and '$(DeterministicSourcePaths)' == 'true'">true</_ILLinkPreserveSymbolPaths>
+      <_ILLinkPreserveSymbolPaths Condition="'$(_ILLinkRemoveSymbols)' == 'false' and ('$(DeterministicSourcePaths)' == 'true' or '$(EnableExperimentalTaskSandbox)' == 'true')">true</_ILLinkPreserveSymbolPaths>
       <_ILLinkIPConstProp Condition="'$(ILLinkDisableIPConstProp)' == 'true'">false</_ILLinkIPConstProp>
       <ILLinkArgs Condition="'$(ILLinkSubstitutionsLibraryBuildXml)' != ''">$(ILLinkArgs) --substitutions "$(ILLinkSubstitutionsLibraryBuildXml)"</ILLinkArgs>
       <ILLinkArgs Condition="'@(ILLinkSuppressionsLibraryBuildXml)' != ''">$(ILLinkArgs) --link-attributes "@(ILLinkSuppressionsLibraryBuildXml->'%(FullPath)', '" --link-attributes "')"</ILLinkArgs>
@@ -283,7 +307,7 @@
       </ILLinkTrimInputAssembly>
     </ItemGroup>
 
-    <PropertyGroup>
+    <PropertyGroup Condition="'$(EnableExperimentalTaskSandbox)' != 'true'">
       <ILLinkArgs Condition="@(_DependencyDirectories->Count()) > 0">$(ILLinkArgs) -d @(_DependencyDirectories->'"%(Identity)"', ' -d ')</ILLinkArgs>
     </PropertyGroup>
 
@@ -299,9 +323,45 @@
             OutputDirectory="$(ILLinkTrimOutputPath)"
             ExtraArgs="$(ILLinkArgs)"
             ToolExe="$(_DotNetHostFileName)"
-            ToolPath="$(_DotNetHostDirectory)" />
+            ToolPath="$(_DotNetHostDirectory)"
+            Condition="'$(EnableExperimentalTaskSandbox)' != 'true'" />
 
-    <ItemGroup>
+    <!-- Experimental task sandbox: ILLink reads exactly its declared inputs, so references are passed explicitly instead
+         of searching their directories (project references stay first, since ILLink resolves a name to the first match).
+         ILLink also reads the symbols beside each reference when they exist, so those are declared as well. -->
+    <ItemGroup Condition="'$(EnableExperimentalTaskSandbox)' == 'true'">
+      <_ILLinkReferenceAssembly Include="@(ReferencePathWithRefAssemblies)"
+                                Condition="'%(ReferencePathWithRefAssemblies.ReferenceSourceTarget)' == 'ProjectReference'" />
+      <_ILLinkReferenceAssembly Include="@(ReferencePathWithRefAssemblies)"
+                                Condition="'%(ReferencePathWithRefAssemblies.ReferenceSourceTarget)' != 'ProjectReference'" />
+      <_ILLinkReferenceSymbolsCandidate Include="@(_ILLinkReferenceAssembly->'%(RootDir)%(Directory)%(Filename).pdb')" />
+      <_ILLinkReferenceSymbols Include="@(_ILLinkReferenceSymbolsCandidate)" Condition="Exists('%(Identity)')" />
+
+      <_ILLinkDeclaredInput Include="@(_ILLinkAssemblyToTrim);@(_ILLinkReferenceAssembly);@(_ILLinkReferenceSymbols);@(ILLinkDescriptorsLibraryBuildXml);$(ILLinkSubstitutionsLibraryBuildXml);@(ILLinkSuppressionsLibraryBuildXml)" />
+      <_ILLinkDeclaredInput Include="$(ILLinkTrimInputSymbols)" Condition="'$(_ILLinkRewriteSymbols)' == 'true'" />
+      <_ILLinkTrimOutput Include="$(ILLinkTrimOutputPath)$(TargetName)$(TargetExt)" />
+      <_ILLinkTrimOutput Include="$(ILLinkTrimOutputPath)$(TargetName).pdb" Condition="'$(_ILLinkRewriteSymbols)' == 'true'" />
+    </ItemGroup>
+
+    <ILLink AssemblyPaths="@(_ILLinkAssemblyToTrim)"
+            ReferenceAssemblyPaths="@(_ILLinkReferenceAssembly)"
+            RootAssemblyNames="@(ILLinkTrimInputAssembly)"
+            RootDescriptorFiles="@(_ILLinkRootDescriptors)"
+            TrimMode="$(_ILLinkTrimMode)"
+            DefaultAction="$(_ILLinkDefaultAction)"
+            NoWarn="$(_ILLinkNoWarn)"
+            RemoveSymbols="$(_ILLinkRemoveSymbols)"
+            PreserveSymbolPaths="$(_ILLinkPreserveSymbolPaths)"
+            IPConstProp="$(_ILLinkIPConstProp)"
+            OutputDirectory="$(ILLinkTrimOutputPath)"
+            ExtraArgs="$(ILLinkArgs)"
+            ToolExe="$(_DotNetHostFileName)"
+            ToolPath="$(_DotNetHostDirectory)"
+            DeclaredInputs="@(_ILLinkDeclaredInput)"
+            DeclaredOutputs="@(_ILLinkTrimOutput)"
+            Condition="'$(EnableExperimentalTaskSandbox)' == 'true'" />
+
+    <ItemGroup Condition="'$(EnableExperimentalTaskSandbox)' != 'true'">
       <_ILLinkTrimOutput Include="$(ILLinkTrimOutputPath)**/*" />
     </ItemGroup>
 

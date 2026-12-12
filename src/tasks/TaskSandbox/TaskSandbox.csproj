@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Runs runtime tasks marked with MSBuildDeclaredIOTask out of process under Landlock.
+       One assembly holds the task factory (loaded by MSBuild) and the host it launches. -->
+  <PropertyGroup>
+    <TargetFramework>$(NetCoreAppToolCurrent)</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsShipping>false</IsShipping>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <OutputPath>$(OutputPath)net\</OutputPath>
+    <IntermediateOutputPath>$(IntermediateOutputPath)net\</IntermediateOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="TaskSandbox.Tests" />
+  </ItemGroup>
+
+</Project>

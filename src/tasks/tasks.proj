@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="**\*.csproj" />
+    <ProjectReference Remove="TaskSandbox.Tests\TaskSandbox.Tests.csproj" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetsMobile)' != 'true'">

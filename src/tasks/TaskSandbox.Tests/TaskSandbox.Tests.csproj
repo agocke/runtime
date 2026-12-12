@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>$(NetCoreAppToolCurrent)</TargetFramework>
+    <!-- Program.Main in FixtureTasks.cs is the child tool that the ToolTask fixture runs. -->
+    <GenerateProgramFile>false</GenerateProgramFile>
+    <!-- The fixture tasks use the sandbox's TaskPaths mapping. -->
+    <DefineConstants>$(DefineConstants);TASK_SANDBOX</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="$(RepoRoot)src\tasks\Common\TaskSandbox\*.cs" LinkBase="Common" />
+    <!-- src/tasks references MSBuild for compilation only; the tests also run tasks, so they need the implementations. -->
+    <PackageReference Include="Microsoft.Build.Framework" Version="$(MicrosoftBuildFrameworkVersion)" ExcludeAssets="compile" />
+    <PackageReference Include="Microsoft.Build.Utilities.Core" Version="$(MicrosoftBuildUtilitiesCoreVersion)" ExcludeAssets="compile" />
+    <PackageReference Include="Microsoft.DotNet.XUnitExtensions" Version="$(MicrosoftDotNetXUnitExtensionsVersion)" />
+    <ProjectReference Include="..\TaskSandbox\TaskSandbox.csproj" />
+  </ItemGroup>
+
+</Project>
