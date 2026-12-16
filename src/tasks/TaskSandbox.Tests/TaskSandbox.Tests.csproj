@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>$(NetCoreAppToolCurrent)</TargetFramework>
+    <!-- Program.Main in FixtureTasks.cs is the tool that DeclaredExec runs. -->
+    <GenerateProgramFile>false</GenerateProgramFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- src/tasks references MSBuild for compilation only; the tests also run tasks, so they need the implementations. -->
+    <PackageReference Include="Microsoft.Build.Framework" Version="$(MicrosoftBuildFrameworkVersion)" ExcludeAssets="compile" />
+    <PackageReference Include="Microsoft.Build.Utilities.Core" Version="$(MicrosoftBuildUtilitiesCoreVersion)" ExcludeAssets="compile" />
+    <PackageReference Include="Microsoft.DotNet.XUnitExtensions" Version="$(MicrosoftDotNetXUnitExtensionsVersion)" />
+    <ProjectReference Include="..\SandboxedTasks\SandboxedTasks.csproj" />
+    <ProjectReference Include="..\TaskSandbox\TaskSandbox.csproj" />
+  </ItemGroup>
+
+</Project>

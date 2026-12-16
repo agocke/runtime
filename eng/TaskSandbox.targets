@@ -1,0 +1,24 @@
+<Project>
+
+  <!--
+    Experimental: run external tools with declared file I/O (opt-in, Linux only):
+
+      ./build.sh ... /p:EnableExperimentalTaskSandbox=true
+
+    The targets choose when to use DeclaredExec. The SDK's ILLink task is not overridden.
+    See src/tasks/README.md.
+  -->
+
+  <PropertyGroup Condition="'$(EnableExperimentalTaskSandbox)' == 'true'">
+    <SandboxedTasksAssemblyPath>$([MSBuild]::NormalizePath('$(ArtifactsBinDir)', 'SandboxedTasks', '$(TasksConfiguration)', 'net', 'SandboxedTasks.dll'))</SandboxedTasksAssemblyPath>
+    <TaskSandboxAssemblyPath>$([MSBuild]::NormalizePath('$(ArtifactsBinDir)', 'TaskSandbox', '$(TasksConfiguration)', 'net', 'TaskSandbox.dll'))</TaskSandboxAssemblyPath>
+  </PropertyGroup>
+
+  <UsingTask TaskName="PlanILLink"
+             AssemblyFile="$(SandboxedTasksAssemblyPath)"
+             Condition="'$(EnableExperimentalTaskSandbox)' == 'true'" />
+  <UsingTask TaskName="DeclaredExec"
+             AssemblyFile="$(TaskSandboxAssemblyPath)"
+             Condition="'$(EnableExperimentalTaskSandbox)' == 'true'" />
+
+</Project>

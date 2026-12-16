@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- DeclaredExec and its sandbox launcher (see src/tasks/README.md). -->
+  <PropertyGroup>
+    <TargetFramework>$(NetCoreAppToolCurrent)</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- MSBuild loads task assemblies from their files, and the launcher runs from beside them, so they are never single-file. -->
+    <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
+    <IsShipping>false</IsShipping>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <OutputPath>$(OutputPath)net\</OutputPath>
+    <IntermediateOutputPath>$(IntermediateOutputPath)net\</IntermediateOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="TaskSandbox.Tests" />
+  </ItemGroup>
+
+</Project>

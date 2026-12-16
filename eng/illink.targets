@@ -389,7 +389,7 @@
     </ItemGroup>
 
     <PropertyGroup>
-      <ILLinkArgs Condition="@(_DependencyDirectories->Count()) > 0">$(ILLinkArgs) -d @(_DependencyDirectories->'"%(Identity)"', ' -d ')</ILLinkArgs>
+      <ILLinkArgs Condition="'$(EnableExperimentalTaskSandbox)' != 'true' and @(_DependencyDirectories->Count()) > 0">$(ILLinkArgs) -d @(_DependencyDirectories->'"%(Identity)"', ' -d ')</ILLinkArgs>
       <ILLinkArgs Condition="'$(_ILLinkUseImplementationReferences)' == 'true'">$(ILLinkArgs) --ignore-substitutions true</ILLinkArgs>
       <!-- Feature switches without a value aren't decided on behalf of the app. Single-threaded flavors can't be
            made multithreaded at publish time though, so decide that one for them. -->
@@ -398,7 +398,46 @@
                              '$(WasmEnableThreads)' != 'true'">$(ILLinkArgs) --feature System.Runtime.CompilerServices.RuntimeFeature.IsMultithreadingSupported false</ILLinkArgs>
     </PropertyGroup>
 
-    <ILLink AssemblyPaths="@(_ILLinkAssemblyToTrim)"
+    <!-- Pass references explicitly instead of searching directories. ILLink resolves a name to the first match. -->
+    <PropertyGroup Condition="'$(EnableExperimentalTaskSandbox)' == 'true'">
+      <_ILLinkToolDirectory>$([MSBuild]::NormalizeDirectory('$([System.IO.Path]::GetDirectoryName('$(ILLinkTasksAssembly)'))', '..', 'net'))</_ILLinkToolDirectory>
+      <_ILLinkHost>$(DOTNET_HOST_PATH)</_ILLinkHost>
+      <_ILLinkHost Condition="'$(_ILLinkHost)' == ''">$([System.IO.Path]::Combine('$(_DotNetHostDirectory)', '$(_DotNetHostFileName)'))</_ILLinkHost>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(EnableExperimentalTaskSandbox)' == 'true'">
+      <_ILLinkReferenceAssembly Include="@(_ILLinkReference)"
+                                Condition="'%(_ILLinkReference.ReferenceSourceTarget)' == 'ProjectReference'" />
+      <_ILLinkReferenceAssembly Include="@(_ILLinkReference)"
+                                Condition="'%(_ILLinkReference.ReferenceSourceTarget)' != 'ProjectReference'" />
+    </ItemGroup>
+
+    <PlanILLink Condition="'$(EnableExperimentalTaskSandbox)' == 'true'"
+                AssemblyPaths="@(_ILLinkAssemblyToTrim)"
+                ReferenceAssemblyPaths="@(_ILLinkReferenceAssembly)"
+                RootAssemblyNames="@(ILLinkTrimInputAssembly)"
+                RootDescriptorFiles="@(_ILLinkRootDescriptors)"
+                TrimMode="$(_ILLinkTrimMode)"
+                DefaultAction="$(_ILLinkDefaultAction)"
+                NoWarn="$(_ILLinkNoWarn)"
+                RemoveSymbols="$(_ILLinkRemoveSymbols)"
+                PreserveSymbolPaths="$(_ILLinkPreserveSymbolPaths)"
+                IPConstProp="$(_ILLinkIPConstProp)"
+                OutputDirectory="$(ILLinkTrimOutputPath)"
+                ExtraArgs="$(ILLinkArgs)">
+      <Output TaskParameter="Inputs" ItemName="_ILLinkInputs" />
+      <Output TaskParameter="ResponseFileCommands" PropertyName="_ILLinkResponse" />
+    </PlanILLink>
+
+    <DeclaredExec Condition="'$(EnableExperimentalTaskSandbox)' == 'true'"
+                  Executable="$(_ILLinkHost)"
+                  Arguments="$(_ILLinkToolDirectory)illink.dll"
+                  ResponseFileCommands="$(_ILLinkResponse)"
+                  DeclaredImages="$(_ILLinkToolDirectory)"
+                  DeclaredInputs="@(_ILLinkInputs)"
+                  OutputDirectory="$(ILLinkTrimOutputPath)" />
+
+    <ILLink Condition="'$(EnableExperimentalTaskSandbox)' != 'true'"
+            AssemblyPaths="@(_ILLinkAssemblyToTrim)"
             RootAssemblyNames="@(ILLinkTrimInputAssembly)"
             RootDescriptorFiles="@(_ILLinkRootDescriptors)"
             TrimMode="$(_ILLinkTrimMode)"

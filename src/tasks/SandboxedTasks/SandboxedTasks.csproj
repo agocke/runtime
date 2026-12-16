@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Planning tasks for the experimental build path in eng/TaskSandbox.targets. -->
+  <PropertyGroup>
+    <TargetFramework>$(NetCoreAppToolCurrent)</TargetFramework>
+    <IsShipping>false</IsShipping>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <OutputPath>$(OutputPath)net\</OutputPath>
+    <IntermediateOutputPath>$(IntermediateOutputPath)net\</IntermediateOutputPath>
+  </PropertyGroup>
+
+</Project>
