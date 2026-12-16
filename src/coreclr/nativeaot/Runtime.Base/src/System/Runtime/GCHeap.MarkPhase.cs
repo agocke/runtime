@@ -60,6 +60,8 @@ namespace System.Runtime
             internal int* HeapIdentityIndexes;
             internal int HeapIdentityLookupCapacity;
             internal int MarkStackElementSize;
+            internal uint* CardBundleTable;
+            internal nuint CardBundleSize;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -198,7 +200,7 @@ namespace System.Runtime
                             if (referencedGeneration < currentGeneration)
                             {
                                 result->CrossGenerationReferences++;
-                                if (SetCard(cardTable, (nuint)slot / cardSize))
+                                if (SetCard(cardTable, view->CardBundleTable, view->CardBundleSize, view->HeapCount > 1, (nuint)slot / cardSize))
                                 {
                                     retainedCardCount++;
                                 }
@@ -240,7 +242,7 @@ namespace System.Runtime
                             if (isCrossGenerationReference)
                             {
                                 result->CrossGenerationReferences++;
-                                if (SetCard(cardTable, (nuint)slot / cardSize))
+                                if (SetCard(cardTable, view->CardBundleTable, view->CardBundleSize, view->HeapCount > 1, (nuint)slot / cardSize))
                                 {
                                     retainedCardCount++;
                                 }
@@ -770,12 +772,47 @@ namespace System.Runtime
             return view->RegionGenerationMap[(nuint)objectAddress >> view->SegmentShift] & view->RegionGenerationMask;
         }
 
-        private static unsafe bool SetCard(uint* cardTable, nuint card)
+        private static unsafe bool SetCard(
+            uint* cardTable,
+            uint* cardBundleTable,
+            nuint cardBundleSize,
+            bool multipleHeaps,
+            nuint card)
         {
             uint mask = 1u << (int)(card % CardWordWidth);
             ref uint word = ref cardTable[card / CardWordWidth];
             bool wasClear = (word & mask) == 0;
             word |= mask;
+
+            if (cardBundleTable is not null)
+            {
+                Debug.Assert(cardBundleSize != 0);
+                nuint cardBundle = card / CardWordWidth / cardBundleSize;
+                uint bundleMask = 1u << (int)(cardBundle % CardWordWidth);
+                if (multipleHeaps)
+                {
+                    int* bundleWord = (int*)(cardBundleTable + (nint)(cardBundle / CardWordWidth));
+                    int currentValue = Interlocked.CompareExchange(ref *bundleWord, 0, 0);
+                    while ((currentValue & (int)bundleMask) == 0)
+                    {
+                        int previousValue = Interlocked.CompareExchange(
+                            ref *bundleWord,
+                            currentValue | (int)bundleMask,
+                            currentValue);
+                        if (previousValue == currentValue)
+                        {
+                            break;
+                        }
+
+                        currentValue = previousValue;
+                    }
+                }
+                else
+                {
+                    cardBundleTable[cardBundle / CardWordWidth] |= bundleMask;
+                }
+            }
+
             return wasClear;
         }
 

@@ -11,6 +11,57 @@ namespace WKS
 {
 #endif // SERVER_GC
 
+#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
+    defined(USE_REGIONS) && !defined(SERVER_GC) && !defined(FEATURE_STRUCTALIGN) && !defined(FEATURE_CARD_MARKING_STEALING)
+struct relocate_survivors_view
+{
+    uint8_t** last_plug;
+    BOOL* is_shortened;
+    mark** pinned_plug_entry;
+    uint8_t* mark_stack_array;
+    size_t* mark_stack_bos;
+    size_t mark_stack_tos;
+    uint8_t** oldest_pinned_plug;
+    uint8_t* lowest_address;
+    uint8_t* highest_address;
+    uint8_t* gc_low;
+    uint8_t* gc_high;
+    uint8_t* region_generation_map;
+    short* brick_table;
+    uint32_t* card_table;
+    size_t mark_size;
+    size_t offset_mark_first;
+    size_t offset_saved_pre_plug_info;
+    size_t offset_saved_post_plug_info;
+    size_t offset_saved_pre_plug_relocation;
+    size_t offset_saved_post_plug_relocation;
+    size_t offset_saved_pre_plug_relocation_start;
+    size_t offset_saved_post_plug_info_start;
+    size_t object_alignment;
+    size_t plug_and_gap_size;
+    size_t gap_relocation_pair_size;
+    size_t minimum_pre_pin_object_size;
+    size_t card_size_in_bytes;
+    size_t brick_size_in_bytes;
+    int segment_shift;
+    int condemned_generation;
+    int region_generation_mask;
+    int region_sip_mask;
+    int region_demoted_mask;
+    uint32_t* card_bundle_table;
+    size_t card_bundle_size;
+};
+
+static_assert(sizeof(BOOL) == sizeof(int));
+static_assert(offsetof(relocate_survivors_view, mark_size) == sizeof(void*) * 14);
+static_assert(offsetof(relocate_survivors_view, segment_shift) == sizeof(void*) * 28);
+
+extern "C" void F_CALL_CONV RhpGCHeapRelocateSurvivorsInBrick(
+    relocate_survivors_view* view,
+    uint8_t* tree,
+    uint8_t* final_plug_end);
+#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS && USE_REGIONS && !SERVER_GC && !FEATURE_STRUCTALIGN && !FEATURE_CARD_MARKING_STEALING
+
 void memcopy (uint8_t* dmem, uint8_t* smem, size_t size)
 {
     const size_t sz4ptr = sizeof(PTR_PTR)*4;
@@ -1051,6 +1102,81 @@ void gc_heap::relocate_survivors_in_brick (uint8_t* tree, relocate_args* args)
     }
 }
 
+#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
+    defined(USE_REGIONS) && !defined(SERVER_GC) && !defined(FEATURE_STRUCTALIGN) && !defined(FEATURE_CARD_MARKING_STEALING)
+void gc_heap::relocate_survivors_in_brick_nativeaot (uint8_t* tree,
+                                                      uint8_t* final_plug_end,
+                                                      relocate_args* args)
+{
+    bool use_native = false;
+#ifdef BACKGROUND_GC
+    use_native = background_running_p();
+#endif // BACKGROUND_GC
+#ifdef FEATURE_LOH_COMPACTION
+    use_native = use_native || settings.loh_compaction;
+#endif // FEATURE_LOH_COMPACTION
+
+    if (use_native)
+    {
+        if (tree != nullptr)
+        {
+            relocate_survivors_in_brick (tree, args);
+        }
+        else if (args->last_plug)
+        {
+            relocate_survivors_in_plug (args->last_plug,
+                                        final_plug_end,
+                                        args->is_shortened,
+                                        args->pinned_plug_entry);
+            args->last_plug = nullptr;
+        }
+
+        return;
+    }
+
+    relocate_survivors_view view{};
+    view.last_plug = &args->last_plug;
+    view.is_shortened = &args->is_shortened;
+    view.pinned_plug_entry = &args->pinned_plug_entry;
+    view.mark_stack_array = reinterpret_cast<uint8_t*>(mark_stack_array);
+    view.mark_stack_bos = &mark_stack_bos;
+    view.mark_stack_tos = mark_stack_tos;
+    view.oldest_pinned_plug = &oldest_pinned_plug;
+    view.lowest_address = lowest_address;
+    view.highest_address = g_gc_highest_address;
+    view.gc_low = gc_low;
+    view.gc_high = gc_high;
+    view.region_generation_map = reinterpret_cast<uint8_t*>(map_region_to_generation_skewed);
+    view.brick_table = brick_table;
+    view.card_table = card_table;
+    view.mark_size = sizeof(mark);
+    view.offset_mark_first = offsetof(mark, first);
+    view.offset_saved_pre_plug_info = offsetof(mark, saved_pre_p);
+    view.offset_saved_post_plug_info = offsetof(mark, saved_post_p);
+    view.offset_saved_pre_plug_relocation = offsetof(mark, saved_pre_plug_reloc);
+    view.offset_saved_post_plug_relocation = offsetof(mark, saved_post_plug_reloc);
+    view.offset_saved_pre_plug_relocation_start = offsetof(mark, saved_pre_plug_info_reloc_start);
+    view.offset_saved_post_plug_info_start = offsetof(mark, saved_post_plug_info_start);
+    view.object_alignment = Align(1);
+    view.plug_and_gap_size = sizeof(plug_and_gap);
+    view.gap_relocation_pair_size = sizeof(gap_reloc_pair);
+    view.minimum_pre_pin_object_size = min_pre_pin_obj_size;
+    view.card_size_in_bytes = card_size;
+    view.brick_size_in_bytes = brick_size;
+    view.segment_shift = min_segment_size_shr;
+    view.condemned_generation = settings.condemned_generation;
+    view.region_generation_mask = RI_GEN_MASK;
+    view.region_sip_mask = RI_SIP;
+    view.region_demoted_mask = RI_DEMOTED;
+#ifdef FEATURE_MANUALLY_MANAGED_CARD_BUNDLES
+    view.card_bundle_table = card_bundle_table;
+    view.card_bundle_size = card_bundle_size;
+#endif // FEATURE_MANUALLY_MANAGED_CARD_BUNDLES
+
+    RhpGCHeapRelocateSurvivorsInBrick(&view, tree, final_plug_end);
+}
+#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS && USE_REGIONS && !SERVER_GC && !FEATURE_STRUCTALIGN && !FEATURE_CARD_MARKING_STEALING
+
 heap_segment* gc_heap::get_start_segment (generation* gen)
 {
     heap_segment* start_heap_segment = heap_segment_rw (generation_start_segment (gen));
@@ -1112,13 +1238,21 @@ void gc_heap::relocate_survivors (int condemned_gen_number,
                 {
                     {
                         assert (!(args.is_shortened));
+#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
+    defined(USE_REGIONS) && !defined(SERVER_GC) && !defined(FEATURE_STRUCTALIGN) && !defined(FEATURE_CARD_MARKING_STEALING)
+                        relocate_survivors_in_brick_nativeaot (nullptr,
+                                                                heap_segment_allocated (current_heap_segment),
+                                                                &args);
+#else
                         relocate_survivors_in_plug (args.last_plug,
                                                     heap_segment_allocated (current_heap_segment),
                                                     args.is_shortened,
                                                     args.pinned_plug_entry);
+                        args.last_plug = nullptr;
+#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS && USE_REGIONS && !SERVER_GC && !FEATURE_STRUCTALIGN && !FEATURE_CARD_MARKING_STEALING
                     }
 
-                    args.last_plug = 0;
+                    args.last_plug = nullptr;
                 }
 
                 heap_segment* next_heap_segment = heap_segment_next (current_heap_segment);
@@ -1147,9 +1281,17 @@ void gc_heap::relocate_survivors (int condemned_gen_number,
 
                 if (brick_entry >= 0)
                 {
+#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
+    defined(USE_REGIONS) && !defined(SERVER_GC) && !defined(FEATURE_STRUCTALIGN) && !defined(FEATURE_CARD_MARKING_STEALING)
+                    relocate_survivors_in_brick_nativeaot (brick_address (current_brick) +
+                                                          brick_entry - 1,
+                                                          nullptr,
+                                                          &args);
+#else
                     relocate_survivors_in_brick (brick_address (current_brick) +
                                                 brick_entry -1,
                                                 &args);
+#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS && USE_REGIONS && !SERVER_GC && !FEATURE_STRUCTALIGN && !FEATURE_CARD_MARKING_STEALING
                 }
             }
             current_brick++;
