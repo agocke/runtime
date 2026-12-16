@@ -403,6 +403,7 @@
       <_ILLinkToolDirectory>$([MSBuild]::NormalizeDirectory('$([System.IO.Path]::GetDirectoryName('$(ILLinkTasksAssembly)'))', '..', 'net'))</_ILLinkToolDirectory>
       <_ILLinkHost>$(DOTNET_HOST_PATH)</_ILLinkHost>
       <_ILLinkHost Condition="'$(_ILLinkHost)' == ''">$([System.IO.Path]::Combine('$(_DotNetHostDirectory)', '$(_DotNetHostFileName)'))</_ILLinkHost>
+      <_ILLinkResponseFile>$(IntermediateOutputPath)ILLink.rsp</_ILLinkResponseFile>
     </PropertyGroup>
     <ItemGroup Condition="'$(EnableExperimentalTaskSandbox)' == 'true'">
       <_ILLinkReferenceAssembly Include="@(_ILLinkReference)"
@@ -428,12 +429,23 @@
       <Output TaskParameter="ResponseFileCommands" PropertyName="_ILLinkResponse" />
     </PlanILLink>
 
+    <WriteLinesToFile Condition="'$(EnableExperimentalTaskSandbox)' == 'true'"
+                      File="$(_ILLinkResponseFile)"
+                      Lines="$(_ILLinkResponse)"
+                      Encoding="UTF-8"
+                      Overwrite="true" />
+
+    <ItemGroup Condition="'$(EnableExperimentalTaskSandbox)' == 'true'">
+      <FileWrites Include="$(_ILLinkResponseFile)" />
+      <_ILLinkArgument Include="$(_ILLinkToolDirectory)illink.dll" />
+      <_ILLinkArgument Include="@$(_ILLinkResponseFile)" />
+    </ItemGroup>
+
     <DeclaredExec Condition="'$(EnableExperimentalTaskSandbox)' == 'true'"
                   Executable="$(_ILLinkHost)"
-                  Arguments="$(_ILLinkToolDirectory)illink.dll"
-                  ResponseFileCommands="$(_ILLinkResponse)"
+                  Arguments="@(_ILLinkArgument)"
                   DeclaredImages="$(_ILLinkToolDirectory)"
-                  DeclaredInputs="@(_ILLinkInputs)"
+                  DeclaredInputs="@(_ILLinkInputs);$(_ILLinkResponseFile)"
                   OutputDirectory="$(ILLinkTrimOutputPath)" />
 
     <ILLink Condition="'$(EnableExperimentalTaskSandbox)' != 'true'"

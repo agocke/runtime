@@ -21,9 +21,6 @@ public sealed class DeclaredExec : ToolTask
     /// <summary>Gets or sets individual arguments, without shell quoting.</summary>
     public string[] Arguments { get; set; } = [];
 
-    /// <summary>Gets or sets the contents of an optional response file passed after the arguments.</summary>
-    public string ResponseFileCommands { get; set; } = "";
-
     /// <summary>Gets or sets additional directories from which the tool loads code.</summary>
     public ITaskItem[] DeclaredImages { get; set; } = [];
 
@@ -53,8 +50,6 @@ public sealed class DeclaredExec : ToolTask
     // ToolTask logs this string. Execution uses the original argument array, not a re-parsed command line.
     protected override string GenerateCommandLineCommands() => string.Join(' ', Arguments);
 
-    protected override string GenerateResponseFileCommands() => ResponseFileCommands;
-
     protected override int ExecuteTool(string pathToTool, string responseFileCommands, string commandLineCommands)
     {
         if (!Landlock.IsAvailable())
@@ -78,7 +73,7 @@ public sealed class DeclaredExec : ToolTask
             string path = Path.Join(sandbox, "manifest.json");
             string temp = Directory.CreateDirectory(Path.Join(sandbox, "tmp")).FullName;
             File.WriteAllBytes(path, JsonSerializer.SerializeToUtf8Bytes(manifest));
-            int exitCode = base.ExecuteTool(DotNetHost, responseFileCommands,
+            int exitCode = base.ExecuteTool(DotNetHost, string.Empty,
                 $"exec {Quote(typeof(DeclaredExec).Assembly.Location)} {Quote(path)} {Quote(temp)}");
             if (exitCode != 0)
             {

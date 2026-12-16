@@ -19,12 +19,12 @@ internal static class Program
             return 0;
         }
 
-        if (args is not [string responseFile] || !responseFile.StartsWith('@'))
+        if (args is [string responseFile] && responseFile.StartsWith('@'))
         {
-            return 2;
+            args = File.ReadAllLines(responseFile[1..]);
         }
 
-        foreach (string line in File.ReadAllLines(responseFile[1..]))
+        foreach (string line in args)
         {
             string[] command = line.Split(' ', 2);
             switch (command)

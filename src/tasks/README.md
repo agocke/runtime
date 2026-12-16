@@ -36,7 +36,7 @@ Declare the files the program needs to read. Every declared input must exist whe
 
 When the command line is easier to build in C#, use an ordinary MSBuild task to return properties and items through `[Output]` parameters. The task doesn't need to reference the sandbox assembly.
 
-For example, [PlanILLink](SandboxedTasks/PlanILLink.cs) computes both the linker response file contents and the list of files the linker needs. Here's a simplified call:
+For example, [PlanILLink](SandboxedTasks/PlanILLink.cs) computes the linker response file contents and the list of files the linker needs. The target writes the response file outside the linker's output directory, passes `@path` as an argument, and declares the file as an input:
 
 ```xml
 <PlanILLink AssemblyPaths="@(_ILLinkAssemblyToTrim)"
@@ -48,21 +48,37 @@ For example, [PlanILLink](SandboxedTasks/PlanILLink.cs) computes both the linker
   <Output TaskParameter="ResponseFileCommands" PropertyName="_ILLinkResponse" />
 </PlanILLink>
 
+<PropertyGroup>
+  <_ILLinkResponseFile>$(IntermediateOutputPath)ILLink.rsp</_ILLinkResponseFile>
+</PropertyGroup>
+
+<WriteLinesToFile File="$(_ILLinkResponseFile)"
+                  Lines="$(_ILLinkResponse)"
+                  Encoding="UTF-8"
+                  Overwrite="true" />
+
+<ItemGroup>
+  <FileWrites Include="$(_ILLinkResponseFile)" />
+  <_ILLinkArgument Include="$(_ILLinkToolDirectory)illink.dll" />
+  <_ILLinkArgument Include="@$(_ILLinkResponseFile)" />
+</ItemGroup>
+
 <DeclaredExec Executable="$(_ILLinkHost)"
-              Arguments="$(_ILLinkToolDirectory)illink.dll"
-              ResponseFileCommands="$(_ILLinkResponse)"
+              Arguments="@(_ILLinkArgument)"
               DeclaredImages="$(_ILLinkToolDirectory)"
-              DeclaredInputs="@(_ILLinkInputs)"
+              DeclaredInputs="@(_ILLinkInputs);$(_ILLinkResponseFile)"
               OutputDirectory="$(ILLinkTrimOutputPath)" />
 ```
 
-`DeclaredImages` lists extra directories the program loads code from. Here the executable is `dotnet`, so the linker directory is separate. MSBuild writes `ResponseFileCommands` to a temporary file and passes `@path` after the other arguments.
+ILLink interprets `@path`. `DeclaredExec` passes it literally, just like any other argument. Passing a path doesn't grant access to the file.
+
+`DeclaredImages` lists extra directories the program loads code from. Here the executable is `dotnet`, so the linker directory is separate.
 
 ### Sandbox guarantees
 
 `DeclaredExec` starts a launcher that applies Landlock and replaces itself with the tool using `execve`. MSBuild's `ToolTask` still handles logging, timeouts, exit codes, and cancellation.
 
-- **Reads:** The tool can read its inputs, response file, executable directory, and declared image directories. It can list each input's directory to find companion files. System paths such as `/etc`, `/proc`, `/sys`, `/usr`, and library directories remain readable.
+- **Reads:** The tool can read its inputs, executable directory, and declared image directories. It can list each input's directory to find companion files. System paths such as `/etc`, `/proc`, `/sys`, `/usr`, and library directories remain readable.
 - **Writes:** The tool can write files in its output directory and a private `TMPDIR` that is deleted afterward. After a successful exit, `DeclaredExec` checks the output directory for symbolic links and reports any as `TSB0002` errors.
 - **Environment:** The launcher passes through `PATH`, `HOME`, locale and time zone settings, and `DOTNET_*` variables except `DOTNET_CLI_*`.
 

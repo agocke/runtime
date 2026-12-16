@@ -79,15 +79,30 @@ public sealed class TaskSandboxTests : IDisposable
     }
 
     [ConditionalFact(nameof(IsSupported))]
-    public void DeclaredExecPreservesLiteralArgumentsWithoutResponseFile()
+    public void DeclaredExecPreservesLiteralArguments()
     {
-        DeclaredExec tool = CreateTool([]);
+        DeclaredExec tool = CreateTool([], "echo", "two words", "", "\"quoted\"", "$HOME", "@file", "a;b", @"end\");
         tool.OutputDirectory = null;
-        tool.Arguments = [.. tool.Arguments, "echo", "two words", "", "\"quoted\"", "$HOME", "a;b", @"end\"];
         var engine = (Engine)tool.BuildEngine;
 
         Assert.True(tool.Execute(), engine.Summary);
-        Assert.Contains(engine.Events, e => e.EndsWith("|echo|two words||\"quoted\"|$HOME|a;b|end\\", StringComparison.Ordinal));
+        Assert.Contains(engine.Events, e => e.EndsWith("|echo|two words||\"quoted\"|$HOME|@file|a;b|end\\", StringComparison.Ordinal));
+    }
+
+    [ConditionalFact(nameof(IsSupported))]
+    public void ResponseFileMustBeDeclaredAsInput()
+    {
+        string responseFile = Path.Join(_root, "tool commands.rsp");
+        string output = Path.Join(_output, "result.txt");
+        File.WriteAllText(responseFile, $"write {output}");
+
+        (bool success, Engine engine, _) = Run([], $"@{responseFile}");
+        Assert.False(success);
+        Assert.Contains(engine.Events, e => e.Contains("UnauthorizedAccessException", StringComparison.Ordinal));
+
+        (success, engine, _) = Run([responseFile], $"@{responseFile}");
+        Assert.True(success, engine.Summary);
+        Assert.Equal("written", File.ReadAllText(output));
     }
 
     [Fact]
@@ -206,8 +221,7 @@ public sealed class TaskSandboxTests : IDisposable
         {
             BuildEngine = new Engine(),
             Executable = Path.GetFullPath(Path.Join(runtime, "..", "..", "..", "dotnet")),
-            Arguments = ["exec", "--fx-version", Path.GetFileName(runtime), typeof(TaskSandboxTests).Assembly.Location],
-            ResponseFileCommands = string.Join("\n", commands),
+            Arguments = ["exec", "--fx-version", Path.GetFileName(runtime), typeof(TaskSandboxTests).Assembly.Location, .. commands],
             DeclaredImages = [new TaskItem(AppContext.BaseDirectory)],
             DeclaredInputs = [.. inputs.Select(input => new TaskItem(input))],
             OutputDirectory = _output,

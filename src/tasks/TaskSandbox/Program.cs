@@ -12,7 +12,7 @@ using System.Text.Json;
 namespace Microsoft.DotNet.TaskSandbox;
 
 /// <summary>
-/// The launcher <see cref="DeclaredExec"/> starts in place of the tool: <c>TaskSandbox manifest temp [@response]</c>.
+/// The launcher <see cref="DeclaredExec"/> starts in place of the tool: <c>TaskSandbox manifest temp</c>.
 /// It restricts its main thread to the declared I/O and replaces itself with the tool. execve keeps the Landlock domain
 /// and discards every other thread, so nothing but the tool runs under the restrictions, and the process ToolTask
 /// started is the tool: its stdio, exit code and cancellation are the tool's. Errors are reported on stderr in
@@ -26,19 +26,17 @@ internal static partial class Program
     {
         try
         {
-            if (args is not [string path, string temp, .. string[] response] ||
-                response.Length > 1 || (response.Length == 1 && !response[0].StartsWith('@')))
+            if (args is not [string path, string temp])
             {
-                throw new ArgumentException("usage: TaskSandbox <manifest> <temp> [@response]");
+                throw new ArgumentException("usage: TaskSandbox <manifest> <temp>");
             }
 
             ToolManifest manifest = JsonSerializer.Deserialize<ToolManifest>(File.ReadAllBytes(path))
                 ?? throw new JsonException("Missing tool manifest.");
-            string? responseFile = response.Length == 0 ? null : Path.GetFullPath(response[0][1..]);
             Dictionary<string, string> environment = ToolEnvironment();
             environment["TMPDIR"] = temp;
-            Landlock.Exec(manifest.Policy(temp, responseFile), manifest.Executable,
-                [manifest.Executable, .. manifest.Arguments, .. response], environment);
+            Landlock.Exec(manifest.Policy(temp), manifest.Executable,
+                [manifest.Executable, .. manifest.Arguments], environment);
             return 1;
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException or JsonException)

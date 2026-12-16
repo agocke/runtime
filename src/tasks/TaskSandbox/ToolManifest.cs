@@ -24,7 +24,7 @@ internal sealed class ToolManifest
     /// <summary>The directories whose names the tool may list: those of its inputs, where tools probe for companions.</summary>
     internal IEnumerable<string> InputDirectories => Inputs.Select(input => Path.GetDirectoryName(input)!).Distinct(StringComparer.Ordinal);
 
-    internal List<Landlock.Rule> Policy(string temp, string? responseFile)
+    internal List<Landlock.Rule> Policy(string temp)
     {
         const Landlock.Access read = Landlock.Access.ReadFile | Landlock.Access.ReadDir;
         const Landlock.Access image = read | Landlock.Access.Execute;
@@ -56,11 +56,6 @@ internal sealed class ToolManifest
         if (Output is not null)
         {
             rules.Add(new Landlock.Rule(Output, Landlock.Access.All, Required: true));
-        }
-
-        if (responseFile is not null)
-        {
-            rules.Add(new Landlock.Rule(responseFile, Landlock.Access.ReadFile, Required: true));
         }
 
         return rules;
