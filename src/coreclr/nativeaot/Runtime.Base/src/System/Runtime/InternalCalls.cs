@@ -204,6 +204,51 @@ namespace System.Runtime
         internal static extern unsafe uint RhpGCHeapPlanGrowSegment(
             byte* heap, RuntimeExports.HeapSegmentPrefix* segment, byte* highAddress);
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanEnterRegion")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe uint RhpGCHeapPlanEnterRegion(
+            byte* heap,
+            RuntimeExports.HeapSegmentPrefix* region,
+            int* useMarkList,
+            byte*** markListNext,
+            byte*** markListEnd);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanFinishGeneration")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapPlanFinishGeneration(
+            byte* heap, byte* consingGeneration, int planGeneration, int nextPlanGeneration, uint isLast);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanAllocateInOlder")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe byte* RhpGCHeapPlanAllocateInOlder(
+            byte* heap, byte* olderGeneration, nuint size, int fromGeneration, byte* oldAddress);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanAllocateInCondemned")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe byte* RhpGCHeapPlanAllocateInCondemned(
+            byte* heap,
+            byte* consingGeneration,
+            nuint size,
+            int fromGeneration,
+            uint* convertToPinned,
+            byte* nextPinnedPlug,
+            RuntimeExports.HeapSegmentPrefix* currentRegion,
+            byte* oldAddress);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanRecordCondemnedPlug")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapPlanRecordCondemnedPlug(
+            byte* heap, byte* olderGeneration, nuint size);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanFirePinnedPlug")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapPlanFirePinnedPlug(
+            byte* plugStart, byte* plugEnd, nuint gapSize);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanGrowMarkStack")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapPlanGrowMarkStack(byte* heap);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanGrowLohPinnedQueue")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe uint RhpGCHeapPlanGrowLohPinnedQueue(byte* heap);

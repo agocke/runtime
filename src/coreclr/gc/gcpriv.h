@@ -449,6 +449,7 @@ struct thread_gap_view
 };
 
 struct compact_region_view;
+struct plan_plugs_view;
 
 struct free_list_input
 {
@@ -6053,6 +6054,15 @@ public:
     // The managed plan phase calls back into these.
     PER_HEAP_METHOD bool plan_grow_segment (heap_segment* seg, uint8_t* high_address);
     PER_HEAP_METHOD bool plan_grow_loh_pinned_queue();
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    PER_HEAP_METHOD void init_plan_plugs_view (plan_plugs_view* view, generation* consing_gen, generation* older_gen);
+    PER_HEAP_METHOD bool plan_enter_region (heap_segment* region, BOOL& use_mark_list, uint8_t**& mark_list_next, uint8_t**& mark_list_end);
+    PER_HEAP_METHOD void plan_finish_generation (generation* consing_gen, int plan_gen_num, int next_plan_gen_num, bool last_p);
+    PER_HEAP_METHOD uint8_t* plan_allocate_in_older (generation* older_gen, size_t size, int from_gen_number, uint8_t* old_loc);
+    PER_HEAP_METHOD uint8_t* plan_allocate_in_condemned (generation* consing_gen, size_t size, int from_gen_number, BOOL* convert_to_pinned_p, uint8_t* next_pinned_plug, heap_segment* current_region, uint8_t* old_loc);
+    PER_HEAP_METHOD void plan_record_condemned_plug (generation* older_gen, size_t size);
+    PER_HEAP_METHOD void plan_grow_mark_stack();
+#endif // RELOCATE_COMPACT_IN_CSHARP
 #endif // FEATURE_NATIVEAOT
     PER_HEAP_METHOD enter_msl_status soh_spin_for_background ();
     PER_HEAP_METHOD BOOL soh_check_and_wait_for_bgc (

@@ -146,6 +146,70 @@ struct plan_loh_view
 
 static_assert(offsetof(plan_loh_view, padding_size) == sizeof(void*) * 13);
 
+struct plan_plugs_view
+{
+    void* heap;
+    generation* generation_table;
+    dynamic_data* dynamic_data_table;
+    generation* consing_generation;
+    generation* older_generation;
+    mark** mark_stack_array;
+    size_t* mark_stack_length;
+    size_t* mark_stack_top;
+    size_t* mark_stack_bottom;
+    short* brick_table;
+    uint8_t* lowest_address;
+    uint32_t* mark_array;
+    uint8_t* background_saved_lowest_address;
+    uint8_t* background_saved_highest_address;
+    size_t* saved_pinned_plug_index;
+    int* regions_freed_in_sweep;
+    int* verify_pinned_queue;
+    size_t generation_size;
+    size_t dynamic_data_size;
+    size_t mark_size;
+    size_t offset_mark_first;
+    size_t offset_mark_length;
+    size_t offset_saved_pre_plug;
+    size_t offset_saved_pre_plug_relocation;
+    size_t offset_saved_post_plug;
+    size_t offset_saved_post_plug_relocation;
+    size_t offset_saved_post_plug_info_start;
+    size_t offset_saved_pre_plug_info;
+    size_t offset_saved_post_plug_info;
+    size_t offset_saved_post_plug_debug;
+    size_t offset_region_saved_allocated;
+    size_t offset_region_survived;
+    size_t offset_region_pinned_survived;
+    size_t offset_region_swept_in_plan;
+    size_t offset_generation_start_segment;
+    size_t offset_generation_allocation_pointer;
+    size_t offset_generation_allocation_limit;
+    size_t offset_generation_last_free_list_allocated;
+    size_t offset_survived_size;
+    size_t offset_pinned_survived_size;
+    size_t offset_artificial_pinned_survived_size;
+    size_t offset_added_pinned_size;
+    size_t offset_padding_size;
+    size_t aligned_min_object_size;
+    size_t minimum_pre_pin_object_size;
+    size_t page_size;
+    size_t recorded_free_list_info_size;
+    int32_t condemned_generation;
+    int32_t max_generation;
+    int32_t promotion;
+    int32_t use_mark_list;
+    int32_t multiple_heaps;
+    int32_t record_free_list_info;
+    int32_t fire_pinned_plug_events;
+    int32_t older_discards_if_no_fit;
+};
+
+static_assert(offsetof(plan_plugs_view, condemned_generation) == sizeof(void*) * 47);
+static_assert(sizeof(plan_plugs_view) == sizeof(void*) * 47 + sizeof(int32_t) * 8);
+
+extern "C" void F_CALL_CONV RhpGCHeapPlanPlugs(plan_plugs_view* view);
+
 // Returns 0 if the pinned queue could not grow, 1 on success and 2 if the heap is corrupted.
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanLoh(plan_loh_view* view);
 extern "C" void F_CALL_CONV RhpGCHeapUpdateOldCardSurvived(
@@ -4341,6 +4405,144 @@ inline void save_allocated(heap_segment* seg)
 void qsort1(uint8_t** low, uint8_t** high, unsigned int depth);
 #endif //USE_INTROSORT
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+void gc_heap::init_plan_plugs_view (plan_plugs_view* view, generation* consing_gen, generation* older_gen)
+{
+    view->heap = __this;
+    view->generation_table = generation_of (0);
+    view->dynamic_data_table = dynamic_data_of (0);
+    view->consing_generation = consing_gen;
+    view->older_generation = older_gen;
+    view->mark_stack_array = &mark_stack_array;
+    view->mark_stack_length = &mark_stack_array_length;
+    view->mark_stack_top = &mark_stack_tos;
+    view->mark_stack_bottom = &mark_stack_bos;
+    view->brick_table = brick_table;
+    view->lowest_address = lowest_address;
+#ifdef BACKGROUND_GC
+    if (current_c_gc_state == c_gc_state_marking)
+    {
+        assert (gc_heap::background_running_p());
+        view->mark_array = mark_array;
+        view->background_saved_lowest_address = background_saved_lowest_address;
+        view->background_saved_highest_address = background_saved_highest_address;
+    }
+#endif //BACKGROUND_GC
+    view->saved_pinned_plug_index = &saved_pinned_plug_index;
+    view->regions_freed_in_sweep = &num_regions_freed_in_sweep;
+#ifdef _DEBUG
+#ifdef VERIFY_HEAP
+    view->verify_pinned_queue = &verify_pinned_queue_p;
+#endif //VERIFY_HEAP
+    view->offset_saved_post_plug_debug = offsetof(mark, saved_post_plug_debug);
+#endif //_DEBUG
+    view->generation_size = sizeof(generation);
+    view->dynamic_data_size = sizeof(dynamic_data);
+    view->mark_size = sizeof(mark);
+    view->offset_mark_first = offsetof(mark, first);
+    view->offset_mark_length = offsetof(mark, len);
+    view->offset_saved_pre_plug = offsetof(mark, saved_pre_plug);
+    view->offset_saved_pre_plug_relocation = offsetof(mark, saved_pre_plug_reloc);
+    view->offset_saved_post_plug = offsetof(mark, saved_post_plug);
+    view->offset_saved_post_plug_relocation = offsetof(mark, saved_post_plug_reloc);
+    view->offset_saved_post_plug_info_start = offsetof(mark, saved_post_plug_info_start);
+    view->offset_saved_pre_plug_info = offsetof(mark, saved_pre_p);
+    view->offset_saved_post_plug_info = offsetof(mark, saved_post_p);
+    view->offset_region_saved_allocated = offsetof(heap_segment, saved_allocated);
+    view->offset_region_survived = offsetof(heap_segment, survived);
+    view->offset_region_pinned_survived = offsetof(heap_segment, pinned_survived);
+    view->offset_region_swept_in_plan = offsetof(heap_segment, swept_in_plan_p);
+    view->offset_generation_start_segment = offsetof(generation, start_segment);
+    view->offset_generation_allocation_pointer = offsetof(generation, allocation_context) + offsetof(alloc_context, alloc_ptr);
+    view->offset_generation_allocation_limit = offsetof(generation, allocation_context) + offsetof(alloc_context, alloc_limit);
+    view->offset_generation_last_free_list_allocated = offsetof(generation, last_free_list_allocated);
+    view->offset_survived_size = offsetof(dynamic_data, survived_size);
+    view->offset_pinned_survived_size = offsetof(dynamic_data, pinned_survived_size);
+    view->offset_artificial_pinned_survived_size = offsetof(dynamic_data, artificial_pinned_survived_size);
+    view->offset_added_pinned_size = offsetof(dynamic_data, added_pinned_size);
+    view->offset_padding_size = offsetof(dynamic_data, padding_size);
+    view->aligned_min_object_size = Align (min_obj_size);
+    view->minimum_pre_pin_object_size = min_pre_pin_obj_size;
+    view->page_size = OS_PAGE_SIZE;
+    view->condemned_generation = settings.condemned_generation;
+    view->max_generation = max_generation;
+    view->promotion = settings.promotion;
+#ifdef MULTIPLE_HEAPS
+    view->multiple_heaps = 1;
+#endif //MULTIPLE_HEAPS
+    if (older_gen)
+    {
+        view->older_discards_if_no_fit = generation_allocator (older_gen)->discard_if_no_fit_p();
+    }
+}
+
+// Gets the part of the mark list for the region, and sweeps the region if it should not be planned.
+bool gc_heap::plan_enter_region (heap_segment* region,
+                                 BOOL& use_mark_list,
+                                 uint8_t**& mark_list_next,
+                                 uint8_t**& mark_list_end)
+{
+    if (use_mark_list)
+    {
+        mark_list_next = get_region_mark_list (use_mark_list, heap_segment_mem (region),
+                                               heap_segment_allocated (region), &mark_list_end);
+    }
+
+    if (!should_sweep_in_plan (region))
+    {
+        return false;
+    }
+
+    sweep_region_in_plan (region, use_mark_list, mark_list_next, mark_list_end);
+    return true;
+}
+
+void gc_heap::plan_finish_generation (generation* consing_gen, int plan_gen_num, int next_plan_gen_num, bool last_p)
+{
+    if (next_plan_gen_num >= 0)
+    {
+        process_last_np_surv_region (consing_gen, plan_gen_num, next_plan_gen_num);
+    }
+
+    if (last_p)
+    {
+        process_remaining_regions (next_plan_gen_num, consing_gen);
+    }
+}
+
+uint8_t* gc_heap::plan_allocate_in_older (generation* older_gen, size_t size, int from_gen_number, uint8_t* old_loc)
+{
+    return allocate_in_older_generation (older_gen, size, from_gen_number, old_loc);
+}
+
+uint8_t* gc_heap::plan_allocate_in_condemned (generation* consing_gen,
+                                              size_t size,
+                                              int from_gen_number,
+                                              BOOL* convert_to_pinned_p,
+                                              uint8_t* next_pinned_plug,
+                                              heap_segment* current_region,
+                                              uint8_t* old_loc)
+{
+    return allocate_in_condemned_generations (consing_gen, size, from_gen_number, convert_to_pinned_p,
+                                              next_pinned_plug, current_region, old_loc);
+}
+
+void gc_heap::plan_record_condemned_plug (generation* older_gen, size_t size)
+{
+#ifdef FEATURE_EVENT_TRACE
+    add_plug_in_condemned_info (older_gen, size);
+#endif //FEATURE_EVENT_TRACE
+}
+
+void gc_heap::plan_grow_mark_stack()
+{
+    if (!grow_mark_stack (mark_stack_array, mark_stack_array_length, MARK_STACK_INITIAL_LENGTH))
+    {
+        GCToEEInterface::HandleFatalError((unsigned int)CORINFO_EXCEPTION_GC);
+    }
+}
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 void gc_heap::plan_phase (int condemned_gen_number)
 {
     size_t old_gen2_allocated = 0;
@@ -4539,8 +4741,10 @@ void gc_heap::plan_phase (int condemned_gen_number)
     int pinned_survived_region = 0;
     uint8_t** mark_list_index = nullptr;
     uint8_t** mark_list_next = nullptr;
+#ifndef RELOCATE_COMPACT_IN_CSHARP
     if (use_mark_list)
         mark_list_next = get_region_mark_list (use_mark_list, x, end, &mark_list_index);
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 #else // USE_REGIONS
     assert (!marked (x));
     uint8_t** mark_list_next = &mark_list[0];
@@ -4734,11 +4938,13 @@ void gc_heap::plan_phase (int condemned_gen_number)
         gen_to_condemn_reasons.is_only_condition(gen_low_card_p));
 
 #ifdef USE_REGIONS
+#ifndef RELOCATE_COMPACT_IN_CSHARP
     if (should_sweep_in_plan (seg1))
     {
         sweep_region_in_plan (seg1, use_mark_list, mark_list_next, mark_list_index);
         x = end;
     }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 #else
     demotion_low = MAX_PTR;
     demotion_high = heap_segment_allocated (ephemeral_heap_segment);
@@ -4777,6 +4983,19 @@ void gc_heap::plan_phase (int condemned_gen_number)
     saved_pinned_plug_index = INVALID_SAVED_PINNED_PLUG_INDEX;
 #endif //DOUBLY_LINKED_FL
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    plan_plugs_view plugs_view{};
+    init_plan_plugs_view (&plugs_view, consing_gen, older_gen);
+    plugs_view.use_mark_list = use_mark_list;
+#ifdef FEATURE_EVENT_TRACE
+    plugs_view.record_free_list_info = record_fl_info_p;
+    plugs_view.fire_pinned_plug_events = fire_pinned_plug_events_p;
+#endif //FEATURE_EVENT_TRACE
+    RhpGCHeapPlanPlugs (&plugs_view);
+#ifdef FEATURE_EVENT_TRACE
+    recorded_fl_info_size = plugs_view.recorded_free_list_info_size;
+#endif //FEATURE_EVENT_TRACE
+#else // RELOCATE_COMPACT_IN_CSHARP
     while (1)
     {
         if (x >= end)
@@ -5301,6 +5520,7 @@ void gc_heap::plan_phase (int condemned_gen_number)
 
         x = find_next_marked (x, end, use_mark_list, mark_list_next, mark_list_index);
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 #ifndef USE_REGIONS
     while (!pinned_plug_que_empty_p())
@@ -9891,6 +10111,61 @@ extern "C" uint32_t F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanGrowLohPinnedQueu
 {
     return RH_GC_PLAN_HEAP(heap)plan_grow_loh_pinned_queue() ? 1 : 0;
 }
+
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+extern "C" uint32_t F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanEnterRegion)(
+    void* heap, void* region, int32_t* use_mark_list, uint8_t*** mark_list_next, uint8_t*** mark_list_end)
+{
+    return RH_GC_PLAN_HEAP(heap)plan_enter_region (static_cast<heap_segment*>(region), *use_mark_list, *mark_list_next, *mark_list_end) ? 1 : 0;
+}
+
+extern "C" void F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanFinishGeneration)(
+    void* heap, void* consing_gen, int32_t plan_gen_num, int32_t next_plan_gen_num, uint32_t is_last)
+{
+    RH_GC_PLAN_HEAP(heap)plan_finish_generation (static_cast<generation*>(consing_gen), plan_gen_num, next_plan_gen_num, (is_last != 0));
+}
+
+extern "C" uint8_t* F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanAllocateInOlder)(
+    void* heap, void* older_gen, size_t size, int32_t from_gen_number, uint8_t* old_loc)
+{
+    return RH_GC_PLAN_HEAP(heap)plan_allocate_in_older (static_cast<generation*>(older_gen), size, from_gen_number, old_loc);
+}
+
+extern "C" uint8_t* F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanAllocateInCondemned)(
+    void* heap,
+    void* consing_gen,
+    size_t size,
+    int32_t from_gen_number,
+    uint32_t* convert_to_pinned,
+    uint8_t* next_pinned_plug,
+    void* current_region,
+    uint8_t* old_loc)
+{
+    BOOL convert_to_pinned_p = FALSE;
+    uint8_t* new_address = RH_GC_PLAN_HEAP(heap)plan_allocate_in_condemned (
+        static_cast<generation*>(consing_gen), size, from_gen_number, &convert_to_pinned_p,
+        next_pinned_plug, static_cast<heap_segment*>(current_region), old_loc);
+    *convert_to_pinned = (convert_to_pinned_p ? 1 : 0);
+    return new_address;
+}
+
+extern "C" void F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanRecordCondemnedPlug)(void* heap, void* older_gen, size_t size)
+{
+    RH_GC_PLAN_HEAP(heap)plan_record_condemned_plug (static_cast<generation*>(older_gen), size);
+}
+
+extern "C" void F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanFirePinnedPlug)(uint8_t* plug_start, uint8_t* plug_end, size_t gap_size)
+{
+#ifdef FEATURE_EVENT_TRACE
+    FIRE_EVENT(PinPlugAtGCTime, plug_start, plug_end, (uint8_t*)gap_size);
+#endif //FEATURE_EVENT_TRACE
+}
+
+extern "C" void F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanGrowMarkStack)(void* heap)
+{
+    RH_GC_PLAN_HEAP(heap)plan_grow_mark_stack();
+}
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 #undef RH_GC_PLAN_EXPORT
 #undef RH_GC_PLAN_HEAP

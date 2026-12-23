@@ -79,6 +79,13 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapCommitAccountingEndWorkstation(
     int32_t should_count, int32_t exceeded, int32_t global_limit_exceeded, size_t base, size_t size,
     size_t limit, void* address, size_t hard_limit, int32_t* hard_limit_exceeded_p,
     int32_t rollback, size_t rollback_current_total, void* segment, void* high_address, int32_t h_number);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanEnterRegionWorkstation(void* heap, void* region, int32_t* use_mark_list, uint8_t*** mark_list_next, uint8_t*** mark_list_end);
+extern "C" void F_CALL_CONV RhpGCHeapPlanFinishGenerationWorkstation(void* heap, void* consing_gen, int32_t plan_gen_num, int32_t next_plan_gen_num, uint32_t is_last);
+extern "C" uint8_t* F_CALL_CONV RhpGCHeapPlanAllocateInOlderWorkstation(void* heap, void* older_gen, size_t size, int32_t from_gen_number, uint8_t* old_loc);
+extern "C" uint8_t* F_CALL_CONV RhpGCHeapPlanAllocateInCondemnedWorkstation(void* heap, void* consing_gen, size_t size, int32_t from_gen_number, uint32_t* convert_to_pinned, uint8_t* next_pinned_plug, void* current_region, uint8_t* old_loc);
+extern "C" void F_CALL_CONV RhpGCHeapPlanRecordCondemnedPlugWorkstation(void* heap, void* older_gen, size_t size);
+extern "C" void F_CALL_CONV RhpGCHeapPlanFirePinnedPlugWorkstation(uint8_t* plug_start, uint8_t* plug_end, size_t gap_size);
+extern "C" void F_CALL_CONV RhpGCHeapPlanGrowMarkStackWorkstation(void* heap);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowSegmentWorkstation(void* heap, void* segment, uint8_t* high_address);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowLohPinnedQueueWorkstation(void* heap);
 extern "C" void* F_CALL_CONV RhpGCHeapSohAdvanceRegionWorkstation(
@@ -152,6 +159,13 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapCommitAccountingEndServer(
     int32_t should_count, int32_t exceeded, int32_t global_limit_exceeded, size_t base, size_t size,
     size_t limit, void* address, size_t hard_limit, int32_t* hard_limit_exceeded_p,
     int32_t rollback, size_t rollback_current_total, void* segment, void* high_address, int32_t h_number);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanEnterRegionServer(void* heap, void* region, int32_t* use_mark_list, uint8_t*** mark_list_next, uint8_t*** mark_list_end);
+extern "C" void F_CALL_CONV RhpGCHeapPlanFinishGenerationServer(void* heap, void* consing_gen, int32_t plan_gen_num, int32_t next_plan_gen_num, uint32_t is_last);
+extern "C" uint8_t* F_CALL_CONV RhpGCHeapPlanAllocateInOlderServer(void* heap, void* older_gen, size_t size, int32_t from_gen_number, uint8_t* old_loc);
+extern "C" uint8_t* F_CALL_CONV RhpGCHeapPlanAllocateInCondemnedServer(void* heap, void* consing_gen, size_t size, int32_t from_gen_number, uint32_t* convert_to_pinned, uint8_t* next_pinned_plug, void* current_region, uint8_t* old_loc);
+extern "C" void F_CALL_CONV RhpGCHeapPlanRecordCondemnedPlugServer(void* heap, void* older_gen, size_t size);
+extern "C" void F_CALL_CONV RhpGCHeapPlanFirePinnedPlugServer(uint8_t* plug_start, uint8_t* plug_end, size_t gap_size);
+extern "C" void F_CALL_CONV RhpGCHeapPlanGrowMarkStackServer(void* heap);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowSegmentServer(void* heap, void* segment, uint8_t* high_address);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowLohPinnedQueueServer(void* heap);
 extern "C" void* F_CALL_CONV RhpGCHeapSohAdvanceRegionServer(
@@ -1212,6 +1226,87 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapCommitAccountingEnd(
     return RhpGCHeapCommitAccountingEndWorkstation(
         shouldCount, exceeded, globalLimitExceeded, base, size, limit, address, hardLimit,
         hardLimitExceeded, rollback, rollbackCurrentTotal, segment, highAddress, heapNumber);
+}
+
+extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanEnterRegion(void* heap, void* region, int32_t* useMarkList, uint8_t*** markListNext, uint8_t*** markListEnd)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapPlanEnterRegionServer(heap, region, useMarkList, markListNext, markListEnd);
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapPlanEnterRegionWorkstation(heap, region, useMarkList, markListNext, markListEnd);
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapPlanFinishGeneration(void* heap, void* consingGen, int32_t planGenNum, int32_t nextPlanGenNum, uint32_t isLast)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        RhpGCHeapPlanFinishGenerationServer(heap, consingGen, planGenNum, nextPlanGenNum, isLast);
+        return;
+    }
+#endif // FEATURE_SVR_GC
+    RhpGCHeapPlanFinishGenerationWorkstation(heap, consingGen, planGenNum, nextPlanGenNum, isLast);
+}
+
+extern "C" uint8_t* F_CALL_CONV RhpGCHeapPlanAllocateInOlder(void* heap, void* olderGen, size_t size, int32_t fromGenNumber, uint8_t* oldLoc)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapPlanAllocateInOlderServer(heap, olderGen, size, fromGenNumber, oldLoc);
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapPlanAllocateInOlderWorkstation(heap, olderGen, size, fromGenNumber, oldLoc);
+}
+
+extern "C" uint8_t* F_CALL_CONV RhpGCHeapPlanAllocateInCondemned(void* heap, void* consingGen, size_t size, int32_t fromGenNumber, uint32_t* convertToPinned, uint8_t* nextPinnedPlug, void* currentRegion, uint8_t* oldLoc)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapPlanAllocateInCondemnedServer(heap, consingGen, size, fromGenNumber, convertToPinned, nextPinnedPlug, currentRegion, oldLoc);
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapPlanAllocateInCondemnedWorkstation(heap, consingGen, size, fromGenNumber, convertToPinned, nextPinnedPlug, currentRegion, oldLoc);
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapPlanRecordCondemnedPlug(void* heap, void* olderGen, size_t size)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        RhpGCHeapPlanRecordCondemnedPlugServer(heap, olderGen, size);
+        return;
+    }
+#endif // FEATURE_SVR_GC
+    RhpGCHeapPlanRecordCondemnedPlugWorkstation(heap, olderGen, size);
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapPlanFirePinnedPlug(uint8_t* plugStart, uint8_t* plugEnd, size_t gapSize)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        RhpGCHeapPlanFirePinnedPlugServer(plugStart, plugEnd, gapSize);
+        return;
+    }
+#endif // FEATURE_SVR_GC
+    RhpGCHeapPlanFirePinnedPlugWorkstation(plugStart, plugEnd, gapSize);
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapPlanGrowMarkStack(void* heap)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        RhpGCHeapPlanGrowMarkStackServer(heap);
+        return;
+    }
+#endif // FEATURE_SVR_GC
+    RhpGCHeapPlanGrowMarkStackWorkstation(heap);
 }
 
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowSegment(void* heap, void* segment, uint8_t* highAddress)
