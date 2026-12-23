@@ -99,6 +99,12 @@ namespace System.Runtime
             internal uint DoublyLinkedFreeList;
             internal int CopyCards;
             internal uint InterlockedCardBundles;
+            internal uint* MarkArray;
+            internal byte* BackgroundSavedLowestAddress;
+            internal byte* BackgroundSavedHighestAddress;
+            internal byte* WriteWatchTable;
+            internal uint WriteWatchShift;
+            internal uint CopyMarkBits;
         }
 
         private unsafe struct CompactPlugState
@@ -320,10 +326,21 @@ namespace System.Runtime
 
             const nuint BgcMarkedByFgc = 2;
             const nuint MakeFreeObjectInCompact = 4;
+            if (view->CopyMarkBits != 0)
+            {
+                CopyCompactionMarkBits(view, dest, src, size);
+            }
+
+            bool setBackgroundMarkBits = false;
             bool makeFreeObject = false;
             if (view->DoublyLinkedFreeList != 0)
             {
-                Debug.Assert((*(nuint*)src & BgcMarkedByFgc) == 0);
+                setBackgroundMarkBits = (*(nuint*)src & BgcMarkedByFgc) != 0;
+                if (setBackgroundMarkBits)
+                {
+                    *(nuint*)src &= ~BgcMarkedByFgc;
+                }
+
                 makeFreeObject = size <= view->MinFreeItemSizeNoPrev && (*(nuint*)src & MakeFreeObjectInCompact) != 0;
                 if (makeFreeObject)
                 {
@@ -337,14 +354,88 @@ namespace System.Runtime
                 (nuint*)src - 1,
                 size / (nuint)sizeof(nuint));
 
+            if (setBackgroundMarkBits)
+            {
+                byte* destObject = dest;
+                byte* destEnd = dest + (nint)size;
+                while (destObject < destEnd)
+                {
+                    byte* nextObject = destObject + (nint)AlignCompactedObjectSize(GetObjectSize(destObject));
+                    SetCompactionMarkBit(view, destObject);
+                    destObject = nextObject;
+                }
+            }
+
             if (makeFreeObject)
             {
                 nuint fillerSize = *(nuint*)(dest + (nint)view->MinFreeItemSizeNoPrev);
                 FormatCompactionFreeObject(view, dest + (nint)size, fillerSize);
             }
 
+            if (view->WriteWatchTable is not null)
+            {
+                // The object header at the end of the range holds no references.
+                nuint firstByte = (nuint)dest >> (int)view->WriteWatchShift;
+                nuint lastByte = ((nuint)dest + size - (nuint)sizeof(nuint) - 1) >> (int)view->WriteWatchShift;
+                for (nuint index = firstByte; index <= lastByte; index++)
+                {
+                    view->WriteWatchTable[index] = 0xff;
+                }
+            }
+
             CopyCompactionCards(
                 view->CardTable, view->CardBundleTable, view->InterlockedCardBundles != 0, dest, src, size, view->CopyCards != 0);
+        }
+
+        private static unsafe nuint AlignCompactedObjectSize(nuint size) =>
+            (size + (nuint)sizeof(nuint) - 1) & ~((nuint)sizeof(nuint) - 1);
+
+        private static unsafe void CopyCompactionMarkBits(CompactRegionView* view, byte* dest, byte* src, nuint size)
+        {
+            nint relocation = (nint)dest - (nint)src;
+            byte* sourceEnd = src + (nint)size;
+            while (src < sourceEnd)
+            {
+                byte* nextObject = src + (nint)AlignCompactedObjectSize(GetObjectSize(src));
+
+                // Objects outside the range covered by the background GC count as marked.
+                bool marked = true;
+                if (src >= view->BackgroundSavedLowestAddress && src < view->BackgroundSavedHighestAddress)
+                {
+                    uint* markWord = GetCompactionMarkWord(view, src, out uint markBit);
+                    marked = (*markWord & markBit) != 0;
+                    if (marked)
+                    {
+                        *markWord &= ~markBit;
+                    }
+                }
+
+                if (marked)
+                {
+                    SetCompactionMarkBit(view, src + relocation);
+                }
+
+                src = nextObject;
+            }
+        }
+
+        private static unsafe void SetCompactionMarkBit(CompactRegionView* view, byte* objectAddress)
+        {
+            // With regions every heap saves the same background GC range.
+            if (objectAddress >= view->BackgroundSavedLowestAddress && objectAddress < view->BackgroundSavedHighestAddress)
+            {
+                uint* markWord = GetCompactionMarkWord(view, objectAddress, out uint markBit);
+
+                // A mark word covers less than a region, so no other heap updates it.
+                *markWord |= markBit;
+            }
+        }
+
+        private static unsafe uint* GetCompactionMarkWord(CompactRegionView* view, byte* objectAddress, out uint markBit)
+        {
+            nuint bitIndex = (nuint)objectAddress / (2 * (nuint)sizeof(nuint));
+            markBit = 1u << (int)(bitIndex % 32);
+            return view->MarkArray + (nint)(bitIndex / 32);
         }
 
         private static unsafe void CopyCompactionMemory(nuint* dest, nuint* src, nuint words)

@@ -125,11 +125,23 @@ struct compact_region_view
     uint32_t doubly_linked_free_list;
     BOOL copy_cards;
     uint32_t interlocked_card_bundles;
+    uint32_t* mark_array;
+    uint8_t* background_saved_lowest_address;
+    uint8_t* background_saved_highest_address;
+    // Null unless software write watch is enabled for the GC heap.
+    uint8_t* write_watch_table;
+    uint32_t write_watch_shift;
+    // Nonzero while background marking is in progress, so its mark bits must follow moved objects.
+    uint32_t copy_mark_bits;
 };
 
 static_assert(offsetof(compact_region_view, mark_size) == sizeof(void*) * 8);
 static_assert(offsetof(compact_region_view, before_last_plug) == sizeof(void*) * 23);
 static_assert(offsetof(compact_region_view, heap_verify_gc) == sizeof(void*) * 26);
+static_assert(offsetof(compact_region_view, mark_array) == sizeof(void*) * 26 + sizeof(uint32_t) * 4);
+#ifdef BACKGROUND_GC
+static_assert(mark_word_width == 32 && mark_bit_pitch == 2 * sizeof(void*));
+#endif // BACKGROUND_GC
 static_assert(plug_skew == sizeof(void*) && DATA_ALIGNMENT == sizeof(void*));
 static_assert(sizeof(plug_and_gap) == 4 * sizeof(void*));
 static_assert(sizeof(gap_reloc_pair) == 3 * sizeof(void*));
@@ -2310,17 +2322,6 @@ void gc_heap::compact_phase (int condemned_gen_number,
         }
     }
 
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-    bool compact_in_csharp = !reused_seg;
-#ifdef BACKGROUND_GC
-    compact_in_csharp = compact_in_csharp && !background_running_p() &&
-        current_c_gc_state == c_gc_state_free && current_sweep_seg == nullptr;
-#endif // BACKGROUND_GC
-#ifdef FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
-    compact_in_csharp = compact_in_csharp && !SoftwareWriteWatch::IsEnabledForGCHeap();
-#endif // FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
-#endif // RELOCATE_COMPACT_IN_CSHARP
-
     int stop_gen_idx = get_stop_generation_index (condemned_gen_number);
     for (int i = condemned_gen_number; i >= stop_gen_idx; i--)
     {
@@ -2346,68 +2347,77 @@ void gc_heap::compact_phase (int condemned_gen_number,
 
         size_t  end_brick = brick_of (end_address-1);
 #ifdef RELOCATE_COMPACT_IN_CSHARP
-        if (compact_in_csharp)
-        {
-            compact_region_view view{};
-            view.brick_table = brick_table;
-            view.lowest_address = lowest_address;
-            view.card_table = card_table;
+        assert (!reused_seg);
+        compact_region_view view{};
+        view.brick_table = brick_table;
+        view.lowest_address = lowest_address;
+        view.card_table = card_table;
 #ifdef FEATURE_MANUALLY_MANAGED_CARD_BUNDLES
-            view.card_bundle_table = card_bundle_table;
+        view.card_bundle_table = card_bundle_table;
 #endif // FEATURE_MANUALLY_MANAGED_CARD_BUNDLES
-            view.mark_stack_array = reinterpret_cast<uint8_t*>(mark_stack_array);
-            view.mark_stack_bos = &mark_stack_bos;
-            view.mark_stack_tos = mark_stack_tos;
-            view.oldest_pinned_plug = &oldest_pinned_plug;
-            view.mark_size = sizeof(mark);
-            view.offset_mark_first = offsetof(mark, first);
-            view.offset_saved_pre_plug_info = offsetof(mark, saved_pre_p);
-            view.offset_saved_post_plug_info = offsetof(mark, saved_post_p);
-            view.offset_saved_pre_plug_relocation = offsetof(mark, saved_pre_plug_reloc);
-            view.offset_saved_post_plug_relocation = offsetof(mark, saved_post_plug_reloc);
-            view.offset_saved_post_plug_info_start = offsetof(mark, saved_post_plug_info_start);
-            view.aligned_min_object_size = Align (min_obj_size);
-            view.min_free_item_size_no_prev = min_free_item_no_prev;
-            view.free_object_method_table = reinterpret_cast<size_t>(g_gc_pFreeObjectMethodTable);
-            view.num_components_offset = ArrayBase::GetOffsetOfNumComponents();
-            view.free_object_size = free_object_base_size;
-            view.array_base_size = sizeof(ArrayBase);
-            view.min_free_list_size = min_free_list;
+        view.mark_stack_array = reinterpret_cast<uint8_t*>(mark_stack_array);
+        view.mark_stack_bos = &mark_stack_bos;
+        view.mark_stack_tos = mark_stack_tos;
+        view.oldest_pinned_plug = &oldest_pinned_plug;
+        view.mark_size = sizeof(mark);
+        view.offset_mark_first = offsetof(mark, first);
+        view.offset_saved_pre_plug_info = offsetof(mark, saved_pre_p);
+        view.offset_saved_post_plug_info = offsetof(mark, saved_post_p);
+        view.offset_saved_pre_plug_relocation = offsetof(mark, saved_pre_plug_reloc);
+        view.offset_saved_post_plug_relocation = offsetof(mark, saved_post_plug_reloc);
+        view.offset_saved_post_plug_info_start = offsetof(mark, saved_post_plug_info_start);
+        view.aligned_min_object_size = Align (min_obj_size);
+        view.min_free_item_size_no_prev = min_free_item_no_prev;
+        view.free_object_method_table = reinterpret_cast<size_t>(g_gc_pFreeObjectMethodTable);
+        view.num_components_offset = ArrayBase::GetOffsetOfNumComponents();
+        view.free_object_size = free_object_base_size;
+        view.array_base_size = sizeof(ArrayBase);
+        view.min_free_list_size = min_free_list;
 #ifdef DOUBLY_LINKED_FL
-            view.free_list_prev_empty = reinterpret_cast<size_t>(PREV_EMPTY);
-            view.doubly_linked_free_list = 1;
+        view.free_list_prev_empty = reinterpret_cast<size_t>(PREV_EMPTY);
+        view.doubly_linked_free_list = 1;
 #endif // DOUBLY_LINKED_FL
 #ifdef VERIFY_HEAP
-            view.heap_verify_gc = (GCConfig::GetHeapVerifyLevel() & GCConfig::HEAPVERIFY_GC) != 0;
+        view.heap_verify_gc = (GCConfig::GetHeapVerifyLevel() & GCConfig::HEAPVERIFY_GC) != 0;
 #endif // VERIFY_HEAP
-            view.current_compacted_brick = ~((size_t)1);
-            view.copy_cards = (condemned_gen_number >= 1) || !clear_cards;
+        view.current_compacted_brick = ~((size_t)1);
+        view.copy_cards = (condemned_gen_number >= 1) || !clear_cards;
 #ifdef MULTIPLE_HEAPS
-            view.interlocked_card_bundles = 1;
+        view.interlocked_card_bundles = 1;
 #endif // MULTIPLE_HEAPS
-
-            // Destination brick state carries across source regions within this generation.
-            while (true)
-            {
-                RhpGCHeapCompactRegion (&view, current_brick, end_brick, end_address);
-                current_heap_segment = heap_segment_next_non_sip (current_heap_segment);
-                if (current_heap_segment == nullptr)
-                    break;
-
-                current_brick = brick_of (heap_segment_mem (current_heap_segment));
-                end_address = heap_segment_allocated (current_heap_segment);
-                end_brick = brick_of (end_address - 1);
-            }
-
-            if (view.before_last_plug != nullptr)
-            {
-                set_brick (view.current_compacted_brick,
-                           view.before_last_plug - brick_address (view.current_compacted_brick));
-            }
-            continue;
+#ifdef BACKGROUND_GC
+        view.mark_array = mark_array;
+        view.background_saved_lowest_address = background_saved_lowest_address;
+        view.background_saved_highest_address = background_saved_highest_address;
+        view.copy_mark_bits = (current_c_gc_state == c_gc_state_marking) ? 1 : 0;
+#endif // BACKGROUND_GC
+#ifdef FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
+        if (SoftwareWriteWatch::IsEnabledForGCHeap())
+        {
+            view.write_watch_table = SoftwareWriteWatch::GetTable();
+            view.write_watch_shift = SOFTWARE_WRITE_WATCH_AddressToTableByteIndexShift;
         }
-#endif // RELOCATE_COMPACT_IN_CSHARP
+#endif // FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
 
+        // Destination brick state carries across source regions within this generation.
+        while (true)
+        {
+            RhpGCHeapCompactRegion (&view, current_brick, end_brick, end_address);
+            current_heap_segment = heap_segment_next_non_sip (current_heap_segment);
+            if (current_heap_segment == nullptr)
+                break;
+
+            current_brick = brick_of (heap_segment_mem (current_heap_segment));
+            end_address = heap_segment_allocated (current_heap_segment);
+            end_brick = brick_of (end_address - 1);
+        }
+
+        if (view.before_last_plug != nullptr)
+        {
+            set_brick (view.current_compacted_brick,
+                       view.before_last_plug - brick_address (view.current_compacted_brick));
+        }
+#else // RELOCATE_COMPACT_IN_CSHARP
         compact_args args;
         args.last_plug = 0;
         args.before_last_plug = 0;
@@ -2477,6 +2487,7 @@ void gc_heap::compact_phase (int condemned_gen_number,
             }
             current_brick++;
         }
+#endif // RELOCATE_COMPACT_IN_CSHARP
     }
 
     recover_saved_pinned_info();
