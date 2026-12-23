@@ -125,6 +125,13 @@ static_assert(total_generation_count <= 5);
 static_assert(sizeof(((gc_generation_to_condemn_input*)nullptr)->high_frag) ==
               5 * sizeof(uint32_t));
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+extern "C" void F_CALL_CONV RhpGCHeapUpdateOldCardSurvived(
+    size_t* survived_per_region,
+    size_t* old_card_survived_per_region,
+    size_t region_count);
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 extern "C" void F_CALL_CONV RhpGCHeapGenerationToCondemn(
     gc_generation_to_condemn_input* input,
     gc_generation_to_condemn_output* output);
@@ -4074,6 +4081,9 @@ void gc_heap::update_old_card_survived()
 {
     if (!survived_per_region) return;
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    RhpGCHeapUpdateOldCardSurvived (survived_per_region, old_card_survived_per_region, region_count);
+#else // RELOCATE_COMPACT_IN_CSHARP
     for (size_t region_index = 0; region_index < region_count; region_index++)
     {
         old_card_survived_per_region[region_index] = survived_per_region[region_index] -
@@ -4084,6 +4094,7 @@ void gc_heap::update_old_card_survived()
                 region_index, survived_per_region[region_index], old_card_survived_per_region[region_index]));
         }
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 void gc_heap::update_planned_gen0_free_space (size_t free_size, uint8_t* plug)

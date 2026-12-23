@@ -81,6 +81,43 @@ extern "C" size_t F_CALL_CONV RhpGCHeapMarkThroughOverflow(
     void* first_segment,
     uint8_t* min_address,
     uint8_t* max_address);
+
+struct mark_list_pieces_view
+{
+    uint8_t** mark_list;
+    uint8_t** mark_list_end;
+    uint8_t*** piece_start;
+    uint8_t*** piece_end;
+    size_t region_count;
+    uint8_t* lowest_address;
+    uint8_t* seg_mapping_table;
+    size_t seg_mapping_entry_size;
+    int segment_shift;
+};
+
+struct survived_bytes_view
+{
+    size_t** survived_per_region;
+    size_t** old_card_survived_per_region;
+    uint8_t* lowest_address;
+    size_t offset_survived;
+    size_t offset_old_card_survived;
+    int heap_count;
+    int segment_shift;
+};
+
+static_assert(offsetof(mark_list_pieces_view, segment_shift) == sizeof(void*) * 8);
+static_assert(offsetof(survived_bytes_view, segment_shift) == sizeof(void*) * 5 + sizeof(int));
+
+extern "C" uint8_t** F_CALL_CONV RhpGCHeapEqualizeMarkLists(
+    uint8_t** first_mark_list,
+    size_t mark_list_size,
+    size_t* mark_counts,
+    size_t total_mark_count,
+    int heap_count,
+    int this_heap_number);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapSplitMarkList(mark_list_pieces_view* view);
+extern "C" void F_CALL_CONV RhpGCHeapSyncPromotedBytes(survived_bytes_view* view, void* first_region);
 #endif // RELOCATE_COMPACT_IN_CSHARP
 
 #ifndef RELOCATE_COMPACT_IN_CSHARP
@@ -593,6 +630,7 @@ void gc_heap::clear_mark_array (uint8_t* from, uint8_t* end)
 
 #endif //BACKGROUND_GC
 #ifdef MULTIPLE_HEAPS
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 static size_t target_mark_count_for_heap (size_t total_mark_count, int heap_count, int heap_number)
 {
     // compute the average (rounded down)
@@ -607,6 +645,7 @@ static size_t target_mark_count_for_heap (size_t total_mark_count, int heap_coun
     else
         return average_mark_count;
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 NOINLINE
 uint8_t** gc_heap::equalize_mark_lists (size_t total_mark_list_size)
@@ -627,6 +666,10 @@ uint8_t** gc_heap::equalize_mark_lists (size_t total_mark_list_size)
     // this should agree with our input parameter
     assert(total_mark_count == total_mark_list_size);
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    assert (mark_list == &g_mark_list[heap_number * mark_list_size]);
+    return RhpGCHeapEqualizeMarkLists (g_mark_list, mark_list_size, local_mark_count, total_mark_count, n_heaps, heap_number);
+#else // RELOCATE_COMPACT_IN_CSHARP
     // compute the target count for this heap
     size_t this_target_mark_count = target_mark_count_for_heap (total_mark_count, n_heaps, heap_number);
 
@@ -675,6 +718,7 @@ uint8_t** gc_heap::equalize_mark_lists (size_t total_mark_list_size)
         }
     }
     return (mark_list + local_mark_count[heap_number]);
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 NOINLINE
@@ -820,6 +864,25 @@ size_t gc_heap::sort_mark_list()
     }
 #endif //USE_VXSORT
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    assert (g_mark_list_piece_size >= region_count);
+    assert (g_mark_list_piece_total_size >= region_count*n_heaps);
+
+    mark_list_pieces_view view{};
+    view.mark_list = mark_list;
+    view.mark_list_end = local_mark_list_index;
+    view.piece_start = mark_list_piece_start;
+    view.piece_end = mark_list_piece_end;
+    view.region_count = region_count;
+    view.lowest_address = g_gc_lowest_address;
+    view.seg_mapping_table = reinterpret_cast<uint8_t*>(seg_mapping_table);
+    view.seg_mapping_entry_size = sizeof(seg_mapping);
+    view.segment_shift = min_segment_size_shr;
+    if (RhpGCHeapSplitMarkList (&view) == 0)
+    {
+        FATAL_GC_ERROR();
+    }
+#else // RELOCATE_COMPACT_IN_CSHARP
     uint8_t** x = mark_list;
 
 #ifdef USE_REGIONS
@@ -943,6 +1006,7 @@ size_t gc_heap::sort_mark_list()
     }
 
 #undef predicate
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
     return total_mark_list_size;
 }
@@ -1344,6 +1408,30 @@ void gc_heap::sync_promoted_bytes()
                               (total_generation_count - 1) : settings.condemned_generation);
     int stop_gen_idx = get_stop_generation_index (condemned_gen_number);
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+#ifdef MULTIPLE_HEAPS
+    size_t* survived[MAX_SUPPORTED_HEAPS];
+    size_t* old_card_survived[MAX_SUPPORTED_HEAPS];
+    for (int i = 0; i < n_heaps; i++)
+    {
+        survived[i] = g_heaps[i]->survived_per_region;
+        old_card_survived[i] = g_heaps[i]->old_card_survived_per_region;
+    }
+#else // MULTIPLE_HEAPS
+    size_t* survived[] = { survived_per_region };
+    size_t* old_card_survived[] = { old_card_survived_per_region };
+#endif // MULTIPLE_HEAPS
+
+    survived_bytes_view view{};
+    view.survived_per_region = survived;
+    view.old_card_survived_per_region = old_card_survived;
+    view.lowest_address = g_gc_lowest_address;
+    view.offset_survived = offsetof(heap_segment, survived);
+    view.offset_old_card_survived = offsetof(heap_segment, old_card_survived);
+    view.heap_count = n_heaps;
+    view.segment_shift = min_segment_size_shr;
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 #ifdef MULTIPLE_HEAPS
 // We gather all the promoted bytes for a region recorded by all threads into that region's survived
 // for plan phase. sore_mark_list will be called shortly and will start using the same storage that
@@ -1362,6 +1450,9 @@ void gc_heap::sync_promoted_bytes()
             generation* condemned_gen = hp->generation_of (gen_idx);
             heap_segment* current_region = heap_segment_rw (generation_start_segment (condemned_gen));
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+            RhpGCHeapSyncPromotedBytes (&view, current_region);
+#else // RELOCATE_COMPACT_IN_CSHARP
             while (current_region)
             {
                 size_t region_index = get_basic_region_index_for_address (heap_segment_mem (current_region));
@@ -1392,6 +1483,7 @@ void gc_heap::sync_promoted_bytes()
 
                 current_region = heap_segment_next (current_region);
             }
+#endif // RELOCATE_COMPACT_IN_CSHARP
         }
     }
 }

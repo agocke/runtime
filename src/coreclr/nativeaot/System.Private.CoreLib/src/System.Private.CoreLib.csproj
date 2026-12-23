@@ -533,6 +533,9 @@
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.Memory.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.Memory.cs</Link>
     </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.MarkList.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.MarkList.cs</Link>
+    </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.MarkPhase.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.MarkPhase.cs</Link>
     </Compile>
