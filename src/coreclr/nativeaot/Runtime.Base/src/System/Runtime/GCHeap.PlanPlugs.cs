@@ -70,6 +70,20 @@ namespace System.Runtime
             internal nuint AlignedMinObjectSize;
             internal nuint MinimumPrePinObjectSize;
             internal nuint PageSize;
+            internal nuint* Gen0PinnedFreeSpace;
+            internal byte* Gen0LargeChunkFound;
+            internal nuint Gen0LargeChunkSize;
+            internal nuint MaximumPaddedPlugSize;
+            internal nuint OffsetMarkContextStartRegion;
+            internal nuint OffsetRegionPlanAllocated;
+            internal nuint OffsetRegionGenerationNumber;
+            internal nuint OffsetGenerationAllocationSegment;
+            internal nuint OffsetGenerationContextStartRegion;
+            internal nuint OffsetGenerationCondemnedAllocated;
+            internal nuint OffsetGenerationAllocationSize;
+            internal nuint OffsetGenerationFreeObjectSpace;
+            internal nuint OffsetGenerationPinnedSweepSize;
+            internal nuint OffsetGenerationPinnedCompactSize;
 
             // Output: the size of the plugs recorded for the GCFitBucketInfo event.
             internal nuint RecordedFreeListInfoSize;
@@ -450,18 +464,8 @@ namespace System.Runtime
                 }
             }
 
-            uint converted = 0;
-            byte* newAddress = InternalCalls.RhpGCHeapPlanAllocateInCondemned(
-                view->Heap,
-                view->ConsingGeneration,
-                plugSize,
-                state->OldGeneration,
-                &converted,
-                nextPinnedPlug,
-                state->Region,
-                plugStart);
-            convertToPinned = converted != 0;
-
+            byte* newAddress = AllocateInCondemnedGenerations(
+                view, state, plugStart, plugSize, nextPinnedPlug, out convertToPinned);
             if (view->RecordFreeListInfo != 0)
             {
                 InternalCalls.RhpGCHeapPlanRecordCondemnedPlug(view->Heap, view->OlderGeneration, plugSize);
@@ -604,14 +608,7 @@ namespace System.Runtime
             Debug.Assert(pinnedPlug == *(byte**)(entry + (nint)view->OffsetMarkFirst));
             *(nuint*)(entry + (nint)view->OffsetMarkLength) = plugSize;
             (*view->MarkStackTop)++;
-
-            // End the allocation context at the oldest pinned plug if that is in it.
-            byte* oldestPlug = *(byte**)(PinnedPlugEntry(view, *view->MarkStackBottom) + (nint)view->OffsetMarkFirst);
-            byte** limit = ConsingField(view, view->OffsetGenerationAllocationLimit);
-            if (oldestPlug >= *ConsingField(view, view->OffsetGenerationAllocationPointer) && oldestPlug < *limit)
-            {
-                *limit = oldestPlug;
-            }
+            LimitAllocationToNextPin(view);
         }
 
         private static unsafe void AddPlugToTree(

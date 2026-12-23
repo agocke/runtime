@@ -223,17 +223,14 @@ namespace System.Runtime
         internal static extern unsafe byte* RhpGCHeapPlanAllocateInOlder(
             byte* heap, byte* olderGeneration, nuint size, int fromGeneration, byte* oldAddress);
 
-        [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanAllocateInCondemned")]
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanSetRegionGeneration")]
         [MethodImpl(MethodImplOptions.InternalCall)]
-        internal static extern unsafe byte* RhpGCHeapPlanAllocateInCondemned(
-            byte* heap,
-            byte* consingGeneration,
-            nuint size,
-            int fromGeneration,
-            uint* convertToPinned,
-            byte* nextPinnedPlug,
-            RuntimeExports.HeapSegmentPrefix* currentRegion,
-            byte* oldAddress);
+        internal static extern unsafe void RhpGCHeapPlanSetRegionGeneration(
+            byte* heap, RuntimeExports.HeapSegmentPrefix* region, int planGeneration);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanFatalError")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern void RhpGCHeapPlanFatalError();
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanRecordCondemnedPlug")]
         [MethodImpl(MethodImplOptions.InternalCall)]

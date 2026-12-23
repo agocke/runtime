@@ -6059,7 +6059,7 @@ public:
     PER_HEAP_METHOD bool plan_enter_region (heap_segment* region, BOOL& use_mark_list, uint8_t**& mark_list_next, uint8_t**& mark_list_end);
     PER_HEAP_METHOD void plan_finish_generation (generation* consing_gen, int plan_gen_num, int next_plan_gen_num, bool last_p);
     PER_HEAP_METHOD uint8_t* plan_allocate_in_older (generation* older_gen, size_t size, int from_gen_number, uint8_t* old_loc);
-    PER_HEAP_METHOD uint8_t* plan_allocate_in_condemned (generation* consing_gen, size_t size, int from_gen_number, BOOL* convert_to_pinned_p, uint8_t* next_pinned_plug, heap_segment* current_region, uint8_t* old_loc);
+    PER_HEAP_METHOD void plan_set_region_generation (heap_segment* region, int plan_gen_num);
     PER_HEAP_METHOD void plan_record_condemned_plug (generation* older_gen, size_t size);
     PER_HEAP_METHOD void plan_grow_mark_stack();
 #endif // RELOCATE_COMPACT_IN_CSHARP

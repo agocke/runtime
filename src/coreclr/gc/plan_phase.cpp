@@ -194,6 +194,20 @@ struct plan_plugs_view
     size_t aligned_min_object_size;
     size_t minimum_pre_pin_object_size;
     size_t page_size;
+    size_t* gen0_pinned_free_space;
+    bool* gen0_large_chunk_found;
+    size_t gen0_large_chunk_size;
+    size_t maximum_padded_plug_size;
+    size_t offset_mark_context_start_region;
+    size_t offset_region_plan_allocated;
+    size_t offset_region_generation_number;
+    size_t offset_generation_allocation_segment;
+    size_t offset_generation_context_start_region;
+    size_t offset_generation_condemned_allocated;
+    size_t offset_generation_allocation_size;
+    size_t offset_generation_free_object_space;
+    size_t offset_generation_pinned_sweep_size;
+    size_t offset_generation_pinned_compact_size;
     size_t recorded_free_list_info_size;
     int32_t condemned_generation;
     int32_t max_generation;
@@ -205,8 +219,8 @@ struct plan_plugs_view
     int32_t older_discards_if_no_fit;
 };
 
-static_assert(offsetof(plan_plugs_view, condemned_generation) == sizeof(void*) * 47);
-static_assert(sizeof(plan_plugs_view) == sizeof(void*) * 47 + sizeof(int32_t) * 8);
+static_assert(offsetof(plan_plugs_view, condemned_generation) == sizeof(void*) * 61);
+static_assert(sizeof(plan_plugs_view) == sizeof(void*) * 61 + sizeof(int32_t) * 8);
 
 extern "C" void F_CALL_CONV RhpGCHeapPlanPlugs(plan_plugs_view* view);
 
@@ -4464,6 +4478,20 @@ void gc_heap::init_plan_plugs_view (plan_plugs_view* view, generation* consing_g
     view->aligned_min_object_size = Align (min_obj_size);
     view->minimum_pre_pin_object_size = min_pre_pin_obj_size;
     view->page_size = OS_PAGE_SIZE;
+    view->gen0_pinned_free_space = &gen0_pinned_free_space;
+    view->gen0_large_chunk_found = &gen0_large_chunk_found;
+    view->gen0_large_chunk_size = END_SPACE_AFTER_GC_FL;
+    view->maximum_padded_plug_size = ((size_t)1 << min_segment_size_shr) - sizeof (aligned_plug_and_gap);
+    view->offset_mark_context_start_region = offsetof(mark, allocation_context_start_region);
+    view->offset_region_plan_allocated = offsetof(heap_segment, plan_allocated);
+    view->offset_region_generation_number = offsetof(heap_segment, gen_num);
+    view->offset_generation_allocation_segment = offsetof(generation, allocation_segment);
+    view->offset_generation_context_start_region = offsetof(generation, allocation_context_start_region);
+    view->offset_generation_condemned_allocated = offsetof(generation, condemned_allocated);
+    view->offset_generation_allocation_size = offsetof(generation, allocation_size);
+    view->offset_generation_free_object_space = offsetof(generation, free_obj_space);
+    view->offset_generation_pinned_sweep_size = offsetof(generation, pinned_allocation_sweep_size);
+    view->offset_generation_pinned_compact_size = offsetof(generation, pinned_allocation_compact_size);
     view->condemned_generation = settings.condemned_generation;
     view->max_generation = max_generation;
     view->promotion = settings.promotion;
@@ -4515,16 +4543,9 @@ uint8_t* gc_heap::plan_allocate_in_older (generation* older_gen, size_t size, in
     return allocate_in_older_generation (older_gen, size, from_gen_number, old_loc);
 }
 
-uint8_t* gc_heap::plan_allocate_in_condemned (generation* consing_gen,
-                                              size_t size,
-                                              int from_gen_number,
-                                              BOOL* convert_to_pinned_p,
-                                              uint8_t* next_pinned_plug,
-                                              heap_segment* current_region,
-                                              uint8_t* old_loc)
+void gc_heap::plan_set_region_generation (heap_segment* region, int plan_gen_num)
 {
-    return allocate_in_condemned_generations (consing_gen, size, from_gen_number, convert_to_pinned_p,
-                                              next_pinned_plug, current_region, old_loc);
+    set_region_plan_gen_num (region, plan_gen_num);
 }
 
 void gc_heap::plan_record_condemned_plug (generation* older_gen, size_t size)
@@ -10131,22 +10152,14 @@ extern "C" uint8_t* F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanAllocateInOlder)(
     return RH_GC_PLAN_HEAP(heap)plan_allocate_in_older (static_cast<generation*>(older_gen), size, from_gen_number, old_loc);
 }
 
-extern "C" uint8_t* F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanAllocateInCondemned)(
-    void* heap,
-    void* consing_gen,
-    size_t size,
-    int32_t from_gen_number,
-    uint32_t* convert_to_pinned,
-    uint8_t* next_pinned_plug,
-    void* current_region,
-    uint8_t* old_loc)
+extern "C" void F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanSetRegionGeneration)(void* heap, void* region, int32_t plan_gen_num)
 {
-    BOOL convert_to_pinned_p = FALSE;
-    uint8_t* new_address = RH_GC_PLAN_HEAP(heap)plan_allocate_in_condemned (
-        static_cast<generation*>(consing_gen), size, from_gen_number, &convert_to_pinned_p,
-        next_pinned_plug, static_cast<heap_segment*>(current_region), old_loc);
-    *convert_to_pinned = (convert_to_pinned_p ? 1 : 0);
-    return new_address;
+    RH_GC_PLAN_HEAP(heap)plan_set_region_generation (static_cast<heap_segment*>(region), plan_gen_num);
+}
+
+extern "C" void F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanFatalError)()
+{
+    FATAL_GC_ERROR();
 }
 
 extern "C" void F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanRecordCondemnedPlug)(void* heap, void* older_gen, size_t size)

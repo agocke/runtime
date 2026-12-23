@@ -82,7 +82,8 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapCommitAccountingEndWorkstation(
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanEnterRegionWorkstation(void* heap, void* region, int32_t* use_mark_list, uint8_t*** mark_list_next, uint8_t*** mark_list_end);
 extern "C" void F_CALL_CONV RhpGCHeapPlanFinishGenerationWorkstation(void* heap, void* consing_gen, int32_t plan_gen_num, int32_t next_plan_gen_num, uint32_t is_last);
 extern "C" uint8_t* F_CALL_CONV RhpGCHeapPlanAllocateInOlderWorkstation(void* heap, void* older_gen, size_t size, int32_t from_gen_number, uint8_t* old_loc);
-extern "C" uint8_t* F_CALL_CONV RhpGCHeapPlanAllocateInCondemnedWorkstation(void* heap, void* consing_gen, size_t size, int32_t from_gen_number, uint32_t* convert_to_pinned, uint8_t* next_pinned_plug, void* current_region, uint8_t* old_loc);
+extern "C" void F_CALL_CONV RhpGCHeapPlanSetRegionGenerationWorkstation(void* heap, void* region, int32_t plan_gen_num);
+extern "C" void F_CALL_CONV RhpGCHeapPlanFatalErrorWorkstation();
 extern "C" void F_CALL_CONV RhpGCHeapPlanRecordCondemnedPlugWorkstation(void* heap, void* older_gen, size_t size);
 extern "C" void F_CALL_CONV RhpGCHeapPlanFirePinnedPlugWorkstation(uint8_t* plug_start, uint8_t* plug_end, size_t gap_size);
 extern "C" void F_CALL_CONV RhpGCHeapPlanGrowMarkStackWorkstation(void* heap);
@@ -162,7 +163,8 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapCommitAccountingEndServer(
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanEnterRegionServer(void* heap, void* region, int32_t* use_mark_list, uint8_t*** mark_list_next, uint8_t*** mark_list_end);
 extern "C" void F_CALL_CONV RhpGCHeapPlanFinishGenerationServer(void* heap, void* consing_gen, int32_t plan_gen_num, int32_t next_plan_gen_num, uint32_t is_last);
 extern "C" uint8_t* F_CALL_CONV RhpGCHeapPlanAllocateInOlderServer(void* heap, void* older_gen, size_t size, int32_t from_gen_number, uint8_t* old_loc);
-extern "C" uint8_t* F_CALL_CONV RhpGCHeapPlanAllocateInCondemnedServer(void* heap, void* consing_gen, size_t size, int32_t from_gen_number, uint32_t* convert_to_pinned, uint8_t* next_pinned_plug, void* current_region, uint8_t* old_loc);
+extern "C" void F_CALL_CONV RhpGCHeapPlanSetRegionGenerationServer(void* heap, void* region, int32_t plan_gen_num);
+extern "C" void F_CALL_CONV RhpGCHeapPlanFatalErrorServer();
 extern "C" void F_CALL_CONV RhpGCHeapPlanRecordCondemnedPlugServer(void* heap, void* older_gen, size_t size);
 extern "C" void F_CALL_CONV RhpGCHeapPlanFirePinnedPlugServer(uint8_t* plug_start, uint8_t* plug_end, size_t gap_size);
 extern "C" void F_CALL_CONV RhpGCHeapPlanGrowMarkStackServer(void* heap);
@@ -1262,15 +1264,28 @@ extern "C" uint8_t* F_CALL_CONV RhpGCHeapPlanAllocateInOlder(void* heap, void* o
     return RhpGCHeapPlanAllocateInOlderWorkstation(heap, olderGen, size, fromGenNumber, oldLoc);
 }
 
-extern "C" uint8_t* F_CALL_CONV RhpGCHeapPlanAllocateInCondemned(void* heap, void* consingGen, size_t size, int32_t fromGenNumber, uint32_t* convertToPinned, uint8_t* nextPinnedPlug, void* currentRegion, uint8_t* oldLoc)
+extern "C" void F_CALL_CONV RhpGCHeapPlanSetRegionGeneration(void* heap, void* region, int32_t planGenNum)
 {
 #ifdef FEATURE_SVR_GC
     if (GCHeapUtilities::IsServerHeap())
     {
-        return RhpGCHeapPlanAllocateInCondemnedServer(heap, consingGen, size, fromGenNumber, convertToPinned, nextPinnedPlug, currentRegion, oldLoc);
+        RhpGCHeapPlanSetRegionGenerationServer(heap, region, planGenNum);
+        return;
     }
 #endif // FEATURE_SVR_GC
-    return RhpGCHeapPlanAllocateInCondemnedWorkstation(heap, consingGen, size, fromGenNumber, convertToPinned, nextPinnedPlug, currentRegion, oldLoc);
+    RhpGCHeapPlanSetRegionGenerationWorkstation(heap, region, planGenNum);
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapPlanFatalError()
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        RhpGCHeapPlanFatalErrorServer();
+        return;
+    }
+#endif // FEATURE_SVR_GC
+    RhpGCHeapPlanFatalErrorWorkstation();
 }
 
 extern "C" void F_CALL_CONV RhpGCHeapPlanRecordCondemnedPlug(void* heap, void* olderGen, size_t size)
