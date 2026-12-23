@@ -11,8 +11,7 @@ namespace WKS
 {
 #endif // SERVER_GC
 
-#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
-    defined(USE_REGIONS) && !defined(SERVER_GC) && !defined(FEATURE_STRUCTALIGN) && !defined(FEATURE_CARD_MARKING_STEALING)
+#ifdef RELOCATE_COMPACT_IN_CSHARP
 struct relocate_survivors_view
 {
     uint8_t** last_plug;
@@ -50,6 +49,8 @@ struct relocate_survivors_view
     int region_demoted_mask;
     uint32_t* card_bundle_table;
     size_t card_bundle_size;
+    // Card bundle words can span regions owned by different heaps.
+    uint32_t interlocked_card_bundles;
 };
 
 static_assert(sizeof(BOOL) == sizeof(int));
@@ -66,7 +67,13 @@ extern "C" void F_CALL_CONV RhpGCHeapRelocateUohObjects(
     uint8_t* first_object,
     uint8_t* end_address);
 
-#ifdef SHORT_PLUGS
+extern "C" void F_CALL_CONV RhpGCHeapRelocateSweptInPlanObjects(
+    relocate_survivors_view* view,
+    uint8_t* first_object,
+    uint8_t* end_address,
+    int parent_plan_generation,
+    int region_plan_generation_shift);
+
 struct compact_region_view
 {
     short* brick_table;
@@ -98,6 +105,7 @@ struct compact_region_view
     uint32_t heap_verify_gc;
     uint32_t doubly_linked_free_list;
     BOOL copy_cards;
+    uint32_t interlocked_card_bundles;
 };
 
 static_assert(offsetof(compact_region_view, mark_size) == sizeof(void*) * 8);
@@ -121,8 +129,7 @@ extern "C" void F_CALL_CONV RhpGCHeapCompactRegion(
     size_t current_brick,
     size_t end_brick,
     uint8_t* end_address);
-#endif // SHORT_PLUGS
-#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS && USE_REGIONS && !SERVER_GC && !FEATURE_STRUCTALIGN && !FEATURE_CARD_MARKING_STEALING
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 void memcopy (uint8_t* dmem, uint8_t* smem, size_t size)
 {
@@ -521,6 +528,19 @@ heap_segment* gc_heap::relocate_advance_to_non_sip (heap_segment* region)
                 (use_sip_demotion ? "Sd" : "d")));
             uint8_t* x = heap_segment_mem (current_region);
             uint8_t* end = heap_segment_allocated (current_region);
+
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+            if (!use_native_relocation_p())
+            {
+                relocate_survivors_view view{};
+                init_relocation_view (&view);
+                RhpGCHeapRelocateSweptInPlanObjects (&view, x, end,
+                                                     (use_sip_demotion ? plan_gen_num : -1),
+                                                     RI_PLAN_GEN_SHR);
+                current_region = heap_segment_next (current_region);
+                continue;
+            }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
             // For SIP regions, we go linearly in the region and relocate each object's references.
             while (x < end)
@@ -1164,8 +1184,7 @@ void gc_heap::relocate_survivors_in_brick (uint8_t* tree, relocate_args* args)
     }
 }
 
-#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
-    defined(USE_REGIONS) && !defined(SERVER_GC) && !defined(FEATURE_STRUCTALIGN) && !defined(FEATURE_CARD_MARKING_STEALING)
+#ifdef RELOCATE_COMPACT_IN_CSHARP
 bool gc_heap::use_native_relocation_p()
 {
     bool use_native = false;
@@ -1199,6 +1218,9 @@ void gc_heap::init_relocation_view (relocate_survivors_view* view)
     view->card_bundle_table = card_bundle_table;
     view->card_bundle_size = card_bundle_size;
 #endif // FEATURE_MANUALLY_MANAGED_CARD_BUNDLES
+#ifdef MULTIPLE_HEAPS
+    view->interlocked_card_bundles = 1;
+#endif // MULTIPLE_HEAPS
 }
 
 void gc_heap::relocate_survivors_in_brick_nativeaot (uint8_t* tree,
@@ -1246,7 +1268,7 @@ void gc_heap::relocate_survivors_in_brick_nativeaot (uint8_t* tree,
 
     RhpGCHeapRelocateSurvivorsInBrick(&view, tree, final_plug_end);
 }
-#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS && USE_REGIONS && !SERVER_GC && !FEATURE_STRUCTALIGN && !FEATURE_CARD_MARKING_STEALING
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 heap_segment* gc_heap::get_start_segment (generation* gen)
 {
@@ -1309,8 +1331,7 @@ void gc_heap::relocate_survivors (int condemned_gen_number,
                 {
                     {
                         assert (!(args.is_shortened));
-#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
-    defined(USE_REGIONS) && !defined(SERVER_GC) && !defined(FEATURE_STRUCTALIGN) && !defined(FEATURE_CARD_MARKING_STEALING)
+#ifdef RELOCATE_COMPACT_IN_CSHARP
                         relocate_survivors_in_brick_nativeaot (nullptr,
                                                                 heap_segment_allocated (current_heap_segment),
                                                                 &args);
@@ -1320,7 +1341,7 @@ void gc_heap::relocate_survivors (int condemned_gen_number,
                                                     args.is_shortened,
                                                     args.pinned_plug_entry);
                         args.last_plug = nullptr;
-#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS && USE_REGIONS && !SERVER_GC && !FEATURE_STRUCTALIGN && !FEATURE_CARD_MARKING_STEALING
+#endif // RELOCATE_COMPACT_IN_CSHARP
                     }
 
                     args.last_plug = nullptr;
@@ -1352,8 +1373,7 @@ void gc_heap::relocate_survivors (int condemned_gen_number,
 
                 if (brick_entry >= 0)
                 {
-#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
-    defined(USE_REGIONS) && !defined(SERVER_GC) && !defined(FEATURE_STRUCTALIGN) && !defined(FEATURE_CARD_MARKING_STEALING)
+#ifdef RELOCATE_COMPACT_IN_CSHARP
                     relocate_survivors_in_brick_nativeaot (brick_address (current_brick) +
                                                           brick_entry - 1,
                                                           nullptr,
@@ -1362,7 +1382,7 @@ void gc_heap::relocate_survivors (int condemned_gen_number,
                     relocate_survivors_in_brick (brick_address (current_brick) +
                                                 brick_entry -1,
                                                 &args);
-#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS && USE_REGIONS && !SERVER_GC && !FEATURE_STRUCTALIGN && !FEATURE_CARD_MARKING_STEALING
+#endif // RELOCATE_COMPACT_IN_CSHARP
                 }
             }
             current_brick++;
@@ -2279,9 +2299,7 @@ void gc_heap::compact_phase (int condemned_gen_number,
         }
     }
 
-#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
-    defined(USE_REGIONS) && !defined(SERVER_GC) && !defined(FEATURE_STRUCTALIGN) && \
-    !defined(FEATURE_CARD_MARKING_STEALING) && defined(SHORT_PLUGS)
+#ifdef RELOCATE_COMPACT_IN_CSHARP
     bool compact_in_csharp = !reused_seg;
 #ifdef BACKGROUND_GC
     compact_in_csharp = compact_in_csharp && !background_running_p() &&
@@ -2293,7 +2311,7 @@ void gc_heap::compact_phase (int condemned_gen_number,
 #ifdef FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
     compact_in_csharp = compact_in_csharp && !SoftwareWriteWatch::IsEnabledForGCHeap();
 #endif // FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
-#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS && USE_REGIONS && !SERVER_GC && !FEATURE_STRUCTALIGN && !FEATURE_CARD_MARKING_STEALING && SHORT_PLUGS
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
     int stop_gen_idx = get_stop_generation_index (condemned_gen_number);
     for (int i = condemned_gen_number; i >= stop_gen_idx; i--)
@@ -2319,9 +2337,7 @@ void gc_heap::compact_phase (int condemned_gen_number,
 #endif //!USE_REGIONS
 
         size_t  end_brick = brick_of (end_address-1);
-#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
-    defined(USE_REGIONS) && !defined(SERVER_GC) && !defined(FEATURE_STRUCTALIGN) && \
-    !defined(FEATURE_CARD_MARKING_STEALING) && defined(SHORT_PLUGS)
+#ifdef RELOCATE_COMPACT_IN_CSHARP
         if (compact_in_csharp)
         {
             compact_region_view view{};
@@ -2358,6 +2374,9 @@ void gc_heap::compact_phase (int condemned_gen_number,
 #endif // VERIFY_HEAP
             view.current_compacted_brick = ~((size_t)1);
             view.copy_cards = (condemned_gen_number >= 1) || !clear_cards;
+#ifdef MULTIPLE_HEAPS
+            view.interlocked_card_bundles = 1;
+#endif // MULTIPLE_HEAPS
 
             // Destination brick state carries across source regions within this generation.
             while (true)
@@ -2379,7 +2398,7 @@ void gc_heap::compact_phase (int condemned_gen_number,
             }
             continue;
         }
-#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS && USE_REGIONS && !SERVER_GC && !FEATURE_STRUCTALIGN && !FEATURE_CARD_MARKING_STEALING && SHORT_PLUGS
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
         compact_args args;
         args.last_plug = 0;
@@ -2570,8 +2589,7 @@ void gc_heap::relocate_in_uoh_objects (int gen_num)
 
     uint8_t* o = get_uoh_start_object (seg, gen);
 
-#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
-    defined(USE_REGIONS) && !defined(SERVER_GC) && !defined(FEATURE_STRUCTALIGN) && !defined(FEATURE_CARD_MARKING_STEALING)
+#ifdef RELOCATE_COMPACT_IN_CSHARP
     if (!use_native_relocation_p())
     {
         relocate_survivors_view view{};
@@ -2588,7 +2606,7 @@ void gc_heap::relocate_in_uoh_objects (int gen_num)
             o = heap_segment_mem (seg);
         }
     }
-#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS && USE_REGIONS && !SERVER_GC && !FEATURE_STRUCTALIGN && !FEATURE_CARD_MARKING_STEALING
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
     while (1)
     {

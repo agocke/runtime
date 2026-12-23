@@ -707,6 +707,11 @@ class recursive_gc_sync;
 //#endif //!USE_REGIONS
 #endif //MULTIPLE_HEAPS
 
+#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
+    defined(USE_REGIONS) && !defined(FEATURE_STRUCTALIGN) && defined(SHORT_PLUGS)
+#define RELOCATE_COMPACT_IN_CSHARP
+#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS && USE_REGIONS && !FEATURE_STRUCTALIGN && SHORT_PLUGS
+
 #ifdef FEATURE_CARD_MARKING_STEALING
 class card_marking_enumerator;
 #define CARD_MARKING_STEALING_ARG(a)    ,a
@@ -3335,14 +3340,13 @@ private:
                                      BOOL check_last_object_p,
                                      mark* pinned_plug_entry);
     PER_HEAP_METHOD void relocate_survivors_in_brick (uint8_t* tree, relocate_args* args);
-#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
-    defined(USE_REGIONS) && !defined(SERVER_GC) && !defined(FEATURE_STRUCTALIGN) && !defined(FEATURE_CARD_MARKING_STEALING)
+#ifdef RELOCATE_COMPACT_IN_CSHARP
     PER_HEAP_METHOD bool use_native_relocation_p();
     PER_HEAP_METHOD void init_relocation_view (struct relocate_survivors_view* view);
     PER_HEAP_METHOD void relocate_survivors_in_brick_nativeaot (uint8_t* tree,
                                                                  uint8_t* final_plug_end,
                                                                  relocate_args* args);
-#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS && USE_REGIONS && !SERVER_GC && !FEATURE_STRUCTALIGN && !FEATURE_CARD_MARKING_STEALING
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
     PER_HEAP_METHOD void update_oldest_pinned_plug();
 

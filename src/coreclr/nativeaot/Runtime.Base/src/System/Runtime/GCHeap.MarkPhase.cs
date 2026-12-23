@@ -789,31 +789,35 @@ namespace System.Runtime
                 Debug.Assert(cardBundleSize != 0);
                 nuint cardBundle = card / CardWordWidth / cardBundleSize;
                 uint bundleMask = 1u << (int)(cardBundle % CardWordWidth);
-                if (multipleHeaps)
-                {
-                    int* bundleWord = (int*)(cardBundleTable + (nint)(cardBundle / CardWordWidth));
-                    int currentValue = Interlocked.CompareExchange(ref *bundleWord, 0, 0);
-                    while ((currentValue & (int)bundleMask) == 0)
-                    {
-                        int previousValue = Interlocked.CompareExchange(
-                            ref *bundleWord,
-                            currentValue | (int)bundleMask,
-                            currentValue);
-                        if (previousValue == currentValue)
-                        {
-                            break;
-                        }
-
-                        currentValue = previousValue;
-                    }
-                }
-                else
-                {
-                    cardBundleTable[cardBundle / CardWordWidth] |= bundleMask;
-                }
+                SetBundleBits(cardBundleTable + (nint)(cardBundle / CardWordWidth), bundleMask, multipleHeaps);
             }
 
             return wasClear;
+        }
+
+        private static unsafe void SetBundleBits(uint* bundleWord, uint bits, bool multipleHeaps)
+        {
+            if (!multipleHeaps)
+            {
+                *bundleWord |= bits;
+                return;
+            }
+
+            // Bundle words can straddle heaps, so other GC threads may set bits concurrently.
+            uint currentValue = *bundleWord;
+            while ((currentValue & bits) != bits)
+            {
+                uint previousValue = (uint)Interlocked.CompareExchange(
+                    ref *(int*)bundleWord,
+                    (int)(currentValue | bits),
+                    (int)currentValue);
+                if (previousValue == currentValue)
+                {
+                    break;
+                }
+
+                currentValue = previousValue;
+            }
         }
 
         private static unsafe void ClearCards(uint* cardTable, nuint startCard, nuint endCard)

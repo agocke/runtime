@@ -59,6 +59,7 @@ namespace System.Runtime
             internal int RegionDemotedMask;
             internal uint* CardBundleTable;
             internal nuint CardBundleSize;
+            internal uint InterlockedCardBundles;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -93,6 +94,7 @@ namespace System.Runtime
             internal uint HeapVerifyGc;
             internal uint DoublyLinkedFreeList;
             internal int CopyCards;
+            internal uint InterlockedCardBundles;
         }
 
         private unsafe struct CompactPlugState
@@ -337,7 +339,8 @@ namespace System.Runtime
                 FormatCompactionFreeObject(view, dest + (nint)size, fillerSize);
             }
 
-            CopyCompactionCards(view->CardTable, view->CardBundleTable, dest, src, size, view->CopyCards != 0);
+            CopyCompactionCards(
+                view->CardTable, view->CardBundleTable, view->InterlockedCardBundles != 0, dest, src, size, view->CopyCards != 0);
         }
 
         private static unsafe void CopyCompactionMemory(nuint* dest, nuint* src, nuint words)
@@ -423,6 +426,55 @@ namespace System.Runtime
             Debug.Assert(view->BrickSize != 0);
 
             RelocateObjects(view, objectAddress, endAddress);
+        }
+
+        [RuntimeExport("RhpGCHeapRelocateSweptInPlanObjects")]
+        internal static unsafe void RhpGCHeapRelocateSweptInPlanObjects(
+            RelocateSurvivorsView* view,
+            byte* objectAddress,
+            byte* endAddress,
+            int parentPlanGeneration,
+            int regionPlanGenerationShift)
+        {
+            // A negative parent generation selects the ordinary demotion check.
+            if (parentPlanGeneration < 0)
+            {
+                RelocateObjects(view, objectAddress, endAddress);
+                return;
+            }
+
+            while (objectAddress < endAddress)
+            {
+                nuint objectSize = GetObjectSize(objectAddress);
+                Debug.Assert(objectSize != 0);
+                if (ContainsGCPointers(objectAddress))
+                {
+                    GCDescSlotEnumerator slots = default;
+                    slots.Initialize(
+                        GetMethodTable(objectAddress),
+                        objectAddress,
+                        objectSize,
+                        null,
+                        useStartAddress: false,
+                        (byte*)((nuint)objectAddress + objectSize - (nuint)sizeof(nuint)));
+
+                    while (slots.MoveNext())
+                    {
+                        byte** slot = slots.Current;
+                        byte* referencedObject = RelocateSurvivorAddress(view, *slot);
+                        *slot = referencedObject;
+                        if (referencedObject >= view->LowestAddress &&
+                            referencedObject < view->HighestAddress &&
+                            view->RegionGenerationMap[(nuint)referencedObject >> view->SegmentShift] >> regionPlanGenerationShift < parentPlanGeneration)
+                        {
+                            SetRelocationCard(view, (byte*)slot);
+                        }
+                    }
+                }
+
+                objectAddress = (byte*)((nuint)objectAddress +
+                    ((objectSize + view->ObjectAlignment - 1) & ~(view->ObjectAlignment - 1)));
+            }
         }
 
         [RuntimeExport("RhpGCHeapRelocateThroughCardsRange")]
@@ -826,8 +878,14 @@ namespace System.Runtime
             nuint regionIndex = (nuint)referencedObject >> view->SegmentShift;
             if ((view->RegionGenerationMap[regionIndex] & view->RegionDemotedMask) != 0)
             {
-                SetCard(view->CardTable, view->CardBundleTable, view->CardBundleSize, false, (nuint)parentObject / view->CardSize);
+                SetRelocationCard(view, parentObject);
             }
+        }
+
+        private static unsafe void SetRelocationCard(RelocateSurvivorsView* view, byte* parentObject)
+        {
+            SetCard(view->CardTable, view->CardBundleTable, view->CardBundleSize,
+                view->InterlockedCardBundles != 0, (nuint)parentObject / view->CardSize);
         }
 
         private static unsafe byte* RelocateAddress(
@@ -873,6 +931,7 @@ namespace System.Runtime
         private static unsafe void CopyCompactionCards(
             uint* cardTable,
             uint* cardBundleTable,
+            bool interlockedBundles,
             byte* dest,
             byte* src,
             nuint size,
@@ -904,27 +963,27 @@ namespace System.Runtime
                 sourceBoundaryCard <= endSourceCard &&
                 CompactionCardIsSet(cardTable, sourceBoundaryCard))
             {
-                SetCard(cardTable, cardBundleTable, CompactionCardBundleSize, false, firstDestinationCard);
+                SetCard(cardTable, cardBundleTable, CompactionCardBundleSize, interlockedBundles, firstDestinationCard);
             }
 
             if (CompactionCardIsSet(cardTable, firstSourceCard))
             {
-                SetCard(cardTable, cardBundleTable, CompactionCardBundleSize, false, firstDestinationCard);
+                SetCard(cardTable, cardBundleTable, CompactionCardBundleSize, interlockedBundles, firstDestinationCard);
             }
 
             CopyCompactionCardRange(
-                cardTable, cardBundleTable, startDestinationCard, sourceBoundaryCard, endDestinationCard,
+                cardTable, cardBundleTable, interlockedBundles, startDestinationCard, sourceBoundaryCard, endDestinationCard,
                 (destinationAddress & cardMask) != (sourceAddress & cardMask));
 
             nuint sourceEndBoundaryCard = unchecked(endDestinationCard * cardSize + relocationDistance) / cardSize;
             if (sourceEndBoundaryCard >= firstSourceCard && CompactionCardIsSet(cardTable, sourceEndBoundaryCard))
             {
-                SetCard(cardTable, cardBundleTable, CompactionCardBundleSize, false, endDestinationCard);
+                SetCard(cardTable, cardBundleTable, CompactionCardBundleSize, interlockedBundles, endDestinationCard);
             }
 
             if (CompactionCardIsSet(cardTable, endSourceCard))
             {
-                SetCard(cardTable, cardBundleTable, CompactionCardBundleSize, false, endDestinationCard);
+                SetCard(cardTable, cardBundleTable, CompactionCardBundleSize, interlockedBundles, endDestinationCard);
             }
 
             if (cardBundleTable is not null)
@@ -932,7 +991,7 @@ namespace System.Runtime
                 nuint startBundle = firstDestinationCard / CardWordWidth / CompactionCardBundleSize;
                 nuint endCardWord = endDestinationCard / CardWordWidth;
                 nuint endBundle = (endCardWord + CompactionCardBundleSize - 1) / CompactionCardBundleSize;
-                SetCompactionCardBundles(cardBundleTable, startBundle, endBundle);
+                SetCompactionCardBundles(cardBundleTable, interlockedBundles, startBundle, endBundle);
             }
         }
 
@@ -944,6 +1003,7 @@ namespace System.Runtime
         private static unsafe void CopyCompactionCardRange(
             uint* cardTable,
             uint* cardBundleTable,
+            bool interlockedBundles,
             nuint destinationCard,
             nuint sourceCard,
             nuint endCard,
@@ -986,32 +1046,41 @@ namespace System.Runtime
 
                 if (++destinationBit == CardWordWidth)
                 {
-                    StoreCompactionCardWord(cardTable, cardBundleTable, destinationWord, destinationWordValue);
+                    StoreCompactionCardWord(cardTable, cardBundleTable, interlockedBundles, destinationWord, destinationWordValue);
                     destinationWordValue = cardTable[++destinationWord];
                     destinationBit = 0;
                 }
             }
 
-            StoreCompactionCardWord(cardTable, cardBundleTable, destinationWord, destinationWordValue);
+            StoreCompactionCardWord(cardTable, cardBundleTable, interlockedBundles, destinationWord, destinationWordValue);
         }
 
-        private static unsafe void StoreCompactionCardWord(uint* cardTable, uint* cardBundleTable, nuint word, uint value)
+        private static unsafe void StoreCompactionCardWord(
+            uint* cardTable,
+            uint* cardBundleTable,
+            bool interlockedBundles,
+            nuint word,
+            uint value)
         {
             cardTable[word] = value;
             if (value != 0 && cardBundleTable is not null)
             {
                 nuint bundle = word / CompactionCardBundleSize;
-                cardBundleTable[bundle / CardWordWidth] |= 1u << (int)(bundle % CardWordWidth);
+                SetBundleBits(&cardBundleTable[bundle / CardWordWidth], 1u << (int)(bundle % CardWordWidth), interlockedBundles);
             }
         }
 
-        private static unsafe void SetCompactionCardBundles(uint* cardBundleTable, nuint startBundle, nuint endBundle)
+        private static unsafe void SetCompactionCardBundles(
+            uint* cardBundleTable,
+            bool interlockedBundles,
+            nuint startBundle,
+            nuint endBundle)
         {
             nuint startWord = startBundle / CardWordWidth;
             int startBit = (int)(startBundle % CardWordWidth);
             if (startBundle == endBundle)
             {
-                cardBundleTable[startWord] |= 1u << startBit;
+                SetBundleBits(&cardBundleTable[startWord], 1u << startBit, interlockedBundles);
                 return;
             }
 
@@ -1021,14 +1090,14 @@ namespace System.Runtime
             uint endMask = (1u << endBit) - 1;
             if (startWord == endWord)
             {
-                cardBundleTable[startWord] |= startMask & endMask;
+                SetBundleBits(&cardBundleTable[startWord], startMask & endMask, interlockedBundles);
                 return;
             }
 
-            cardBundleTable[startWord] |= startMask;
+            SetBundleBits(&cardBundleTable[startWord], startMask, interlockedBundles);
             if (endBit != 0)
             {
-                cardBundleTable[endWord] |= endMask;
+                SetBundleBits(&cardBundleTable[endWord], endMask, interlockedBundles);
             }
 
             for (nuint word = startWord + 1; word < endWord; word++)
