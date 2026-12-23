@@ -98,6 +98,47 @@ namespace System.Runtime
             DrainMarkQueue(view, heap);
         }
 
+        [RuntimeExport("RhpGCHeapDrainMarkQueue")]
+        internal static unsafe void RhpGCHeapDrainMarkQueue(MarkPhaseView* view)
+        {
+            DrainMarkQueue(view, &view->Heaps[view->CurrentHeapNumber]);
+        }
+
+        // Marks through the marked objects between minAddress and maxAddress in a list of regions. Some of
+        // them did not have their references marked because the mark stack was full.
+        [RuntimeExport("RhpGCHeapMarkThroughOverflow")]
+        internal static unsafe nuint RhpGCHeapMarkThroughOverflow(
+            MarkPhaseView* view,
+            HeapSegmentPrefix* firstSegment,
+            byte* minAddress,
+            byte* maxAddress)
+        {
+            MarkPhaseHeapView* heap = &view->Heaps[view->CurrentHeapNumber];
+            bool updateMarkList = view->CondemnedGeneration != view->MaxGeneration;
+            nuint objectCount = 0;
+            for (HeapSegmentPrefix* segment = firstSegment; segment is not null; segment = HeapSegmentNextInRange(segment))
+            {
+                byte* objectAddress = segment->Mem > minAddress ? segment->Mem : minAddress;
+                byte* end = segment->Allocated;
+                while (objectAddress < end && objectAddress <= maxAddress)
+                {
+                    nuint objectSize = GetObjectSize(objectAddress);
+                    if ((*(nuint*)objectAddress & 1) != 0)
+                    {
+                        objectCount++;
+                        if (ContainsGCPointers(objectAddress))
+                        {
+                            MarkThroughObject(view, heap, objectAddress, objectSize, updateMarkList);
+                        }
+                    }
+
+                    objectAddress += (nint)AlignCompactedObjectSize(objectSize);
+                }
+            }
+
+            return objectCount;
+        }
+
         [RuntimeExport("RhpGCHeapMarkThroughCardsRange")]
         internal static unsafe void RhpGCHeapMarkThroughCardsRange(
             MarkPhaseView* view,
@@ -948,38 +989,42 @@ namespace System.Runtime
 
         private static unsafe void DrainMarkQueue(MarkPhaseView* view, MarkPhaseHeapView* heap)
         {
+            // Mark lists are not used for full GCs.
+            bool updateMarkList = view->CondemnedGeneration != view->MaxGeneration;
             byte* objectAddress;
             while ((objectAddress = GetNextMarked(view, heap)) is not null)
             {
                 UpdateMarkList(view, heap, objectAddress);
+                UpdateMarkBoundaries(heap, objectAddress);
                 nuint objectSize = GetObjectSize(objectAddress);
                 AddToPromotedBytes(view, heap, objectAddress, objectSize);
 
                 if (ContainsGCPointers(objectAddress))
                 {
-                    GCDescSlotEnumerator slots = default;
-                    slots.Initialize(
-                        GetMethodTable(objectAddress),
-                        objectAddress,
-                        objectSize,
-                        null,
-                        useStartAddress: false,
-                        (byte*)((nuint)objectAddress + objectSize - (nuint)sizeof(nuint)));
-
-                    while (slots.MoveNext())
-                    {
-                        byte* newlyMarked = QueueMark(view, heap, *slots.Current);
-                        if (newlyMarked is not null)
-                        {
-                            UpdateMarkList(view, heap, newlyMarked);
-                            AddToPromotedBytes(view, heap, newlyMarked, GetObjectSize(newlyMarked));
-                            if (ContainsGCPointers(newlyMarked))
-                            {
-                                MarkObjectSimple1(view, heap, newlyMarked, newlyMarked);
-                            }
-                        }
-                    }
+                    MarkThroughObject(view, heap, objectAddress, objectSize, updateMarkList);
                 }
+            }
+        }
+
+        private static unsafe void MarkThroughObject(
+            MarkPhaseView* view,
+            MarkPhaseHeapView* heap,
+            byte* objectAddress,
+            nuint objectSize,
+            bool updateMarkList)
+        {
+            GCDescSlotEnumerator slots = default;
+            slots.Initialize(
+                GetMethodTable(objectAddress),
+                objectAddress,
+                objectSize,
+                null,
+                useStartAddress: false,
+                (byte*)((nuint)objectAddress + objectSize - (nuint)sizeof(nuint)));
+
+            while (slots.MoveNext())
+            {
+                MarkCardReference(view, heap, *slots.Current, updateMarkList);
             }
         }
 

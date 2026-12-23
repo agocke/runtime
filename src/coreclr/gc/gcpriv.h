@@ -3210,7 +3210,9 @@ private:
 
 #endif //BACKGROUND_GC
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
     PER_HEAP_METHOD void mark_through_object (uint8_t* oo, BOOL mark_class_object_p THREAD_NUMBER_DCL);
+#endif // !RELOCATE_COMPACT_IN_CSHARP
     PER_HEAP_METHOD BOOL process_mark_overflow (int condemned_gen_number);
     PER_HEAP_METHOD void process_mark_overflow_internal (int condemned_gen_number,
                                          uint8_t* min_address, uint8_t* max_address);
@@ -3405,6 +3407,7 @@ private:
     PER_HEAP_METHOD void relocate_through_cards (int gen_number);
     PER_HEAP_METHOD void walk_through_cards (int gen_number, void* mark_view, size_t* n_eph, size_t* n_gen);
     PER_HEAP_METHOD void mark_through_cards (int gen_number CARD_MARKING_STEALING_ARG(gc_heap* hpt));
+    PER_HEAP_METHOD void init_mark_view (void* mark_view, void* mark_heap_view);
 #endif // RELOCATE_COMPACT_IN_CSHARP
 
     PER_HEAP_METHOD void update_oldest_pinned_plug();

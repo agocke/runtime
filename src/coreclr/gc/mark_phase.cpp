@@ -73,6 +73,16 @@ static int mark_phase_heap_identity_indexes[MAX_SUPPORTED_HEAPS * 2];
 extern "C" void F_CALL_CONV RhpGCHeapMarkPhase(mark_phase_view* view);
 #endif // MH_SC_MARK
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+extern "C" void F_CALL_CONV RhpGCHeapDrainMarkQueue(mark_phase_view* view);
+// Returns the number of marked objects between min_address and max_address, after marking through them.
+extern "C" size_t F_CALL_CONV RhpGCHeapMarkThroughOverflow(
+    mark_phase_view* view,
+    void* first_segment,
+    uint8_t* min_address,
+    uint8_t* max_address);
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 #ifndef RELOCATE_COMPACT_IN_CSHARP
 struct card_mark_scan_result
 {
@@ -126,56 +136,72 @@ namespace WKS
 #endif // SERVER_GC
 
 #ifdef RELOCATE_COMPACT_IN_CSHARP
+// Describes this heap as the only heap of a mark operation, which is all that regions need to mark objects.
+void gc_heap::init_mark_view (void* mark_view, void* mark_heap_view)
+{
+    mark_phase_heap_view* heap_view = static_cast<mark_phase_heap_view*>(mark_heap_view);
+    heap_view->mark_stack_array = reinterpret_cast<uint8_t***>(&mark_stack_array);
+    heap_view->mark_stack_array_length = &mark_stack_array_length;
+    heap_view->gc_low = &gc_low;
+    heap_view->gc_high = &gc_high;
+    heap_view->min_overflow_address = &min_overflow_address;
+    heap_view->max_overflow_address = &max_overflow_address;
+    heap_view->mark_list_index = &mark_list_index;
+    heap_view->mark_list_end = &mark_list_end;
+    heap_view->survived_per_region = &survived_per_region;
+#ifdef _DEBUG
+#ifdef MULTIPLE_HEAPS
+    heap_view->promoted_bytes = &g_promoted[heap_number * 16];
+#else // MULTIPLE_HEAPS
+    heap_view->promoted_bytes = &g_promoted;
+#endif // MULTIPLE_HEAPS
+#endif // _DEBUG
+#ifdef MARK_PHASE_PREFETCH
+    heap_view->mark_queue_slots = mark_queue.mark_phase_slots();
+    heap_view->mark_queue_current_slot_index = mark_queue.mark_phase_current_slot_index();
+#endif // MARK_PHASE_PREFETCH
+    heap_view->ephemeral_low = &ephemeral_low;
+    heap_view->ephemeral_high = &ephemeral_high;
+#ifndef MULTIPLE_HEAPS
+    heap_view->marked_low = &slow;
+    heap_view->marked_high = &shigh;
+#endif // !MULTIPLE_HEAPS
+
+    mark_phase_view* view = static_cast<mark_phase_view*>(mark_view);
+    view->heaps = heap_view;
+    view->heap_count = 1;
+    view->partial_reference_count = num_partial_refs;
+    view->partial_size_threshold = partial_size_th;
+    view->condemned_generation = settings.condemned_generation;
+    view->max_generation = max_generation;
+    view->uses_regions = 1;
+    view->region_generation_mask = RI_GEN_MASK;
+    view->region_generation_map = (uint8_t*)map_region_to_generation_skewed;
+    view->segment_shift = min_segment_size_shr;
+#ifdef MARK_PHASE_PREFETCH
+    view->mark_queue_slot_count = 16;
+#endif // MARK_PHASE_PREFETCH
+#ifdef GC_CONFIG_DRIVEN
+    view->gc_config_driven = 1;
+#endif // GC_CONFIG_DRIVEN
+    view->lowest_address = g_gc_lowest_address;
+    view->highest_address = g_gc_highest_address;
+    view->mark_stack_element_size = sizeof(mark);
+}
+
 // Marks through the references that set cards of the older SOH generations, or of one UOH generation, cover.
 void gc_heap::mark_through_cards (int gen_number CARD_MARKING_STEALING_ARG(gc_heap* hpt))
 {
 #ifdef MULTIPLE_HEAPS
-    int mark_heap_number = hpt->heap_number;
+    gc_heap* mark_heap = hpt;
 #else // MULTIPLE_HEAPS
-    int mark_heap_number = 0;
-
-    mark_phase_heap_view& heap_view = mark_phase_heaps[0];
-    heap_view = {};
-    heap_view.mark_stack_array = reinterpret_cast<uint8_t***>(&mark_stack_array);
-    heap_view.mark_stack_array_length = &mark_stack_array_length;
-    heap_view.gc_low = &gc_low;
-    heap_view.gc_high = &gc_high;
-    heap_view.min_overflow_address = &min_overflow_address;
-    heap_view.max_overflow_address = &max_overflow_address;
-    heap_view.mark_list_index = &mark_list_index;
-    heap_view.mark_list_end = &mark_list_end;
-    heap_view.survived_per_region = &survived_per_region;
-#ifdef _DEBUG
-    heap_view.promoted_bytes = &g_promoted;
-#endif // _DEBUG
-    heap_view.ephemeral_low = &ephemeral_low;
-    heap_view.ephemeral_high = &ephemeral_high;
-    heap_view.marked_low = &slow;
-    heap_view.marked_high = &shigh;
+    gc_heap* mark_heap = __this;
 #endif // MULTIPLE_HEAPS
-
+    mark_phase_heap_view heap_view{};
     mark_phase_view view{};
-    view.heaps = mark_phase_heaps;
-    view.heap_count = n_heaps;
-    view.current_heap_number = mark_heap_number;
-    view.partial_reference_count = num_partial_refs;
-    view.partial_size_threshold = partial_size_th;
-    view.condemned_generation = settings.condemned_generation;
-    view.max_generation = max_generation;
-    view.uses_regions = 1;
-    view.region_generation_mask = RI_GEN_MASK;
-    view.region_generation_map = (uint8_t*)map_region_to_generation_skewed;
-    view.segment_shift = min_segment_size_shr;
-#ifdef GC_CONFIG_DRIVEN
-    view.gc_config_driven = 1;
-#endif // GC_CONFIG_DRIVEN
-    view.lowest_address = g_gc_lowest_address;
-    view.highest_address = g_gc_highest_address;
-    view.mark_stack_element_size = sizeof(mark);
-#ifdef FEATURE_MANUALLY_MANAGED_CARD_BUNDLES
-    view.card_bundle_table = card_bundle_table;
-    view.card_bundle_size = card_bundle_size;
-#endif // FEATURE_MANUALLY_MANAGED_CARD_BUNDLES
+    mark_heap->init_mark_view (&view, &heap_view);
+    // References are marked right away instead of being parked in the mark queue.
+    view.mark_queue_slot_count = 0;
 
     assert (settings.condemned_generation < max_generation);
 
@@ -193,8 +219,8 @@ void gc_heap::mark_through_cards (int gen_number CARD_MARKING_STEALING_ARG(gc_he
     int skip_ratio = ((n_eph > min_cross_gen_refs) ? (int)(((float)n_gen / (float)n_eph) * 100) : 100);
     generation_skip_ratio = soh_p ? skip_ratio : min (skip_ratio, generation_skip_ratio);
 #endif // FEATURE_CARD_MARKING_STEALING
-    dprintf (3, ("h%d marking h%d gen%d through cards: cross: %zd, useful: %zd",
-        mark_heap_number, heap_number, gen_number, n_eph, n_gen));
+    dprintf (3, ("marking h%d gen%d through cards: cross: %zd, useful: %zd",
+        heap_number, gen_number, n_eph, n_gen));
 }
 #else // RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::mark_through_cards_for_uoh_objects_nativeaot(
@@ -2699,6 +2725,12 @@ void gc_heap::mark_object (uint8_t* o THREAD_NUMBER_DCL)
 
 void gc_heap::drain_mark_queue ()
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    mark_phase_heap_view heap_view{};
+    mark_phase_view view{};
+    init_mark_view (&view, &heap_view);
+    RhpGCHeapDrainMarkQueue (&view);
+#else // RELOCATE_COMPACT_IN_CSHARP
     int condemned_gen =
 #ifdef USE_REGIONS
         settings.condemned_generation;
@@ -2734,8 +2766,10 @@ void gc_heap::drain_mark_queue ()
                 );
         }
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 inline
 void gc_heap::mark_through_object (uint8_t* oo, BOOL mark_class_object_p THREAD_NUMBER_DCL)
 {
@@ -2767,6 +2801,8 @@ void gc_heap::mark_through_object (uint8_t* oo, BOOL mark_class_object_p THREAD_
         }
     }
 }
+
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 //returns TRUE is an overflow happened.
 BOOL gc_heap::process_mark_overflow(int condemned_gen_number)
@@ -2820,9 +2856,13 @@ recheck:
 void gc_heap::process_mark_overflow_internal (int condemned_gen_number,
                                               uint8_t* min_add, uint8_t* max_add)
 {
-#ifdef MULTIPLE_HEAPS
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    mark_phase_heap_view heap_view{};
+    mark_phase_view view{};
+    init_mark_view (&view, &heap_view);
+#elif defined(MULTIPLE_HEAPS)
     int thread = heap_number;
-#endif //MULTIPLE_HEAPS
+#endif // RELOCATE_COMPACT_IN_CSHARP
     BOOL  full_p = (condemned_gen_number == max_generation);
 
     dprintf(3,("Processing Mark overflow [%zx %zx]", (size_t)min_add, (size_t)max_add));
@@ -2844,9 +2884,12 @@ void gc_heap::process_mark_overflow_internal (int condemned_gen_number,
         {
             generation* gen = hp->generation_of (i);
             heap_segment* seg = heap_segment_in_range (generation_start_segment (gen));
-            int align_const = get_alignment_constant (i < uoh_start_generation);
-
             _ASSERTE(seg != NULL);
+
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+            obj_count += RhpGCHeapMarkThroughOverflow (&view, seg, min_add, max_add);
+#else // RELOCATE_COMPACT_IN_CSHARP
+            int align_const = get_alignment_constant (i < uoh_start_generation);
 
             while (seg)
             {
@@ -2868,6 +2911,7 @@ void gc_heap::process_mark_overflow_internal (int condemned_gen_number,
 
                 seg = heap_segment_next_in_range (seg);
             }
+#endif // RELOCATE_COMPACT_IN_CSHARP
         }
 #ifndef MULTIPLE_HEAPS
         // we should have found at least one object
