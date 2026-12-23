@@ -4262,6 +4262,15 @@ void gc_heap::mark_through_cards_for_uoh_objects (card_fn fn,
                                                   BOOL relocating
                                                   CARD_MARKING_STEALING_ARG(gc_heap* hpt))
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    if (relocating)
+    {
+        assert (fn == &gc_heap::relocate_address);
+        relocate_through_cards (gen_num);
+        return;
+    }
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 #ifdef USE_REGIONS
     uint8_t*      low               = 0;
 #else

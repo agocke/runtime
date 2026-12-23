@@ -123,6 +123,27 @@ namespace System.Runtime
             }
         }
 
+        // Skips the slots before startAddress. Returns false if that exhausts the current series, in which
+        // case Current is invalid until the next call to MoveNext.
+        internal bool AdvanceTo(byte* startAddress)
+        {
+            Debug.Assert(_useStartAddress);
+            _startAddress = startAddress;
+            if ((byte*)_slotEnd <= startAddress)
+            {
+                _nextSlot = _slotEnd;
+                return false;
+            }
+
+            if ((byte*)Current < startAddress)
+            {
+                Current = (byte**)startAddress;
+                _nextSlot = Current + 1;
+            }
+
+            return true;
+        }
+
         private bool TryPrepareNextOrdinarySeries()
         {
             while (_ordinarySeriesRemaining > 0)

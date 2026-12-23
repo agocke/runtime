@@ -114,46 +114,6 @@ extern "C" void F_CALL_CONV RhpGCHeapMarkThroughCardsRange(
     card_mark_scan_result* result);
 #endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS
 
-#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
-    defined(USE_REGIONS) && !defined(SERVER_GC) && !defined(FEATURE_STRUCTALIGN) && !defined(FEATURE_CARD_MARKING_STEALING)
-struct card_relocation_scan_result
-{
-    uint8_t* next_object;
-    size_t card;
-    size_t pending_cross_generation_references;
-    size_t cross_generation_references;
-    size_t condemned_references;
-    size_t cleared_cards;
-};
-
-static_assert(sizeof(card_relocation_scan_result) == sizeof(void*) * 6);
-
-extern "C" void F_CALL_CONV RhpGCHeapRelocateThroughCardsRange(
-    uint8_t* first_object,
-    uint8_t* start_address,
-    uint8_t* limit,
-    int current_generation,
-    uint8_t* gc_low,
-    uint8_t* gc_high,
-    uint8_t* ephemeral_low,
-    uint8_t* ephemeral_high,
-    uint8_t* region_generation_map,
-    int segment_shift,
-    int condemned_generation,
-    int region_generation_mask,
-    int region_sip_mask,
-    int region_plan_generation_shift,
-    size_t object_alignment,
-    size_t card_size_in_bytes,
-    size_t brick_size_in_bytes,
-    uint8_t* lowest_address,
-    short* brick_table,
-    uint32_t* card_table,
-    size_t first_card,
-    size_t pending_cross_generation_references,
-    card_relocation_scan_result* result);
-#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS && USE_REGIONS && !SERVER_GC && !FEATURE_STRUCTALIGN && !FEATURE_CARD_MARKING_STEALING
-
 #if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS)
 #ifdef SERVER_GC
 namespace SVR
@@ -3989,6 +3949,15 @@ void gc_heap::grow_mark_list_piece()
 
 void gc_heap::mark_through_cards_for_segments (card_fn fn, BOOL relocating CARD_MARKING_STEALING_ARG(gc_heap* hpt))
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    if (relocating)
+    {
+        assert (fn == &gc_heap::relocate_address);
+        relocate_through_cards (max_generation);
+        return;
+    }
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 #ifdef BACKGROUND_GC
 #ifdef USE_REGIONS
     dprintf (3, ("current_sweep_pos is %p", current_sweep_pos));
@@ -4186,71 +4155,6 @@ void gc_heap::mark_through_cards_for_segments (card_fn fn, BOOL relocating CARD_
         uint8_t* o = find_first_object (start_address, last_object);
         // Never visit an object twice.
         assert (o >= last_object);
-
-#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
-    defined(USE_REGIONS) && !defined(SERVER_GC) && !defined(FEATURE_STRUCTALIGN) && !defined(FEATURE_CARD_MARKING_STEALING)
-        // Leave the object straddling the end of the run to the native loop, which
-        // can continue visiting its slots across subsequent dirty runs.
-        if (relocating &&
-            fn == &gc_heap::relocate_address &&
-            settings.condemned_generation < max_generation &&
-            !settings.loh_compaction &&
-            card_address (end_card) == limit &&
-            o < limit &&
-            o + Align (size (o)) <= limit
-#ifdef BACKGROUND_GC
-            && !background_running_p()
-            && !consider_bgc_mark_p
-            && !check_current_sweep_p
-            && !check_saved_sweep_p
-#endif // BACKGROUND_GC
-            )
-        {
-            static_assert(sizeof(plug_and_pair) - offsetof(plug_and_pair, m_pair) == 2 * sizeof(size_t));
-            static_assert(sizeof(plug_and_reloc) - offsetof(plug_and_reloc, reloc) == 3 * sizeof(size_t));
-            static_assert(sizeof(plug_and_gap) - offsetof(plug_and_gap, gap) == 4 * sizeof(size_t));
-            static_assert(offsetof(pair, right) == sizeof(short));
-
-            card_relocation_scan_result result{};
-            RhpGCHeapRelocateThroughCardsRange(
-                o,
-                start_address,
-                limit,
-                curr_gen_number,
-                gc_low,
-                gc_high,
-                ephemeral_low,
-                ephemeral_high,
-                (uint8_t*)map_region_to_generation_skewed,
-                min_segment_size_shr,
-                settings.condemned_generation,
-                RI_GEN_MASK,
-                RI_SIP,
-                RI_PLAN_GEN_SHR,
-                Align(1),
-                card_size,
-                brick_size,
-                lowest_address,
-                brick_table,
-                card_table,
-                card,
-                cg_pointers_found,
-                &result);
-
-            o = result.next_object;
-            card = result.card;
-            cg_pointers_found = result.pending_cross_generation_references;
-            n_eph += result.cross_generation_references;
-            n_gen += result.condemned_references;
-            n_card_set -= result.cleared_cards;
-            total_cards_cleared += result.cleared_cards;
-            if (o >= limit)
-            {
-                last_object = o;
-                continue;
-            }
-        }
-#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS && USE_REGIONS && !SERVER_GC && !FEATURE_STRUCTALIGN && !FEATURE_CARD_MARKING_STEALING
 
 #if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS)
         // The range scanner clears whole cards. Leave a run clipped at the scan limit

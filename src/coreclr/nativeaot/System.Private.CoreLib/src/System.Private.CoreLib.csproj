@@ -509,6 +509,9 @@
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.Allocation.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.Allocation.cs</Link>
     </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.CardWalk.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.CardWalk.cs</Link>
+    </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.DynamicTuning.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.DynamicTuning.cs</Link>
     </Compile>

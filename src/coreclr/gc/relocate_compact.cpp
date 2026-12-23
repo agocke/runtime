@@ -59,6 +59,40 @@ struct relocate_survivors_view
     BOOL* loh_compacted;
 };
 
+struct card_walk_view
+{
+    relocate_survivors_view* relocation;
+    heap_segment* first_segment;
+    // The first segment of the next older generation that is not condemned, if there is one.
+    heap_segment* younger_segment;
+    // Null unless GC threads share the cards of a heap.
+    uint32_t* chunk_index_counter;
+    uint8_t* ephemeral_low;
+    uint8_t* ephemeral_high;
+    uint32_t* mark_array;
+    uint8_t* background_saved_lowest_address;
+    uint8_t* background_saved_highest_address;
+    uint8_t* current_sweep_pos;
+    size_t offset_background_allocated;
+    int generation_number;
+    int region_plan_generation_shift;
+    uint32_t is_uoh;
+    // Nonzero while a background GC is sweeping, when some dead objects still look alive.
+    uint32_t background_planning;
+    uint32_t card_bundles_enabled;
+};
+
+static_assert(offsetof(card_walk_view, generation_number) == sizeof(void*) * 11);
+static_assert(heap_segment_flags_swept == 16);
+#ifdef FEATURE_CARD_MARKING_STEALING
+static_assert(CARD_MARKING_STEALING_GRANULARITY == 2 * 1024 * 1024);
+#endif // FEATURE_CARD_MARKING_STEALING
+#ifndef CARD_BUNDLE
+#error The managed card walk consults the card bundles
+#endif // !CARD_BUNDLE
+
+extern "C" void F_CALL_CONV RhpGCHeapRelocateThroughCards(card_walk_view* view);
+
 static_assert(sizeof(BOOL) == sizeof(int));
 static_assert(offsetof(relocate_survivors_view, mark_size) == sizeof(void*) * 12);
 static_assert(offsetof(relocate_survivors_view, segment_shift) == sizeof(void*) * 26);
@@ -145,6 +179,10 @@ static_assert(mark_word_width == 32 && mark_bit_pitch == 2 * sizeof(void*));
 static_assert(plug_skew == sizeof(void*) && DATA_ALIGNMENT == sizeof(void*));
 static_assert(sizeof(plug_and_gap) == 4 * sizeof(void*));
 static_assert(sizeof(gap_reloc_pair) == 3 * sizeof(void*));
+static_assert(sizeof(plug_and_pair) - offsetof(plug_and_pair, m_pair) == 2 * sizeof(size_t));
+static_assert(sizeof(plug_and_reloc) - offsetof(plug_and_reloc, reloc) == 3 * sizeof(size_t));
+static_assert(sizeof(plug_and_gap) - offsetof(plug_and_gap, gap) == 4 * sizeof(size_t));
+static_assert(offsetof(pair, right) == sizeof(short));
 static_assert(brick_size == (sizeof(void*) == 8 ? 4096 : 2048));
 static_assert(card_word_width == 32 && card_size == (sizeof(void*) == 8 ? 256 : 128));
 #ifdef FEATURE_MANUALLY_MANAGED_CARD_BUNDLES
@@ -1349,6 +1387,43 @@ void gc_heap::init_relocation_view (relocate_survivors_view* view)
     view->loh_compacted = &loh_compacted_p;
 #endif // MULTIPLE_HEAPS
 #endif // FEATURE_LOH_COMPACTION
+}
+
+void gc_heap::relocate_through_cards (int gen_number)
+{
+    relocate_survivors_view relocation_view{};
+    init_relocation_view (&relocation_view);
+
+    card_walk_view view{};
+    view.relocation = &relocation_view;
+    view.first_segment = heap_segment_rw (generation_start_segment (generation_of (gen_number)));
+    _ASSERTE(view.first_segment != NULL);
+    view.is_uoh = (gen_number > max_generation) ? 1 : 0;
+    // The cards of UOH objects are kept as long as they refer to anything younger than max_generation.
+    view.generation_number = max_generation;
+    if ((gen_number == max_generation) && ((max_generation - 1) > settings.condemned_generation))
+    {
+        static_assert(max_generation == 2);
+        view.younger_segment = generation_start_segment (generation_of (max_generation - 1));
+    }
+#ifdef FEATURE_CARD_MARKING_STEALING
+    view.chunk_index_counter = (uint32_t*)((gen_number == max_generation) ? &card_mark_chunk_index_soh :
+        ((gen_number == loh_generation) ? &card_mark_chunk_index_loh : &card_mark_chunk_index_poh));
+#endif // FEATURE_CARD_MARKING_STEALING
+    view.ephemeral_low = ephemeral_low;
+    view.ephemeral_high = ephemeral_high;
+    view.region_plan_generation_shift = RI_PLAN_GEN_SHR;
+    view.card_bundles_enabled = card_bundles_enabled() ? 1 : 0;
+#ifdef BACKGROUND_GC
+    view.mark_array = mark_array;
+    view.background_saved_lowest_address = background_saved_lowest_address;
+    view.background_saved_highest_address = background_saved_highest_address;
+    view.current_sweep_pos = current_sweep_pos;
+    view.offset_background_allocated = offsetof(heap_segment, background_allocated);
+    view.background_planning = (current_c_gc_state == c_gc_state_planning) ? 1 : 0;
+#endif // BACKGROUND_GC
+
+    RhpGCHeapRelocateThroughCards (&view);
 }
 #endif // RELOCATE_COMPACT_IN_CSHARP
 

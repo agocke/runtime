@@ -3401,6 +3401,8 @@ private:
     PER_HEAP_METHOD void init_relocation_view (struct relocate_survivors_view* view);
     PER_HEAP_METHOD void init_compact_region_view (compact_region_view* view, bool copy_cards_p);
     PER_HEAP_METHOD void init_thread_gap_view (thread_gap_view* view, generation* gen);
+    // Relocates the references that set cards of the older SOH generations, or of one UOH generation, cover.
+    PER_HEAP_METHOD void relocate_through_cards (int gen_number);
 #endif // RELOCATE_COMPACT_IN_CSHARP
 
     PER_HEAP_METHOD void update_oldest_pinned_plug();
