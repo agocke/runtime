@@ -61,6 +61,323 @@ namespace System.Runtime
             internal nuint CardBundleSize;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        internal unsafe struct CompactRegionView
+        {
+            internal short* BrickTable;
+            internal byte* LowestAddress;
+            internal uint* CardTable;
+            internal uint* CardBundleTable;
+            internal byte* MarkStackArray;
+            internal nuint* MarkStackBottom;
+            internal nuint MarkStackTop;
+            internal byte** OldestPinnedPlug;
+            internal nuint MarkSize;
+            internal nuint OffsetMarkFirst;
+            internal nuint OffsetSavedPrePlugInfo;
+            internal nuint OffsetSavedPostPlugInfo;
+            internal nuint OffsetSavedPrePlugRelocation;
+            internal nuint OffsetSavedPostPlugRelocation;
+            internal nuint OffsetSavedPostPlugInfoStart;
+            internal nuint AlignedMinObjectSize;
+            internal nuint MinFreeItemSizeNoPrev;
+            internal nuint FreeObjectMethodTable;
+            internal nuint NumComponentsOffset;
+            internal nuint FreeObjectSize;
+            internal nuint ArrayBaseSize;
+            internal nuint MinFreeListSize;
+            internal nuint FreeListPrevEmpty;
+            internal byte* BeforeLastPlug;
+            internal nuint CurrentCompactedBrick;
+            internal byte* PinnedPlugEntry;
+            internal uint HeapVerifyGc;
+            internal uint DoublyLinkedFreeList;
+            internal int CopyCards;
+        }
+
+        private unsafe struct CompactPlugState
+        {
+            internal byte* LastPlug;
+            internal nint LastPlugRelocation;
+            internal bool IsShortened;
+        }
+
+        [RuntimeExport("RhpGCHeapCompactRegion")]
+        internal static unsafe void RhpGCHeapCompactRegion(
+            CompactRegionView* view,
+            nuint currentBrick,
+            nuint endBrick,
+            byte* endAddress)
+        {
+            CompactPlugState state = default;
+            while (currentBrick <= endBrick)
+            {
+                int brickEntry = view->BrickTable[currentBrick];
+                if (brickEntry >= 0)
+                {
+                    CompactInBrick(view, &state, CompactionBrickAddress(view, currentBrick) + brickEntry - 1);
+                }
+
+                currentBrick++;
+            }
+
+            if (state.LastPlug is not null)
+            {
+                CompactPlug(view, &state, state.LastPlug, (nuint)(endAddress - state.LastPlug), state.IsShortened);
+            }
+        }
+
+        private static unsafe void CompactInBrick(CompactRegionView* view, CompactPlugState* state, byte* tree)
+        {
+            // Compacting earlier plugs can overwrite this node's relocation metadata.
+            short* children = (short*)(tree - 2 * sizeof(nuint));
+            short leftChild = children[0];
+            short rightChild = children[1];
+            nint relocation = NodeRelocationDistance(tree);
+
+            if (leftChild != 0)
+            {
+                CompactInBrick(view, state, tree + leftChild);
+            }
+
+            bool hasPrePlugInfo = false;
+            bool hasPostPlugInfo = false;
+            if (tree == *view->OldestPinnedPlug)
+            {
+                nuint markIndex = *view->MarkStackBottom;
+                Debug.Assert(markIndex < view->MarkStackTop);
+                byte* entry = view->MarkStackArray + (nint)(markIndex * view->MarkSize);
+                Debug.Assert(*(byte**)(entry + (nint)view->OffsetMarkFirst) == tree);
+                hasPrePlugInfo = *(int*)(entry + (nint)view->OffsetSavedPrePlugInfo) != 0;
+                hasPostPlugInfo = *(int*)(entry + (nint)view->OffsetSavedPostPlugInfo) != 0;
+                view->PinnedPlugEntry = entry;
+                *view->MarkStackBottom = markIndex + 1;
+                *view->OldestPinnedPlug = markIndex + 1 < view->MarkStackTop
+                    ? *(byte**)(entry + (nint)(view->MarkSize + view->OffsetMarkFirst))
+                    : null;
+            }
+
+            if (state->LastPlug is not null)
+            {
+                byte* lastPlugEnd = tree - (nint)NodeGapSize(tree);
+                nuint lastPlugSize = (nuint)(lastPlugEnd - state->LastPlug);
+                bool checkLastObject = state->IsShortened || hasPrePlugInfo;
+                Debug.Assert(checkLastObject || lastPlugSize >= view->AlignedMinObjectSize);
+                CompactPlug(view, state, state->LastPlug, lastPlugSize, checkLastObject);
+            }
+            else
+            {
+                Debug.Assert(!hasPrePlugInfo);
+            }
+
+            state->LastPlug = tree;
+            state->LastPlugRelocation = relocation;
+            state->IsShortened = hasPostPlugInfo;
+
+            if (rightChild != 0)
+            {
+                CompactInBrick(view, state, tree + rightChild);
+            }
+        }
+
+        private static unsafe void CompactPlug(
+            CompactRegionView* view,
+            CompactPlugState* state,
+            byte* plug,
+            nuint size,
+            bool checkLastObject)
+        {
+            byte* relocatedPlug = plug + state->LastPlugRelocation;
+            if (checkLastObject)
+            {
+                size += 3 * (nuint)sizeof(nuint);
+                SwapCompactionPlugAndSaved(view, state->IsShortened);
+            }
+
+            Debug.Assert(NodeRelocationDistance(plug) == state->LastPlugRelocation);
+
+            nuint paddingSize = 0;
+            bool alreadyPadded = (*(nuint*)plug & 1) != 0;
+            if (alreadyPadded)
+            {
+                *(nuint*)plug &= view->DoublyLinkedFreeList != 0 ? ~(nuint)1 : ~(nuint)(sizeof(nuint) - 1);
+                paddingSize = view->AlignedMinObjectSize;
+            }
+
+            bool realigned = (*(nint*)(plug - 3 * sizeof(nuint)) & 1) != 0;
+            if (realigned)
+            {
+                paddingSize += alreadyPadded
+                    ? (nuint)sizeof(nuint)
+                    : view->AlignedMinObjectSize | (nuint)sizeof(nuint);
+            }
+
+            if (paddingSize != 0)
+            {
+                FormatCompactionPadding(view, relocatedPlug, paddingSize);
+            }
+
+            if ((*(nuint*)plug & 1) != 0)
+            {
+                FormatCompactionPadding(view, relocatedPlug, view->AlignedMinObjectSize);
+            }
+
+            CopyCompactedPlug(view, relocatedPlug, plug, size);
+
+            nuint currentRelocatedBrick = view->CurrentCompactedBrick;
+            nuint relocatedPlugBrick = CompactionBrickOf(view, relocatedPlug);
+            if (relocatedPlugBrick != currentRelocatedBrick)
+            {
+                if (view->BeforeLastPlug is not null)
+                {
+                    SetBrick(view->BrickTable, currentRelocatedBrick,
+                        (nint)(view->BeforeLastPlug - CompactionBrickAddress(view, currentRelocatedBrick)));
+                }
+
+                currentRelocatedBrick = relocatedPlugBrick;
+            }
+
+            nuint endBrick = CompactionBrickOf(view, relocatedPlug + (nint)size - 1);
+            if (endBrick != currentRelocatedBrick)
+            {
+                SetBrick(view->BrickTable, currentRelocatedBrick,
+                    (nint)(relocatedPlug - CompactionBrickAddress(view, currentRelocatedBrick)));
+                for (nuint brick = currentRelocatedBrick + 1; brick < endBrick; brick++)
+                {
+                    SetBrick(view->BrickTable, brick, -1);
+                }
+
+                view->BeforeLastPlug = CompactionBrickAddress(view, endBrick) - 1;
+                currentRelocatedBrick = endBrick;
+            }
+            else
+            {
+                view->BeforeLastPlug = relocatedPlug;
+            }
+
+            view->CurrentCompactedBrick = currentRelocatedBrick;
+            if (checkLastObject)
+            {
+                SwapCompactionPlugAndSaved(view, state->IsShortened);
+            }
+        }
+
+        private static unsafe void SwapCompactionPlugAndSaved(CompactRegionView* view, bool postPlug)
+        {
+            byte* entry = view->PinnedPlugEntry;
+            Debug.Assert(*(int*)(entry + (nint)(postPlug ? view->OffsetSavedPostPlugInfo : view->OffsetSavedPrePlugInfo)) != 0);
+            nuint* saved = (nuint*)(entry + (nint)(postPlug ? view->OffsetSavedPostPlugRelocation : view->OffsetSavedPrePlugRelocation));
+            nuint* plugInfo = (nuint*)(postPlug
+                ? *(byte**)(entry + (nint)view->OffsetSavedPostPlugInfoStart)
+                : *(byte**)(entry + (nint)view->OffsetMarkFirst) - 4 * sizeof(nuint));
+
+            for (int i = 0; i < 3; i++)
+            {
+                nuint temp = plugInfo[i];
+                plugInfo[i] = saved[i];
+                saved[i] = temp;
+            }
+        }
+
+        private static unsafe void FormatCompactionPadding(CompactRegionView* view, byte* relocatedPlug, nuint size)
+        {
+            byte* padding = relocatedPlug - (nint)size;
+            FormatCompactionFreeObject(view, padding, size);
+
+            nuint firstBrick = CompactionBrickOf(view, padding);
+            nuint endBrick = CompactionBrickOf(view, relocatedPlug);
+            if (firstBrick != endBrick)
+            {
+                SetBrick(view->BrickTable, firstBrick, (nint)(padding - CompactionBrickAddress(view, firstBrick)));
+                for (nuint brick = firstBrick + 1; brick < endBrick; brick++)
+                {
+                    SetBrick(view->BrickTable, brick, (nint)firstBrick - (nint)brick);
+                }
+            }
+        }
+
+        private static unsafe void FormatCompactionFreeObject(CompactRegionView* view, byte* address, nuint size)
+        {
+            Debug.Assert(size >= view->AlignedMinObjectSize);
+            SetFreeObject(
+                address, size, view->FreeObjectMethodTable, view->NumComponentsOffset, view->FreeObjectSize,
+                view->ArrayBaseSize, view->MinFreeListSize, 2 * (nuint)sizeof(nuint), 3 * (nuint)sizeof(nuint),
+                view->FreeListPrevEmpty, view->HeapVerifyGc, view->DoublyLinkedFreeList);
+        }
+
+        private static unsafe void CopyCompactedPlug(CompactRegionView* view, byte* dest, byte* src, nuint size)
+        {
+            if (dest == src)
+            {
+                return;
+            }
+
+            const nuint BgcMarkedByFgc = 2;
+            const nuint MakeFreeObjectInCompact = 4;
+            bool makeFreeObject = false;
+            if (view->DoublyLinkedFreeList != 0)
+            {
+                Debug.Assert((*(nuint*)src & BgcMarkedByFgc) == 0);
+                makeFreeObject = size <= view->MinFreeItemSizeNoPrev && (*(nuint*)src & MakeFreeObjectInCompact) != 0;
+                if (makeFreeObject)
+                {
+                    *(nuint*)src &= ~MakeFreeObjectInCompact;
+                }
+            }
+
+            Debug.Assert(size % (nuint)sizeof(nuint) == 0);
+            CopyCompactionMemory(
+                (nuint*)dest - 1,
+                (nuint*)src - 1,
+                size / (nuint)sizeof(nuint));
+
+            if (makeFreeObject)
+            {
+                nuint fillerSize = *(nuint*)(dest + (nint)view->MinFreeItemSizeNoPrev);
+                FormatCompactionFreeObject(view, dest + (nint)size, fillerSize);
+            }
+
+            CopyCompactionCards(view->CardTable, view->CardBundleTable, dest, src, size, view->CopyCards != 0);
+        }
+
+        private static unsafe void CopyCompactionMemory(nuint* dest, nuint* src, nuint words)
+        {
+            // The native copy proceeds forward even when the source and destination overlap.
+            while (words >= 4)
+            {
+                dest[0] = src[0];
+                dest[1] = src[1];
+                dest[2] = src[2];
+                dest[3] = src[3];
+                dest += 4;
+                src += 4;
+                words -= 4;
+            }
+
+            if ((words & 2) != 0)
+            {
+                dest[0] = src[0];
+                dest[1] = src[1];
+                dest += 2;
+                src += 2;
+            }
+
+            if ((words & 1) != 0)
+            {
+                *dest = *src;
+            }
+        }
+
+        private static unsafe nuint CompactionBrickOf(CompactRegionView* view, byte* address)
+        {
+            return (nuint)(address - view->LowestAddress) >> (sizeof(nuint) == 8 ? 12 : 11);
+        }
+
+        private static unsafe byte* CompactionBrickAddress(CompactRegionView* view, nuint brick)
+        {
+            return view->LowestAddress + (nint)(brick << (sizeof(nuint) == 8 ? 12 : 11));
+        }
+
         [RuntimeExport("RhpGCHeapRelocateSurvivorsInBrick")]
         internal static unsafe void RhpGCHeapRelocateSurvivorsInBrick(
             RelocateSurvivorsView* view,
@@ -531,6 +848,175 @@ namespace System.Runtime
 
                 brick--;
                 brickEntry = brickTable[brick];
+            }
+        }
+
+        private const nuint CompactionCardBundleSize = 32;
+
+        private static unsafe void CopyCompactionCards(
+            uint* cardTable,
+            uint* cardBundleTable,
+            byte* dest,
+            byte* src,
+            nuint size,
+            bool copyCards)
+        {
+            nuint cardSize = sizeof(nuint) == 8 ? 256u : 128u;
+            nuint destinationAddress = (nuint)dest;
+            nuint cardMask = cardSize - 1;
+            nuint startDestinationCardAddress = unchecked((destinationAddress + cardSize - 1) & ~cardMask);
+            nuint startDestinationCard = startDestinationCardAddress / cardSize;
+
+            if (!copyCards)
+            {
+                nuint endDestinationAddress = unchecked(destinationAddress + size);
+                nuint endDestinationCardAddress = endDestinationAddress & ~cardMask;
+                ClearCards(cardTable, startDestinationCard, endDestinationCardAddress / cardSize);
+                return;
+            }
+
+            nuint sourceAddress = (nuint)src;
+            nuint relocationDistance = unchecked(sourceAddress - destinationAddress);
+            nuint sourceBoundaryCard = unchecked(startDestinationCardAddress + relocationDistance) / cardSize;
+            nuint endDestinationCard = unchecked(destinationAddress + size - 1) / cardSize;
+            nuint endSourceCard = unchecked(sourceAddress + size - 1) / cardSize;
+            nuint firstDestinationCard = destinationAddress / cardSize;
+            nuint firstSourceCard = sourceAddress / cardSize;
+
+            if (startDestinationCard != firstDestinationCard &&
+                sourceBoundaryCard <= endSourceCard &&
+                CompactionCardIsSet(cardTable, sourceBoundaryCard))
+            {
+                SetCard(cardTable, cardBundleTable, CompactionCardBundleSize, false, firstDestinationCard);
+            }
+
+            if (CompactionCardIsSet(cardTable, firstSourceCard))
+            {
+                SetCard(cardTable, cardBundleTable, CompactionCardBundleSize, false, firstDestinationCard);
+            }
+
+            CopyCompactionCardRange(
+                cardTable, cardBundleTable, startDestinationCard, sourceBoundaryCard, endDestinationCard,
+                (destinationAddress & cardMask) != (sourceAddress & cardMask));
+
+            nuint sourceEndBoundaryCard = unchecked(endDestinationCard * cardSize + relocationDistance) / cardSize;
+            if (sourceEndBoundaryCard >= firstSourceCard && CompactionCardIsSet(cardTable, sourceEndBoundaryCard))
+            {
+                SetCard(cardTable, cardBundleTable, CompactionCardBundleSize, false, endDestinationCard);
+            }
+
+            if (CompactionCardIsSet(cardTable, endSourceCard))
+            {
+                SetCard(cardTable, cardBundleTable, CompactionCardBundleSize, false, endDestinationCard);
+            }
+
+            if (cardBundleTable is not null)
+            {
+                nuint startBundle = firstDestinationCard / CardWordWidth / CompactionCardBundleSize;
+                nuint endCardWord = endDestinationCard / CardWordWidth;
+                nuint endBundle = (endCardWord + CompactionCardBundleSize - 1) / CompactionCardBundleSize;
+                SetCompactionCardBundles(cardBundleTable, startBundle, endBundle);
+            }
+        }
+
+        private static unsafe bool CompactionCardIsSet(uint* cardTable, nuint card)
+        {
+            return (cardTable[card / CardWordWidth] & (1u << (int)(card % CardWordWidth))) != 0;
+        }
+
+        private static unsafe void CopyCompactionCardRange(
+            uint* cardTable,
+            uint* cardBundleTable,
+            nuint destinationCard,
+            nuint sourceCard,
+            nuint endCard,
+            bool copyNextCard)
+        {
+            if (destinationCard >= endCard)
+            {
+                return;
+            }
+
+            nuint sourceWord = sourceCard / CardWordWidth;
+            nuint destinationWord = destinationCard / CardWordWidth;
+            int sourceBit = (int)(sourceCard % CardWordWidth);
+            int destinationBit = (int)(destinationCard % CardWordWidth);
+            uint sourceWordValue = cardTable[sourceWord];
+            uint destinationWordValue = cardTable[destinationWord];
+
+            for (nuint card = destinationCard; card < endCard; card++)
+            {
+                uint destinationBitMask = 1u << destinationBit;
+                if ((sourceWordValue & (1u << sourceBit)) != 0)
+                {
+                    destinationWordValue |= destinationBitMask;
+                }
+                else
+                {
+                    destinationWordValue &= ~destinationBitMask;
+                }
+
+                if (++sourceBit == CardWordWidth)
+                {
+                    sourceWordValue = cardTable[++sourceWord];
+                    sourceBit = 0;
+                }
+
+                if (copyNextCard && (sourceWordValue & (1u << sourceBit)) != 0)
+                {
+                    destinationWordValue |= destinationBitMask;
+                }
+
+                if (++destinationBit == CardWordWidth)
+                {
+                    StoreCompactionCardWord(cardTable, cardBundleTable, destinationWord, destinationWordValue);
+                    destinationWordValue = cardTable[++destinationWord];
+                    destinationBit = 0;
+                }
+            }
+
+            StoreCompactionCardWord(cardTable, cardBundleTable, destinationWord, destinationWordValue);
+        }
+
+        private static unsafe void StoreCompactionCardWord(uint* cardTable, uint* cardBundleTable, nuint word, uint value)
+        {
+            cardTable[word] = value;
+            if (value != 0 && cardBundleTable is not null)
+            {
+                nuint bundle = word / CompactionCardBundleSize;
+                cardBundleTable[bundle / CardWordWidth] |= 1u << (int)(bundle % CardWordWidth);
+            }
+        }
+
+        private static unsafe void SetCompactionCardBundles(uint* cardBundleTable, nuint startBundle, nuint endBundle)
+        {
+            nuint startWord = startBundle / CardWordWidth;
+            int startBit = (int)(startBundle % CardWordWidth);
+            if (startBundle == endBundle)
+            {
+                cardBundleTable[startWord] |= 1u << startBit;
+                return;
+            }
+
+            nuint endWord = endBundle / CardWordWidth;
+            int endBit = (int)(endBundle % CardWordWidth);
+            uint startMask = uint.MaxValue << startBit;
+            uint endMask = (1u << endBit) - 1;
+            if (startWord == endWord)
+            {
+                cardBundleTable[startWord] |= startMask & endMask;
+                return;
+            }
+
+            cardBundleTable[startWord] |= startMask;
+            if (endBit != 0)
+            {
+                cardBundleTable[endWord] |= endMask;
+            }
+
+            for (nuint word = startWord + 1; word < endWord; word++)
+            {
+                cardBundleTable[word] = uint.MaxValue;
             }
         }
 
