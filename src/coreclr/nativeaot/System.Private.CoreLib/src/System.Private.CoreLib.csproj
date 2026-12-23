@@ -542,6 +542,9 @@
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.PlanPhase.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.PlanPhase.cs</Link>
     </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.Regions.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.Regions.cs</Link>
+    </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.RelocateCompact.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.RelocateCompact.cs</Link>
     </Compile>
