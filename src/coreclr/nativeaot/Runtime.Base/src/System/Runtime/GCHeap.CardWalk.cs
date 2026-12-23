@@ -25,6 +25,9 @@ namespace System.Runtime
         internal unsafe struct CardWalkView
         {
             internal RelocateSurvivorsView* Relocation;
+
+            // Null when relocating, otherwise the references into condemned generations are marked.
+            internal MarkPhaseView* Mark;
             internal HeapSegmentPrefix* FirstSegment;
             internal HeapSegmentPrefix* YoungerSegment;
             internal int* ChunkIndexCounter;
@@ -40,6 +43,10 @@ namespace System.Runtime
             internal uint IsUoh;
             internal uint BackgroundPlanning;
             internal uint CardBundlesEnabled;
+
+            // Outputs, used to compute the efficiency of the card table.
+            internal nuint CrossGenerationReferences;
+            internal nuint CondemnedReferences;
         }
 
         private unsafe struct CardWalkState
@@ -63,8 +70,8 @@ namespace System.Runtime
             internal uint OldChunkIndex;
         }
 
-        [RuntimeExport("RhpGCHeapRelocateThroughCards")]
-        internal static unsafe void RhpGCHeapRelocateThroughCards(CardWalkView* view)
+        [RuntimeExport("RhpGCHeapWalkThroughCards")]
+        internal static unsafe void RhpGCHeapWalkThroughCards(CardWalkView* view)
         {
             uint* cardTable = view->Relocation->CardTable;
             bool sharesChunks = view->ChunkIndexCounter is not null;
@@ -219,7 +226,14 @@ namespace System.Runtime
                             }
                         }
 
-                        RelocateCardReference(view, state, slot, generation);
+                        if (view->Mark is not null)
+                        {
+                            MarkThroughCardSlot(view, state, *slot, generation);
+                        }
+                        else
+                        {
+                            RelocateCardReference(view, state, slot, generation);
+                        }
                     }
                 }
 
@@ -232,6 +246,35 @@ namespace System.Runtime
             }
 
             return objectAddress;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void MarkThroughCardSlot(
+            CardWalkView* view,
+            CardWalkState* state,
+            byte* child,
+            int generation)
+        {
+            if (child < view->EphemeralLow || child >= view->EphemeralHigh)
+            {
+                return;
+            }
+
+            MarkPhaseView* mark = view->Mark;
+            int childGeneration = GetRegionGeneration(mark, child);
+            if (childGeneration <= mark->CondemnedGeneration)
+            {
+                view->CondemnedReferences++;
+
+                // Cards are only walked when max_generation is not condemned, so the mark list is in use.
+                MarkCardReference(mark, &mark->Heaps[mark->CurrentHeapNumber], child, updateMarkList: true);
+            }
+
+            if (childGeneration < generation)
+            {
+                view->CrossGenerationReferences++;
+                state->CrossGenerationPointers++;
+            }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

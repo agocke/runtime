@@ -3403,6 +3403,8 @@ private:
     PER_HEAP_METHOD void init_thread_gap_view (thread_gap_view* view, generation* gen);
     // Relocates the references that set cards of the older SOH generations, or of one UOH generation, cover.
     PER_HEAP_METHOD void relocate_through_cards (int gen_number);
+    PER_HEAP_METHOD void walk_through_cards (int gen_number, void* mark_view, size_t* n_eph, size_t* n_gen);
+    PER_HEAP_METHOD void mark_through_cards (int gen_number CARD_MARKING_STEALING_ARG(gc_heap* hpt));
 #endif // RELOCATE_COMPACT_IN_CSHARP
 
     PER_HEAP_METHOD void update_oldest_pinned_plug();
@@ -3639,12 +3641,12 @@ private:
     PER_HEAP_METHOD void relocate_in_uoh_objects (int gen_num);
     PER_HEAP_METHOD void mark_through_cards_for_uoh_objects(card_fn fn, int oldest_gen_num, BOOL relocating
                                               CARD_MARKING_STEALING_ARG(gc_heap* hpt));
-#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS)
+#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && !defined(RELOCATE_COMPACT_IN_CSHARP)
     PER_HEAP_METHOD void mark_through_cards_for_uoh_objects_nativeaot(
         uint8_t*& object, uint8_t* start_address, uint8_t* limit, size_t& card, size_t end_card,
         size_t& n_eph, size_t& n_gen, size_t& total_cards_cleared
         CARD_MARKING_STEALING_ARG(gc_heap* hpt));
-#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS
+#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS && !RELOCATE_COMPACT_IN_CSHARP
     PER_HEAP_METHOD void descr_generations (const char* msg);
 
     PER_HEAP_ISOLATED_METHOD void descr_generations_to_profiler (gen_walk_fn fn, void *context);

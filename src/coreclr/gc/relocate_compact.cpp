@@ -62,6 +62,8 @@ struct relocate_survivors_view
 struct card_walk_view
 {
     relocate_survivors_view* relocation;
+    // The mark_phase_view of the marking heap, or null when relocating.
+    void* mark;
     heap_segment* first_segment;
     // The first segment of the next older generation that is not condemned, if there is one.
     heap_segment* younger_segment;
@@ -80,9 +82,12 @@ struct card_walk_view
     // Nonzero while a background GC is sweeping, when some dead objects still look alive.
     uint32_t background_planning;
     uint32_t card_bundles_enabled;
+    size_t cross_generation_references;
+    size_t condemned_references;
 };
 
-static_assert(offsetof(card_walk_view, generation_number) == sizeof(void*) * 11);
+static_assert(offsetof(card_walk_view, generation_number) == sizeof(void*) * 12);
+static_assert(offsetof(card_walk_view, cross_generation_references) == sizeof(void*) * 12 + sizeof(int) * 6);
 static_assert(heap_segment_flags_swept == 16);
 #ifdef FEATURE_CARD_MARKING_STEALING
 static_assert(CARD_MARKING_STEALING_GRANULARITY == 2 * 1024 * 1024);
@@ -91,7 +96,7 @@ static_assert(CARD_MARKING_STEALING_GRANULARITY == 2 * 1024 * 1024);
 #error The managed card walk consults the card bundles
 #endif // !CARD_BUNDLE
 
-extern "C" void F_CALL_CONV RhpGCHeapRelocateThroughCards(card_walk_view* view);
+extern "C" void F_CALL_CONV RhpGCHeapWalkThroughCards(card_walk_view* view);
 
 static_assert(sizeof(BOOL) == sizeof(int));
 static_assert(offsetof(relocate_survivors_view, mark_size) == sizeof(void*) * 12);
@@ -1389,13 +1394,15 @@ void gc_heap::init_relocation_view (relocate_survivors_view* view)
 #endif // FEATURE_LOH_COMPACTION
 }
 
-void gc_heap::relocate_through_cards (int gen_number)
+// Marks through the references that set cards cover when given a mark view, relocates them otherwise.
+void gc_heap::walk_through_cards (int gen_number, void* mark_view, size_t* n_eph, size_t* n_gen)
 {
     relocate_survivors_view relocation_view{};
     init_relocation_view (&relocation_view);
 
     card_walk_view view{};
     view.relocation = &relocation_view;
+    view.mark = mark_view;
     view.first_segment = heap_segment_rw (generation_start_segment (generation_of (gen_number)));
     _ASSERTE(view.first_segment != NULL);
     view.is_uoh = (gen_number > max_generation) ? 1 : 0;
@@ -1423,7 +1430,17 @@ void gc_heap::relocate_through_cards (int gen_number)
     view.background_planning = (current_c_gc_state == c_gc_state_planning) ? 1 : 0;
 #endif // BACKGROUND_GC
 
-    RhpGCHeapRelocateThroughCards (&view);
+    RhpGCHeapWalkThroughCards (&view);
+
+    *n_eph = view.cross_generation_references;
+    *n_gen = view.condemned_references;
+}
+
+void gc_heap::relocate_through_cards (int gen_number)
+{
+    size_t n_eph = 0;
+    size_t n_gen = 0;
+    walk_through_cards (gen_number, nullptr, &n_eph, &n_gen);
 }
 #endif // RELOCATE_COMPACT_IN_CSHARP
 

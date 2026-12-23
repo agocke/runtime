@@ -4269,6 +4269,12 @@ void gc_heap::mark_through_cards_for_uoh_objects (card_fn fn,
         relocate_through_cards (gen_num);
         return;
     }
+
+    if (fn == &gc_heap::mark_object_simple)
+    {
+        mark_through_cards (gen_num CARD_MARKING_STEALING_ARG(hpt));
+        return;
+    }
 #endif // RELOCATE_COMPACT_IN_CSHARP
 
 #ifdef USE_REGIONS
@@ -4410,7 +4416,7 @@ void gc_heap::mark_through_cards_for_uoh_objects (card_fn fn,
         }
 
         assert (card_set_p (card));
-#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS)
+#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && !defined(RELOCATE_COMPACT_IN_CSHARP)
         if ((card_address (end_card) == limit) &&
             !relocating &&
             (fn == &gc_heap::mark_object_simple)
@@ -4433,7 +4439,7 @@ void gc_heap::mark_through_cards_for_uoh_objects (card_fn fn,
             cg_pointers_found = 0;
             continue;
         }
-#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS
+#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS && !RELOCATE_COMPACT_IN_CSHARP
         {
             dprintf(3,("card %zx: o: %zx, l: %zx[ ",
                        card, (size_t)o, (size_t)limit));
