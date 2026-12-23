@@ -412,6 +412,19 @@ namespace System.Runtime
             RelocateSurvivorsInBrick(view, tree);
         }
 
+        [RuntimeExport("RhpGCHeapRelocateUohObjects")]
+        internal static unsafe void RhpGCHeapRelocateUohObjects(
+            RelocateSurvivorsView* view,
+            byte* objectAddress,
+            byte* endAddress)
+        {
+            Debug.Assert(view->ObjectAlignment != 0);
+            Debug.Assert(view->CardSize != 0);
+            Debug.Assert(view->BrickSize != 0);
+
+            RelocateObjects(view, objectAddress, endAddress);
+        }
+
         [RuntimeExport("RhpGCHeapRelocateThroughCardsRange")]
         internal static unsafe void RhpGCHeapRelocateThroughCardsRange(
             byte* firstObject,
@@ -594,8 +607,12 @@ namespace System.Runtime
                 return;
             }
 
-            byte* objectAddress = plug;
-            while (objectAddress < plugEnd)
+            RelocateObjects(view, plug, plugEnd);
+        }
+
+        private static unsafe void RelocateObjects(RelocateSurvivorsView* view, byte* objectAddress, byte* endAddress)
+        {
+            while (objectAddress < endAddress)
             {
                 nuint objectSize = GetObjectSize(objectAddress);
                 byte* nextObject = (byte*)((nuint)objectAddress +

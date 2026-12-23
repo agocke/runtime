@@ -3337,6 +3337,8 @@ private:
     PER_HEAP_METHOD void relocate_survivors_in_brick (uint8_t* tree, relocate_args* args);
 #if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
     defined(USE_REGIONS) && !defined(SERVER_GC) && !defined(FEATURE_STRUCTALIGN) && !defined(FEATURE_CARD_MARKING_STEALING)
+    PER_HEAP_METHOD bool use_native_relocation_p();
+    PER_HEAP_METHOD void init_relocation_view (struct relocate_survivors_view* view);
     PER_HEAP_METHOD void relocate_survivors_in_brick_nativeaot (uint8_t* tree,
                                                                  uint8_t* final_plug_end,
                                                                  relocate_args* args);

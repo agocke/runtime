@@ -61,6 +61,11 @@ extern "C" void F_CALL_CONV RhpGCHeapRelocateSurvivorsInBrick(
     uint8_t* tree,
     uint8_t* final_plug_end);
 
+extern "C" void F_CALL_CONV RhpGCHeapRelocateUohObjects(
+    relocate_survivors_view* view,
+    uint8_t* first_object,
+    uint8_t* end_address);
+
 #ifdef SHORT_PLUGS
 struct compact_region_view
 {
@@ -1161,9 +1166,7 @@ void gc_heap::relocate_survivors_in_brick (uint8_t* tree, relocate_args* args)
 
 #if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
     defined(USE_REGIONS) && !defined(SERVER_GC) && !defined(FEATURE_STRUCTALIGN) && !defined(FEATURE_CARD_MARKING_STEALING)
-void gc_heap::relocate_survivors_in_brick_nativeaot (uint8_t* tree,
-                                                      uint8_t* final_plug_end,
-                                                      relocate_args* args)
+bool gc_heap::use_native_relocation_p()
 {
     bool use_native = false;
 #ifdef BACKGROUND_GC
@@ -1172,8 +1175,37 @@ void gc_heap::relocate_survivors_in_brick_nativeaot (uint8_t* tree,
 #ifdef FEATURE_LOH_COMPACTION
     use_native = use_native || settings.loh_compaction;
 #endif // FEATURE_LOH_COMPACTION
+    return use_native;
+}
 
-    if (use_native)
+void gc_heap::init_relocation_view (relocate_survivors_view* view)
+{
+    view->lowest_address = lowest_address;
+    view->highest_address = g_gc_highest_address;
+    view->gc_low = gc_low;
+    view->gc_high = gc_high;
+    view->region_generation_map = reinterpret_cast<uint8_t*>(map_region_to_generation_skewed);
+    view->brick_table = brick_table;
+    view->card_table = card_table;
+    view->object_alignment = Align(1);
+    view->card_size_in_bytes = card_size;
+    view->brick_size_in_bytes = brick_size;
+    view->segment_shift = min_segment_size_shr;
+    view->condemned_generation = settings.condemned_generation;
+    view->region_generation_mask = RI_GEN_MASK;
+    view->region_sip_mask = RI_SIP;
+    view->region_demoted_mask = RI_DEMOTED;
+#ifdef FEATURE_MANUALLY_MANAGED_CARD_BUNDLES
+    view->card_bundle_table = card_bundle_table;
+    view->card_bundle_size = card_bundle_size;
+#endif // FEATURE_MANUALLY_MANAGED_CARD_BUNDLES
+}
+
+void gc_heap::relocate_survivors_in_brick_nativeaot (uint8_t* tree,
+                                                      uint8_t* final_plug_end,
+                                                      relocate_args* args)
+{
+    if (use_native_relocation_p())
     {
         if (tree != nullptr)
         {
@@ -1192,6 +1224,7 @@ void gc_heap::relocate_survivors_in_brick_nativeaot (uint8_t* tree,
     }
 
     relocate_survivors_view view{};
+    init_relocation_view (&view);
     view.last_plug = &args->last_plug;
     view.is_shortened = &args->is_shortened;
     view.pinned_plug_entry = &args->pinned_plug_entry;
@@ -1199,13 +1232,6 @@ void gc_heap::relocate_survivors_in_brick_nativeaot (uint8_t* tree,
     view.mark_stack_bos = &mark_stack_bos;
     view.mark_stack_tos = mark_stack_tos;
     view.oldest_pinned_plug = &oldest_pinned_plug;
-    view.lowest_address = lowest_address;
-    view.highest_address = g_gc_highest_address;
-    view.gc_low = gc_low;
-    view.gc_high = gc_high;
-    view.region_generation_map = reinterpret_cast<uint8_t*>(map_region_to_generation_skewed);
-    view.brick_table = brick_table;
-    view.card_table = card_table;
     view.mark_size = sizeof(mark);
     view.offset_mark_first = offsetof(mark, first);
     view.offset_saved_pre_plug_info = offsetof(mark, saved_pre_p);
@@ -1214,21 +1240,9 @@ void gc_heap::relocate_survivors_in_brick_nativeaot (uint8_t* tree,
     view.offset_saved_post_plug_relocation = offsetof(mark, saved_post_plug_reloc);
     view.offset_saved_pre_plug_relocation_start = offsetof(mark, saved_pre_plug_info_reloc_start);
     view.offset_saved_post_plug_info_start = offsetof(mark, saved_post_plug_info_start);
-    view.object_alignment = Align(1);
     view.plug_and_gap_size = sizeof(plug_and_gap);
     view.gap_relocation_pair_size = sizeof(gap_reloc_pair);
     view.minimum_pre_pin_object_size = min_pre_pin_obj_size;
-    view.card_size_in_bytes = card_size;
-    view.brick_size_in_bytes = brick_size;
-    view.segment_shift = min_segment_size_shr;
-    view.condemned_generation = settings.condemned_generation;
-    view.region_generation_mask = RI_GEN_MASK;
-    view.region_sip_mask = RI_SIP;
-    view.region_demoted_mask = RI_DEMOTED;
-#ifdef FEATURE_MANUALLY_MANAGED_CARD_BUNDLES
-    view.card_bundle_table = card_bundle_table;
-    view.card_bundle_size = card_bundle_size;
-#endif // FEATURE_MANUALLY_MANAGED_CARD_BUNDLES
 
     RhpGCHeapRelocateSurvivorsInBrick(&view, tree, final_plug_end);
 }
@@ -2555,6 +2569,26 @@ void gc_heap::relocate_in_uoh_objects (int gen_num)
     _ASSERTE(seg != NULL);
 
     uint8_t* o = get_uoh_start_object (seg, gen);
+
+#if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
+    defined(USE_REGIONS) && !defined(SERVER_GC) && !defined(FEATURE_STRUCTALIGN) && !defined(FEATURE_CARD_MARKING_STEALING)
+    if (!use_native_relocation_p())
+    {
+        relocate_survivors_view view{};
+        init_relocation_view (&view);
+        view.object_alignment = AlignQword(1);
+
+        while (true)
+        {
+            RhpGCHeapRelocateUohObjects (&view, o, heap_segment_allocated (seg));
+            seg = heap_segment_next_rw (seg);
+            if (seg == nullptr)
+                return;
+
+            o = heap_segment_mem (seg);
+        }
+    }
+#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS && USE_REGIONS && !SERVER_GC && !FEATURE_STRUCTALIGN && !FEATURE_CARD_MARKING_STEALING
 
     while (1)
     {
