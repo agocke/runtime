@@ -213,10 +213,10 @@ namespace System.Runtime
             byte*** markListNext,
             byte*** markListEnd);
 
-        [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanFinishGeneration")]
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanGetNewRegion")]
         [MethodImpl(MethodImplOptions.InternalCall)]
-        internal static extern unsafe void RhpGCHeapPlanFinishGeneration(
-            byte* heap, byte* consingGeneration, int planGeneration, int nextPlanGeneration, uint isLast);
+        internal static extern unsafe RuntimeExports.HeapSegmentPrefix* RhpGCHeapPlanGetNewRegion(
+            byte* heap, int generation);
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanAllocateInOlder")]
         [MethodImpl(MethodImplOptions.InternalCall)]

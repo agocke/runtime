@@ -39,7 +39,7 @@ namespace System.Runtime
             while (true)
             {
                 HeapSegmentPrefix* region = GetNextAllocationRegion(view);
-                byte** planAllocated = (byte**)((byte*)region + (nint)view->OffsetRegionPlanAllocated);
+                byte** planAllocated = RegionPlanAllocated(view, region);
                 if (PlugFits(view, size, *allocationPointer, *allocationLimit, padFront, *allocationLimit != *planAllocated))
                 {
                     break;
@@ -118,7 +118,7 @@ namespace System.Runtime
 
             if (nextPinnedPlug is not null &&
                 padding != 0 &&
-                *(HeapSegmentPrefix**)ConsingField(view, view->OffsetGenerationAllocationSegment) == state->Region)
+                *AllocationRegion(view) == state->Region)
             {
                 // If the free space before the pinned plug would be too small for an object, don't move the plug.
                 nint distanceToNextPin = (nint)(nextPinnedPlug - (result + (nint)(size + padding)));
@@ -163,17 +163,12 @@ namespace System.Runtime
         // Skips regions that were swept in plan.
         private static unsafe HeapSegmentPrefix* GetNextAllocationRegion(PlanPlugsView* view)
         {
-            HeapSegmentPrefix* currentRegion =
-                *(HeapSegmentPrefix**)ConsingField(view, view->OffsetGenerationAllocationSegment);
+            HeapSegmentPrefix* currentRegion = *AllocationRegion(view);
             HeapSegmentPrefix* region = currentRegion;
             int generation = RegionGeneration(view, currentRegion);
             while (true)
             {
-                while (region is not null && *((byte*)region + (nint)view->OffsetRegionSweptInPlan) != 0)
-                {
-                    region = region->Next;
-                }
-
+                region = SkipSweptInPlanRegions(view, region);
                 if (region is not null)
                 {
                     break;
@@ -193,7 +188,7 @@ namespace System.Runtime
 
         private static unsafe void InitializeAllocationContext(PlanPlugsView* view, HeapSegmentPrefix* region)
         {
-            *(HeapSegmentPrefix**)ConsingField(view, view->OffsetGenerationAllocationSegment) = region;
+            *AllocationRegion(view) = region;
             *ConsingField(view, view->OffsetGenerationAllocationPointer) = region->Mem;
             *ConsingField(view, view->OffsetGenerationAllocationLimit) = region->Mem;
             *ConsingField(view, view->OffsetGenerationContextStartRegion) = region->Mem;
@@ -203,43 +198,18 @@ namespace System.Runtime
         private static unsafe void AllocateAfterPinnedPlug(
             PlanPlugsView* view, HeapSegmentPrefix* region, byte* planAllocated, int toGeneration)
         {
-            byte* entry = PinnedPlugEntry(view, (*view->MarkStackBottom)++);
-            byte* plug = *(byte**)(entry + (nint)view->OffsetMarkFirst);
-            nuint* entryLength = (nuint*)(entry + (nint)view->OffsetMarkLength);
-            nuint plugLength = *entryLength;
-
-            // From here on the entry has the size of the free space in front of the plug.
-            byte* freeStart = *ConsingField(view, view->OffsetGenerationAllocationPointer);
-            nuint freeSize = (nuint)(plug - freeStart);
-            Debug.Assert(freeSize == 0 || freeSize >= view->AlignedMinObjectSize);
-            *entryLength = freeSize;
-            *(byte**)(entry + (nint)view->OffsetMarkContextStartRegion) = freeStart;
+            Debug.Assert(InRangeForSegment(OldestPinnedPlug(view), region));
+            nuint plugLength = SkipPinnedPlug(view, out nuint freeSize);
             if (toGeneration == 0)
             {
-                *view->Gen0PinnedFreeSpace += freeSize;
-                if (*view->Gen0LargeChunkFound == 0 && freeSize >= view->Gen0LargeChunkSize)
-                {
-                    *view->Gen0LargeChunkFound = 1;
-                }
+                AddPlannedGen0FreeSpace(view, freeSize);
             }
 
-            byte* plugEnd = plug + (nint)plugLength;
-            *ConsingField(view, view->OffsetGenerationAllocationPointer) = plugEnd;
+            byte* plugEnd = *ConsingField(view, view->OffsetGenerationAllocationPointer);
             *ConsingField(view, view->OffsetGenerationContextStartRegion) = plugEnd;
             *ConsingField(view, view->OffsetGenerationAllocationLimit) = planAllocated;
             LimitAllocationToNextPin(view);
-
-            // The pinned plug counts as allocated in the generation it ends up in.
-            Debug.Assert(InRangeForSegment(plug, region));
-            int fromGeneration = RegionGeneration(view, region);
-            if (fromGeneration != view->MaxGeneration && view->Promotion != 0)
-            {
-                *PlanGenerationField(view, fromGeneration + 1, view->OffsetGenerationPinnedSweepSize) += plugLength;
-                if (fromGeneration < toGeneration)
-                {
-                    *PlanGenerationField(view, toGeneration, view->OffsetGenerationPinnedCompactSize) += plugLength;
-                }
-            }
+            AttributePinnedAllocation(view, RegionGeneration(view, region), toGeneration, plugLength);
         }
 
         // Ends the allocation context at the oldest pinned plug if that is in it.
@@ -260,7 +230,7 @@ namespace System.Runtime
             else
             {
                 Debug.Assert(plug >= pointer ||
-                    plug < (*(HeapSegmentPrefix**)ConsingField(view, view->OffsetGenerationAllocationSegment))->Mem);
+                    plug < (*AllocationRegion(view))->Mem);
             }
         }
 

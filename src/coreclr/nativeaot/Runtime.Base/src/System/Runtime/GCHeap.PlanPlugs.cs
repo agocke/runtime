@@ -84,6 +84,13 @@ namespace System.Runtime
             internal nuint OffsetGenerationFreeObjectSpace;
             internal nuint OffsetGenerationPinnedSweepSize;
             internal nuint OffsetGenerationPinnedCompactSize;
+            internal int* RegionsPerGeneration;
+            internal int* PlannedRegionsPerGeneration;
+            internal int* NewGen0RegionsInPlugPlanning;
+            internal int* NewRegionsInRemainingRegions;
+            internal byte* SpecialSweep;
+            internal nuint* OldestPinnedCompactBeforeAdvance;
+            internal nuint RegionStartOffset;
 
             // Output: the size of the plugs recorded for the GCFitBucketInfo event.
             internal nuint RecordedFreeListInfoSize;
@@ -95,6 +102,7 @@ namespace System.Runtime
             internal int RecordFreeListInfo;
             internal int FirePinnedPlugEvents;
             internal int OlderDiscardsIfNoFit;
+            internal int DecidePromoteGen1Pins;
         }
 
         private unsafe struct PlanPlugsState
@@ -192,7 +200,7 @@ namespace System.Runtime
             Debug.Assert(state->UseMarkList != 0 || state->Current == state->End);
 
             HeapSegmentPrefix* region = state->Region;
-            if (*((byte*)region + (nint)view->OffsetRegionSweptInPlan) != 0)
+            if (IsSweptInPlan(view, region))
             {
                 *DynamicDataField(view, state->OldGeneration, view->OffsetSurvivedSize) +=
                     *(nuint*)((byte*)region + (nint)view->OffsetRegionSurvived);
@@ -234,12 +242,7 @@ namespace System.Runtime
             }
 
             bool isLastGeneration = state->OldGeneration == 0;
-            InternalCalls.RhpGCHeapPlanFinishGeneration(
-                view->Heap,
-                view->ConsingGeneration,
-                previousNewGeneration,
-                state->NewGeneration,
-                isLastGeneration ? 1u : 0u);
+            FinishPlanGeneration(view, previousNewGeneration, state->NewGeneration, isLastGeneration);
             if (isLastGeneration)
             {
                 return false;

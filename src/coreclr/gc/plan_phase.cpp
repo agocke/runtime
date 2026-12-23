@@ -208,6 +208,13 @@ struct plan_plugs_view
     size_t offset_generation_free_object_space;
     size_t offset_generation_pinned_sweep_size;
     size_t offset_generation_pinned_compact_size;
+    int* regions_per_generation;
+    int* planned_regions_per_generation;
+    int* new_gen0_regions_in_plug_planning;
+    int* new_regions_in_remaining_regions;
+    bool* special_sweep;
+    size_t* oldest_pinned_compact_before_advance;
+    size_t region_start_offset;
     size_t recorded_free_list_info_size;
     int32_t condemned_generation;
     int32_t max_generation;
@@ -217,10 +224,11 @@ struct plan_plugs_view
     int32_t record_free_list_info;
     int32_t fire_pinned_plug_events;
     int32_t older_discards_if_no_fit;
+    int32_t decide_promote_gen1_pins;
 };
 
-static_assert(offsetof(plan_plugs_view, condemned_generation) == sizeof(void*) * 61);
-static_assert(sizeof(plan_plugs_view) == sizeof(void*) * 61 + sizeof(int32_t) * 8);
+static_assert(offsetof(plan_plugs_view, condemned_generation) == sizeof(void*) * 68);
+static_assert(offsetof(plan_plugs_view, decide_promote_gen1_pins) == sizeof(void*) * 68 + sizeof(int32_t) * 8);
 
 extern "C" void F_CALL_CONV RhpGCHeapPlanPlugs(plan_plugs_view* view);
 
@@ -4492,6 +4500,14 @@ void gc_heap::init_plan_plugs_view (plan_plugs_view* view, generation* consing_g
     view->offset_generation_free_object_space = offsetof(generation, free_obj_space);
     view->offset_generation_pinned_sweep_size = offsetof(generation, pinned_allocation_sweep_size);
     view->offset_generation_pinned_compact_size = offsetof(generation, pinned_allocation_compact_size);
+    view->regions_per_generation = regions_per_gen;
+    view->planned_regions_per_generation = planned_regions_per_gen;
+    view->new_gen0_regions_in_plug_planning = &new_gen0_regions_in_plns;
+    view->new_regions_in_remaining_regions = &new_regions_in_prr;
+    view->special_sweep = &special_sweep_p;
+    view->oldest_pinned_compact_before_advance = &maxgen_pinned_compact_before_advance;
+    view->region_start_offset = sizeof (aligned_plug_and_gap);
+    view->decide_promote_gen1_pins = decide_promote_gen1_pins_p;
     view->condemned_generation = settings.condemned_generation;
     view->max_generation = max_generation;
     view->promotion = settings.promotion;
@@ -4525,17 +4541,9 @@ bool gc_heap::plan_enter_region (heap_segment* region,
     return true;
 }
 
-void gc_heap::plan_finish_generation (generation* consing_gen, int plan_gen_num, int next_plan_gen_num, bool last_p)
+heap_segment* gc_heap::plan_get_new_region (int gen_number)
 {
-    if (next_plan_gen_num >= 0)
-    {
-        process_last_np_surv_region (consing_gen, plan_gen_num, next_plan_gen_num);
-    }
-
-    if (last_p)
-    {
-        process_remaining_regions (next_plan_gen_num, consing_gen);
-    }
+    return get_new_region (gen_number);
 }
 
 uint8_t* gc_heap::plan_allocate_in_older (generation* older_gen, size_t size, int from_gen_number, uint8_t* old_loc)
@@ -10140,10 +10148,9 @@ extern "C" uint32_t F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanEnterRegion)(
     return RH_GC_PLAN_HEAP(heap)plan_enter_region (static_cast<heap_segment*>(region), *use_mark_list, *mark_list_next, *mark_list_end) ? 1 : 0;
 }
 
-extern "C" void F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanFinishGeneration)(
-    void* heap, void* consing_gen, int32_t plan_gen_num, int32_t next_plan_gen_num, uint32_t is_last)
+extern "C" void* F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanGetNewRegion)(void* heap, int32_t gen_number)
 {
-    RH_GC_PLAN_HEAP(heap)plan_finish_generation (static_cast<generation*>(consing_gen), plan_gen_num, next_plan_gen_num, (is_last != 0));
+    return RH_GC_PLAN_HEAP(heap)plan_get_new_region (gen_number);
 }
 
 extern "C" uint8_t* F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanAllocateInOlder)(

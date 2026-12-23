@@ -6057,7 +6057,7 @@ public:
 #ifdef RELOCATE_COMPACT_IN_CSHARP
     PER_HEAP_METHOD void init_plan_plugs_view (plan_plugs_view* view, generation* consing_gen, generation* older_gen);
     PER_HEAP_METHOD bool plan_enter_region (heap_segment* region, BOOL& use_mark_list, uint8_t**& mark_list_next, uint8_t**& mark_list_end);
-    PER_HEAP_METHOD void plan_finish_generation (generation* consing_gen, int plan_gen_num, int next_plan_gen_num, bool last_p);
+    PER_HEAP_METHOD heap_segment* plan_get_new_region (int gen_number);
     PER_HEAP_METHOD uint8_t* plan_allocate_in_older (generation* older_gen, size_t size, int from_gen_number, uint8_t* old_loc);
     PER_HEAP_METHOD void plan_set_region_generation (heap_segment* region, int plan_gen_num);
     PER_HEAP_METHOD void plan_record_condemned_plug (generation* older_gen, size_t size);

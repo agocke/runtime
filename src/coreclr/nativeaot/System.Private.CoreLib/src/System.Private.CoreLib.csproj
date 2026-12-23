@@ -551,6 +551,9 @@
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.PlanPlugs.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.PlanPlugs.cs</Link>
     </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.PlanRegions.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.PlanRegions.cs</Link>
+    </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.Regions.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.Regions.cs</Link>
     </Compile>
