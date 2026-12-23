@@ -409,6 +409,47 @@ struct free_list_bucket
     uint8_t** tail;
 };
 
+// A free object whose memory should be reset by the OS.
+struct reset_memory_request
+{
+    uint8_t* address;
+    size_t size;
+};
+
+// Describes the free list that gaps are threaded onto.
+struct thread_gap_view
+{
+    short* brick_table;
+    uint8_t* lowest_address;
+    uint32_t* card_table;
+    uint8_t* first_bucket;
+    uint8_t* other_buckets;
+    size_t bucket_size;
+    size_t offset_bucket_head;
+    size_t offset_bucket_tail;
+    size_t* free_list_space;
+    size_t* free_obj_space;
+    size_t free_object_method_table;
+    size_t num_components_offset;
+    size_t free_object_size;
+    size_t array_base_size;
+    size_t min_free_list_size;
+    size_t free_list_prev_empty;
+    size_t alignment_constant;
+    size_t aligned_min_object_size;
+    reset_memory_request* resets;
+    uint32_t reset_count;
+    uint32_t reset_capacity;
+    uint32_t first_bucket_bits;
+    uint32_t bucket_count;
+    uint32_t link_previous;
+    uint32_t clear_cards;
+    uint32_t heap_verify_gc;
+    uint32_t doubly_linked_free_list;
+};
+
+struct compact_region_view;
+
 struct free_list_input
 {
     free_list_bucket* buckets;
@@ -1234,6 +1275,22 @@ public:
     }
 
     void unlink_item (unsigned int bn, uint8_t* item, uint8_t* previous_item, BOOL use_undo_p);
+#ifdef FEATURE_NATIVEAOT
+    void init_thread_gap_view (thread_gap_view* view)
+    {
+        view->first_bucket = reinterpret_cast<uint8_t*>(&first_bucket);
+        view->other_buckets = reinterpret_cast<uint8_t*>(buckets);
+        view->bucket_size = sizeof (alloc_list);
+        view->offset_bucket_head = reinterpret_cast<uint8_t*>(&first_bucket.alloc_list_head()) - view->first_bucket;
+        view->offset_bucket_tail = reinterpret_cast<uint8_t*>(&first_bucket.alloc_list_tail()) - view->first_bucket;
+        view->first_bucket_bits = static_cast<uint32_t>(first_bucket_bits);
+        view->bucket_count = num_buckets;
+#ifdef DOUBLY_LINKED_FL
+        view->link_previous = is_doubly_linked_p() ? 1 : 0;
+#endif //DOUBLY_LINKED_FL
+    }
+#endif //FEATURE_NATIVEAOT
+
     void thread_item (uint8_t* item, size_t size);
     void thread_item_front (uint8_t* item, size_t size);
 #ifdef DOUBLY_LINKED_FL
@@ -3342,6 +3399,8 @@ private:
     PER_HEAP_METHOD void relocate_survivors_in_brick (uint8_t* tree, relocate_args* args);
 #ifdef RELOCATE_COMPACT_IN_CSHARP
     PER_HEAP_METHOD void init_relocation_view (struct relocate_survivors_view* view);
+    PER_HEAP_METHOD void init_compact_region_view (compact_region_view* view, bool copy_cards_p);
+    PER_HEAP_METHOD void init_thread_gap_view (thread_gap_view* view, generation* gen);
 #endif // RELOCATE_COMPACT_IN_CSHARP
 
     PER_HEAP_METHOD void update_oldest_pinned_plug();

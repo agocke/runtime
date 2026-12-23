@@ -161,6 +161,17 @@ namespace WKS
 {
 #endif // SERVER_GC
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+extern "C" size_t F_CALL_CONV RhpGCHeapMakeFreeListsInRegion(
+    thread_gap_view* view,
+    size_t current_brick,
+    size_t end_brick);
+
+static_assert(offsetof(thread_gap_view, free_object_method_table) == sizeof(size_t) * 10);
+static_assert(offsetof(thread_gap_view, reset_count) == sizeof(size_t) * 19);
+static_assert(offsetof(thread_gap_view, doubly_linked_free_list) == sizeof(size_t) * 19 + sizeof(uint32_t) * 7);
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 
 inline
 void gc_heap::seg_clear_mark_bits (heap_segment* seg)
@@ -222,6 +233,33 @@ void gc_heap::sweep_ro_segments()
 }
 
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+void gc_heap::init_thread_gap_view (thread_gap_view* view, generation* gen)
+{
+    view->brick_table = brick_table;
+    view->lowest_address = lowest_address;
+    view->card_table = card_table;
+    generation_allocator (gen)->init_thread_gap_view (view);
+    view->free_list_space = &generation_free_list_space (gen);
+    view->free_obj_space = &generation_free_obj_space (gen);
+    view->free_object_method_table = reinterpret_cast<size_t>(g_gc_pFreeObjectMethodTable);
+    view->num_components_offset = ArrayBase::GetOffsetOfNumComponents();
+    view->free_object_size = free_object_base_size;
+    view->array_base_size = sizeof(ArrayBase);
+    view->min_free_list_size = min_free_list;
+    view->alignment_constant = get_alignment_constant (FALSE);
+    view->aligned_min_object_size = Align (min_obj_size);
+#ifdef DOUBLY_LINKED_FL
+    view->free_list_prev_empty = reinterpret_cast<size_t>(PREV_EMPTY);
+    view->doubly_linked_free_list = 1;
+#endif // DOUBLY_LINKED_FL
+#ifdef VERIFY_HEAP
+    view->heap_verify_gc = (GCConfig::GetHeapVerifyLevel() & GCConfig::HEAPVERIFY_GC) != 0;
+#endif // VERIFY_HEAP
+    view->clear_cards = (!settings.concurrent && (gen != youngest_generation)) ? 1 : 0;
+}
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 void gc_heap::make_free_lists (int condemned_gen_number)
 {
     //Promotion has to happen in sweep case.
@@ -271,6 +309,42 @@ void gc_heap::make_free_lists (int condemned_gen_number)
         }
 #endif //!USE_REGIONS
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+        const uint32_t reset_capacity = 32;
+        reset_memory_request resets[reset_capacity];
+        thread_gap_view view{};
+        init_thread_gap_view (&view, args.free_list_gen);
+        if (args.free_list_gen_number == max_generation
+#ifdef BGC_SERVO_TUNING
+            && !(bgc_tuning::enable_fl_tuning && bgc_tuning::fl_tuning_triggered)
+#endif //BGC_SERVO_TUNING
+            )
+        {
+            view.resets = resets;
+            view.reset_capacity = reset_capacity;
+        }
+
+        while (true)
+        {
+            // Returns early, at the brick to resume from, when the reset requests need draining.
+            while (current_brick <= end_brick)
+            {
+                current_brick = RhpGCHeapMakeFreeListsInRegion (&view, current_brick, end_brick);
+                for (uint32_t reset_index = 0; reset_index < view.reset_count; reset_index++)
+                {
+                    reset_memory (resets[reset_index].address, resets[reset_index].size);
+                }
+                view.reset_count = 0;
+            }
+
+            current_heap_segment = heap_segment_next_non_sip (current_heap_segment);
+            if (current_heap_segment == nullptr)
+                break;
+
+            current_brick = brick_of (heap_segment_mem (current_heap_segment));
+            end_brick = brick_of (heap_segment_allocated (current_heap_segment) - 1);
+        }
+#else // RELOCATE_COMPACT_IN_CSHARP
         while (1)
         {
             if ((current_brick > end_brick))
@@ -339,6 +413,7 @@ void gc_heap::make_free_lists (int condemned_gen_number)
             }
             current_brick++;
         }
+#endif // RELOCATE_COMPACT_IN_CSHARP
     }
 
     {

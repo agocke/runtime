@@ -139,6 +139,53 @@ namespace System.Runtime
             }
         }
 
+        [RuntimeExport("RhpGCHeapCompactLohRegion")]
+        internal static unsafe void RhpGCHeapCompactLohRegion(
+            CompactRegionView* view,
+            ThreadGapView* gapView,
+            byte* objectAddress,
+            byte* endAddress,
+            byte* pinnedQueue,
+            nuint* pinnedQueueBottom,
+            nuint offsetMarkLength,
+            nuint paddingSize)
+        {
+            const nuint Marked = 1;
+            const uint PinnedBit = 0x20000000;
+            while (objectAddress < endAddress)
+            {
+                // LOH objects are 8-byte aligned on every platform that uses regions.
+                nuint objectSize = AlignCompactedObjectSize(GetObjectSize(objectAddress));
+                if ((*(nuint*)objectAddress & Marked) != 0)
+                {
+                    *(nuint*)objectAddress &= view->DoublyLinkedFreeList != 0 ? ~Marked : ~(nuint)(sizeof(nuint) - 1);
+
+                    byte* relocatedObject = objectAddress;
+                    nuint gapSize;
+                    uint* syncBlockValue = (uint*)objectAddress - 1;
+                    if ((*syncBlockValue & PinnedBit) != 0)
+                    {
+                        // Pinned objects are visited in the same order in the plan and compact phases.
+                        byte* entry = pinnedQueue + (nint)(*pinnedQueueBottom * view->MarkSize);
+                        (*pinnedQueueBottom)++;
+                        Debug.Assert(*(byte**)(entry + (nint)view->OffsetMarkFirst) == objectAddress);
+                        gapSize = *(nuint*)(entry + (nint)offsetMarkLength);
+                        *syncBlockValue &= ~PinnedBit;
+                    }
+                    else
+                    {
+                        gapSize = paddingSize;
+                        relocatedObject += *(nint*)(objectAddress - 2 * sizeof(nuint));
+                        CopyCompactedPlug(view, relocatedObject, objectAddress, objectSize);
+                    }
+
+                    ThreadGap(gapView, relocatedObject - (nint)gapSize, gapSize);
+                }
+
+                objectAddress += (nint)objectSize;
+            }
+        }
+
         private static unsafe void CompactInBrick(CompactRegionView* view, CompactPlugState* state, byte* tree)
         {
             // Compacting earlier plugs can overwrite this node's relocation metadata.

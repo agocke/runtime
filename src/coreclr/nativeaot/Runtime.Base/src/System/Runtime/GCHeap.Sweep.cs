@@ -30,6 +30,182 @@ namespace System.Runtime
             internal uint Flags;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        internal unsafe struct ResetMemoryRequest
+        {
+            internal byte* Address;
+            internal nuint Size;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal unsafe struct ThreadGapView
+        {
+            internal short* BrickTable;
+            internal byte* LowestAddress;
+            internal uint* CardTable;
+            internal byte* FirstBucket;
+            internal byte* OtherBuckets;
+            internal nuint BucketSize;
+            internal nuint OffsetBucketHead;
+            internal nuint OffsetBucketTail;
+            internal nuint* FreeListSpace;
+            internal nuint* FreeObjectSpace;
+            internal nuint FreeObjectMethodTable;
+            internal nuint NumComponentsOffset;
+            internal nuint FreeObjectSize;
+            internal nuint ArrayBaseSize;
+            internal nuint MinFreeListSize;
+            internal nuint FreeListPrevEmpty;
+            internal nuint AlignmentConstant;
+            internal nuint AlignedMinObjectSize;
+            internal ResetMemoryRequest* Resets;
+            internal uint ResetCount;
+            internal uint ResetCapacity;
+            internal uint FirstBucketBits;
+            internal uint BucketCount;
+            internal uint LinkPrevious;
+            internal uint ClearCards;
+            internal uint HeapVerifyGc;
+            internal uint DoublyLinkedFreeList;
+        }
+
+        [RuntimeExport("RhpGCHeapMakeFreeListsInRegion")]
+        internal static unsafe nuint RhpGCHeapMakeFreeListsInRegion(
+            ThreadGapView* view,
+            nuint currentBrick,
+            nuint endBrick)
+        {
+            const int BrickShift = 12;
+            for (; currentBrick <= endBrick; currentBrick++)
+            {
+                int brickEntry = view->BrickTable[currentBrick];
+                if (brickEntry >= 0)
+                {
+                    // Only the gap before the first plug of a brick can be larger than the brick,
+                    // so one free request is enough to process it.
+                    if (view->ResetCapacity != 0 && view->ResetCount == view->ResetCapacity)
+                    {
+                        return currentBrick;
+                    }
+
+                    byte* brickAddress = view->LowestAddress + (nint)(currentBrick << BrickShift);
+                    byte* highestPlug = MakeFreeListInNode(view, brickAddress + brickEntry - 1);
+                    SetBrick(view->BrickTable, currentBrick, (nint)(highestPlug - brickAddress));
+                }
+                else if (brickEntry > short.MinValue)
+                {
+                    // Initialize to -1 for a faster find_first_object.
+                    SetBrick(view->BrickTable, currentBrick, -1);
+                }
+            }
+
+            return currentBrick;
+        }
+
+        // Threads the gap in front of every plug in the tree and returns the highest plug.
+        private static unsafe byte* MakeFreeListInNode(ThreadGapView* view, byte* tree)
+        {
+            const nuint SpecialHeaderBits = 7;
+
+            // The gap in front of the plug holds this node's data, and threading overwrites it.
+            short* children = (short*)(tree - 2 * sizeof(nuint));
+            short leftChild = children[0];
+            short rightChild = children[1];
+            nuint gapSize = NodeGapSize(tree);
+
+            if (leftChild != 0)
+            {
+                MakeFreeListInNode(view, tree + leftChild);
+            }
+
+            *(nuint*)tree &= ~SpecialHeaderBits;
+            ThreadGap(view, tree - (nint)gapSize, gapSize);
+
+            return rightChild != 0 ? MakeFreeListInNode(view, tree + rightChild) : tree;
+        }
+
+        private static unsafe void ThreadGap(ThreadGapView* view, byte* gap, nuint size)
+        {
+            if (size == 0)
+            {
+                return;
+            }
+
+            // The beginning of a segment gap is not aligned.
+            Debug.Assert(size >= view->AlignedMinObjectSize);
+            if (view->ResetCapacity != 0 && size > 128 * 1024)
+            {
+                Debug.Assert(view->ResetCount < view->ResetCapacity);
+                ResetMemoryRequest* request = view->Resets + view->ResetCount;
+                request->Address = gap;
+                request->Size = size;
+                view->ResetCount++;
+            }
+
+            RhpGCHeapMakeUnusedArray(
+                gap, size, view->FreeObjectMethodTable, view->NumComponentsOffset, view->FreeObjectSize,
+                view->ArrayBaseSize, view->MinFreeListSize, 2 * (nuint)sizeof(nuint), 3 * (nuint)sizeof(nuint),
+                view->FreeListPrevEmpty, view->AlignmentConstant, view->AlignedMinObjectSize, view->HeapVerifyGc,
+                view->DoublyLinkedFreeList, sizeof(nuint) == 8 ? 1u : 0u);
+
+            if (view->ClearCards != 0)
+            {
+                nuint cardSize = sizeof(nuint) == 8 ? 256u : 128u;
+                nuint endAddress = (nuint)gap + AlignObjectSize(size, (nuint)sizeof(nuint) - 1);
+                ClearCards(view->CardTable, ((nuint)gap + cardSize - 1) / cardSize, endAddress / cardSize);
+            }
+
+            if (size >= view->MinFreeListSize)
+            {
+                *view->FreeListSpace += size;
+                ThreadFreeListItem(view, gap, size);
+            }
+            else
+            {
+                *view->FreeObjectSpace += size;
+            }
+        }
+
+        private static unsafe void ThreadFreeListItem(ThreadGapView* view, byte* item, nuint size)
+        {
+            // Bucket 0 takes sizes up to first_bucket_bits + 1 bits, each later bucket one bit more,
+            // and the last bucket takes everything else.
+            nuint remaining = size >> (int)view->FirstBucketBits >> 1;
+            uint bucketIndex = 0;
+            while (remaining != 0 && bucketIndex < view->BucketCount - 1)
+            {
+                remaining >>= 1;
+                bucketIndex++;
+            }
+
+            byte* bucket = bucketIndex == 0
+                ? view->FirstBucket
+                : view->OtherBuckets + (nint)((bucketIndex - 1) * view->BucketSize);
+            byte** head = (byte**)(bucket + (nint)view->OffsetBucketHead);
+            byte** tail = (byte**)(bucket + (nint)view->OffsetBucketTail);
+
+            byte** itemSlots = (byte**)item;
+            itemSlots[2] = null;
+            itemSlots[-1] = (byte*)FreeListEmpty;
+            if (view->LinkPrevious != 0)
+            {
+                itemSlots[3] = *tail;
+            }
+
+            if (*head is null)
+            {
+                Debug.Assert(*tail is null);
+                *head = item;
+            }
+            else
+            {
+                Debug.Assert(item != *tail);
+                ((byte**)*tail)[2] = item;
+            }
+
+            *tail = item;
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe nuint AlignObjectSize(nuint size, nuint alignment)
         {
