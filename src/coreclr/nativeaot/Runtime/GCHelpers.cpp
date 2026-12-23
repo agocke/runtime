@@ -79,6 +79,8 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapCommitAccountingEndWorkstation(
     int32_t should_count, int32_t exceeded, int32_t global_limit_exceeded, size_t base, size_t size,
     size_t limit, void* address, size_t hard_limit, int32_t* hard_limit_exceeded_p,
     int32_t rollback, size_t rollback_current_total, void* segment, void* high_address, int32_t h_number);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowSegmentWorkstation(void* heap, void* segment, uint8_t* high_address);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowLohPinnedQueueWorkstation(void* heap);
 extern "C" void* F_CALL_CONV RhpGCHeapSohAdvanceRegionWorkstation(
     gc_alloc_context* allocation_context, void* segment);
 extern "C" int32_t F_CALL_CONV RhpGCHeapSohSpinForBackgroundWorkstation();
@@ -150,6 +152,8 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapCommitAccountingEndServer(
     int32_t should_count, int32_t exceeded, int32_t global_limit_exceeded, size_t base, size_t size,
     size_t limit, void* address, size_t hard_limit, int32_t* hard_limit_exceeded_p,
     int32_t rollback, size_t rollback_current_total, void* segment, void* high_address, int32_t h_number);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowSegmentServer(void* heap, void* segment, uint8_t* high_address);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowLohPinnedQueueServer(void* heap);
 extern "C" void* F_CALL_CONV RhpGCHeapSohAdvanceRegionServer(
     gc_alloc_context* allocation_context, void* segment);
 extern "C" int32_t F_CALL_CONV RhpGCHeapSohSpinForBackgroundServer();
@@ -1208,6 +1212,28 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapCommitAccountingEnd(
     return RhpGCHeapCommitAccountingEndWorkstation(
         shouldCount, exceeded, globalLimitExceeded, base, size, limit, address, hardLimit,
         hardLimitExceeded, rollback, rollbackCurrentTotal, segment, highAddress, heapNumber);
+}
+
+extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowSegment(void* heap, void* segment, uint8_t* highAddress)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapPlanGrowSegmentServer(heap, segment, highAddress);
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapPlanGrowSegmentWorkstation(heap, segment, highAddress);
+}
+
+extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowLohPinnedQueue(void* heap)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapPlanGrowLohPinnedQueueServer(heap);
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapPlanGrowLohPinnedQueueWorkstation(heap);
 }
 
 extern "C" void* F_CALL_CONV RhpGCHeapSohAdvanceRegion(

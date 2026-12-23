@@ -126,6 +126,28 @@ static_assert(sizeof(((gc_generation_to_condemn_input*)nullptr)->high_frag) ==
               5 * sizeof(uint32_t));
 
 #ifdef RELOCATE_COMPACT_IN_CSHARP
+struct plan_loh_view
+{
+    void* heap;
+    heap_segment* first_segment;
+    uint8_t** allocation_pointer;
+    uint8_t** allocation_limit;
+    heap_segment** allocation_segment;
+    mark** pinned_queue;
+    size_t* pinned_queue_length;
+    size_t* pinned_queue_tos;
+    size_t* pinned_queue_bos;
+    size_t mark_size;
+    size_t offset_mark_first;
+    size_t offset_mark_len;
+    size_t offset_plan_allocated;
+    size_t padding_size;
+};
+
+static_assert(offsetof(plan_loh_view, padding_size) == sizeof(void*) * 13);
+
+// Returns 0 if the pinned queue could not grow, 1 on success and 2 if the heap is corrupted.
+extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanLoh(plan_loh_view* view);
 extern "C" void F_CALL_CONV RhpGCHeapUpdateOldCardSurvived(
     size_t* survived_per_region,
     size_t* old_card_survived_per_region,
@@ -3040,6 +3062,18 @@ retry:
 
 #endif //!USE_REGIONS
 #ifdef FEATURE_LOH_COMPACTION
+#ifdef FEATURE_NATIVEAOT
+bool gc_heap::plan_grow_segment (heap_segment* seg, uint8_t* high_address)
+{
+    return (grow_heap_segment (seg, high_address) != FALSE);
+}
+
+bool gc_heap::plan_grow_loh_pinned_queue()
+{
+    return (grow_mark_stack (loh_pinned_queue, loh_pinned_queue_length, LOH_PIN_QUEUE_LENGTH) != FALSE);
+}
+#endif // FEATURE_NATIVEAOT
+
 void gc_heap::loh_set_allocator_next_pin()
 {
     if (!(loh_pinned_plug_que_empty_p()))
@@ -3284,6 +3318,34 @@ BOOL gc_heap::plan_loh()
     generation* gen        = large_object_generation;
     heap_segment* start_seg = heap_segment_rw (generation_start_segment (gen));
     _ASSERTE(start_seg != NULL);
+
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    plan_loh_view view{};
+    view.heap = __this;
+    view.first_segment = start_seg;
+    view.allocation_pointer = &generation_allocation_pointer (gen);
+    view.allocation_limit = &generation_allocation_limit (gen);
+    view.allocation_segment = &generation_allocation_segment (gen);
+    view.pinned_queue = &loh_pinned_queue;
+    view.pinned_queue_length = &loh_pinned_queue_length;
+    view.pinned_queue_tos = &loh_pinned_queue_tos;
+    view.pinned_queue_bos = &loh_pinned_queue_bos;
+    view.mark_size = sizeof(mark);
+    view.offset_mark_first = offsetof(mark, first);
+    view.offset_mark_len = offsetof(mark, len);
+    view.offset_plan_allocated = offsetof(heap_segment, plan_allocated);
+    view.padding_size = AlignQword (loh_padding_obj_size);
+
+    uint32_t plan_result = RhpGCHeapPlanLoh (&view);
+    if (plan_result == 0)
+    {
+        return FALSE;
+    }
+    if (plan_result != 1)
+    {
+        FATAL_GC_ERROR();
+    }
+#else // RELOCATE_COMPACT_IN_CSHARP
     heap_segment* seg      = start_seg;
     uint8_t* o             = get_uoh_start_object (seg, gen);
 
@@ -3405,6 +3467,7 @@ BOOL gc_heap::plan_loh()
     heap_segment_plan_allocated (generation_allocation_segment (gen)) = generation_allocation_pointer (gen);
     generation_allocation_pointer (gen) = 0;
     generation_allocation_limit (gen) = 0;
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 #ifdef FEATURE_EVENT_TRACE
     if (informational_event_enabled_p)
@@ -9809,5 +9872,28 @@ BOOL gc_heap::should_do_sweeping_gc (BOOL compact_p)
 }
 
 #endif //GC_CONFIG_DRIVEN
+
+#ifdef FEATURE_NATIVEAOT
+#ifdef MULTIPLE_HEAPS
+#define RH_GC_PLAN_EXPORT(name) name##Server
+#define RH_GC_PLAN_HEAP(heap) static_cast<gc_heap*>(heap)->
+#else // MULTIPLE_HEAPS
+#define RH_GC_PLAN_EXPORT(name) name##Workstation
+#define RH_GC_PLAN_HEAP(heap) gc_heap::
+#endif // MULTIPLE_HEAPS
+
+extern "C" uint32_t F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanGrowSegment)(void* heap, void* segment, uint8_t* high_address)
+{
+    return RH_GC_PLAN_HEAP(heap)plan_grow_segment (static_cast<heap_segment*>(segment), high_address) ? 1 : 0;
+}
+
+extern "C" uint32_t F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanGrowLohPinnedQueue)(void* heap)
+{
+    return RH_GC_PLAN_HEAP(heap)plan_grow_loh_pinned_queue() ? 1 : 0;
+}
+
+#undef RH_GC_PLAN_EXPORT
+#undef RH_GC_PLAN_HEAP
+#endif // FEATURE_NATIVEAOT
 
 } // namespace SVR/WKS

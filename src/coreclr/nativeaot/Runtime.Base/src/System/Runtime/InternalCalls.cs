@@ -198,6 +198,16 @@ namespace System.Runtime
             byte* address, nuint hardLimit, int* hardLimitExceeded, int rollback, nuint rollbackCurrentTotal,
             RuntimeExports.HeapSegmentPrefix* segment, byte* highAddress, int heapNumber);
 
+        // The plan phase calls these during a GC, so they must not do a P/Invoke transition.
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanGrowSegment")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe uint RhpGCHeapPlanGrowSegment(
+            byte* heap, RuntimeExports.HeapSegmentPrefix* segment, byte* highAddress);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanGrowLohPinnedQueue")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe uint RhpGCHeapPlanGrowLohPinnedQueue(byte* heap);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapSohAdvanceRegion")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe RuntimeExports.HeapSegmentPrefix* RhpGCHeapSohAdvanceRegion(

@@ -6050,6 +6050,9 @@ public:
     PER_HEAP_METHOD void soh_get_try_fit_view (soh_try_fit_view* view);
     PER_HEAP_METHOD void soh_get_short_on_end_of_seg_view (soh_try_fit_view* view);
     PER_HEAP_METHOD heap_segment* soh_advance_region (alloc_context* acontext, heap_segment* segment);
+    // The managed plan phase calls back into these.
+    PER_HEAP_METHOD bool plan_grow_segment (heap_segment* seg, uint8_t* high_address);
+    PER_HEAP_METHOD bool plan_grow_loh_pinned_queue();
 #endif // FEATURE_NATIVEAOT
     PER_HEAP_METHOD enter_msl_status soh_spin_for_background ();
     PER_HEAP_METHOD BOOL soh_check_and_wait_for_bgc (
