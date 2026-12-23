@@ -14,9 +14,7 @@ namespace WKS
 #ifdef RELOCATE_COMPACT_IN_CSHARP
 struct relocate_survivors_view
 {
-    uint8_t** last_plug;
-    BOOL* is_shortened;
-    mark** pinned_plug_entry;
+    mark* pinned_plug_entry;
     uint8_t* mark_stack_array;
     size_t* mark_stack_bos;
     size_t mark_stack_tos;
@@ -51,16 +49,37 @@ struct relocate_survivors_view
     size_t card_bundle_size;
     // Card bundle words can span regions owned by different heaps.
     uint32_t interlocked_card_bundles;
+    // Nonzero when an address without a brick entry may be on a compacted LOH.
+    uint32_t loh_compaction;
+    uint8_t* seg_mapping_table;
+    size_t seg_mapping_entry_size;
+    // Server GC decides LOH compaction per heap, so the flag is found through the region's owner.
+    size_t offset_region_heap;
+    ptrdiff_t offset_heap_loh_compacted;
+    BOOL* loh_compacted;
 };
 
 static_assert(sizeof(BOOL) == sizeof(int));
-static_assert(offsetof(relocate_survivors_view, mark_size) == sizeof(void*) * 14);
-static_assert(offsetof(relocate_survivors_view, segment_shift) == sizeof(void*) * 28);
+static_assert(offsetof(relocate_survivors_view, mark_size) == sizeof(void*) * 12);
+static_assert(offsetof(relocate_survivors_view, segment_shift) == sizeof(void*) * 26);
+#ifdef FEATURE_LOH_COMPACTION
+// Managed code reads the LOH relocation distance two words before the object.
+static_assert(sizeof(loh_obj_and_pad) == sizeof(void*) * 2);
+static_assert(offsetof(loh_obj_and_pad, reloc) == 0);
+#endif // FEATURE_LOH_COMPACTION
 
-extern "C" void F_CALL_CONV RhpGCHeapRelocateSurvivorsInBrick(
+extern "C" void F_CALL_CONV RhpGCHeapRelocateSurvivorsInRegion(
     relocate_survivors_view* view,
-    uint8_t* tree,
-    uint8_t* final_plug_end);
+    size_t current_brick,
+    size_t end_brick,
+    uint8_t* end_address);
+
+extern "C" void F_CALL_CONV RhpGCHeapRelocateMarkedLohObjects(
+    relocate_survivors_view* view,
+    uint8_t* first_object,
+    uint8_t* end_address,
+    size_t* total_refs,
+    size_t* zero_refs);
 
 extern "C" void F_CALL_CONV RhpGCHeapRelocateUohObjects(
     relocate_survivors_view* view,
@@ -380,6 +399,28 @@ void gc_heap::relocate_in_loh_compact()
     }
 #endif //FEATURE_EVENT_TRACE
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    size_t managed_total_refs = 0;
+    size_t managed_zero_refs = 0;
+    relocate_survivors_view view{};
+    init_relocation_view (&view);
+    view.object_alignment = AlignQword(1);
+
+    while (true)
+    {
+        RhpGCHeapRelocateMarkedLohObjects (&view, o, heap_segment_allocated (seg),
+                                           &managed_total_refs, &managed_zero_refs);
+        seg = heap_segment_next (seg);
+        if (seg == nullptr)
+            break;
+
+        o = heap_segment_mem (seg);
+    }
+#ifdef FEATURE_EVENT_TRACE
+    total_refs = managed_total_refs;
+    zero_refs = managed_zero_refs;
+#endif // FEATURE_EVENT_TRACE
+#else // RELOCATE_COMPACT_IN_CSHARP
     while (1)
     {
         if (o >= heap_segment_allocated (seg))
@@ -431,6 +472,7 @@ void gc_heap::relocate_in_loh_compact()
             }
         }
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 #ifdef FEATURE_EVENT_TRACE
     if (informational_event_enabled_p)
@@ -530,18 +572,12 @@ heap_segment* gc_heap::relocate_advance_to_non_sip (heap_segment* region)
             uint8_t* end = heap_segment_allocated (current_region);
 
 #ifdef RELOCATE_COMPACT_IN_CSHARP
-            if (!use_native_relocation_p())
-            {
-                relocate_survivors_view view{};
-                init_relocation_view (&view);
-                RhpGCHeapRelocateSweptInPlanObjects (&view, x, end,
-                                                     (use_sip_demotion ? plan_gen_num : -1),
-                                                     RI_PLAN_GEN_SHR);
-                current_region = heap_segment_next (current_region);
-                continue;
-            }
-#endif // RELOCATE_COMPACT_IN_CSHARP
-
+            relocate_survivors_view view{};
+            init_relocation_view (&view);
+            RhpGCHeapRelocateSweptInPlanObjects (&view, x, end,
+                                                 (use_sip_demotion ? plan_gen_num : -1),
+                                                 RI_PLAN_GEN_SHR);
+#else // RELOCATE_COMPACT_IN_CSHARP
             // For SIP regions, we go linearly in the region and relocate each object's references.
             while (x < end)
             {
@@ -577,6 +613,7 @@ heap_segment* gc_heap::relocate_advance_to_non_sip (heap_segment* region)
                 }
                 x = next_obj;
             }
+#endif // RELOCATE_COMPACT_IN_CSHARP
         }
         else
         {
@@ -1185,18 +1222,6 @@ void gc_heap::relocate_survivors_in_brick (uint8_t* tree, relocate_args* args)
 }
 
 #ifdef RELOCATE_COMPACT_IN_CSHARP
-bool gc_heap::use_native_relocation_p()
-{
-    bool use_native = false;
-#ifdef BACKGROUND_GC
-    use_native = background_running_p();
-#endif // BACKGROUND_GC
-#ifdef FEATURE_LOH_COMPACTION
-    use_native = use_native || settings.loh_compaction;
-#endif // FEATURE_LOH_COMPACTION
-    return use_native;
-}
-
 void gc_heap::init_relocation_view (relocate_survivors_view* view)
 {
     view->lowest_address = lowest_address;
@@ -1221,52 +1246,17 @@ void gc_heap::init_relocation_view (relocate_survivors_view* view)
 #ifdef MULTIPLE_HEAPS
     view->interlocked_card_bundles = 1;
 #endif // MULTIPLE_HEAPS
-}
-
-void gc_heap::relocate_survivors_in_brick_nativeaot (uint8_t* tree,
-                                                      uint8_t* final_plug_end,
-                                                      relocate_args* args)
-{
-    if (use_native_relocation_p())
-    {
-        if (tree != nullptr)
-        {
-            relocate_survivors_in_brick (tree, args);
-        }
-        else if (args->last_plug)
-        {
-            relocate_survivors_in_plug (args->last_plug,
-                                        final_plug_end,
-                                        args->is_shortened,
-                                        args->pinned_plug_entry);
-            args->last_plug = nullptr;
-        }
-
-        return;
-    }
-
-    relocate_survivors_view view{};
-    init_relocation_view (&view);
-    view.last_plug = &args->last_plug;
-    view.is_shortened = &args->is_shortened;
-    view.pinned_plug_entry = &args->pinned_plug_entry;
-    view.mark_stack_array = reinterpret_cast<uint8_t*>(mark_stack_array);
-    view.mark_stack_bos = &mark_stack_bos;
-    view.mark_stack_tos = mark_stack_tos;
-    view.oldest_pinned_plug = &oldest_pinned_plug;
-    view.mark_size = sizeof(mark);
-    view.offset_mark_first = offsetof(mark, first);
-    view.offset_saved_pre_plug_info = offsetof(mark, saved_pre_p);
-    view.offset_saved_post_plug_info = offsetof(mark, saved_post_p);
-    view.offset_saved_pre_plug_relocation = offsetof(mark, saved_pre_plug_reloc);
-    view.offset_saved_post_plug_relocation = offsetof(mark, saved_post_plug_reloc);
-    view.offset_saved_pre_plug_relocation_start = offsetof(mark, saved_pre_plug_info_reloc_start);
-    view.offset_saved_post_plug_info_start = offsetof(mark, saved_post_plug_info_start);
-    view.plug_and_gap_size = sizeof(plug_and_gap);
-    view.gap_relocation_pair_size = sizeof(gap_reloc_pair);
-    view.minimum_pre_pin_object_size = min_pre_pin_obj_size;
-
-    RhpGCHeapRelocateSurvivorsInBrick(&view, tree, final_plug_end);
+#ifdef FEATURE_LOH_COMPACTION
+    view->loh_compaction = settings.loh_compaction ? 1 : 0;
+    view->seg_mapping_table = reinterpret_cast<uint8_t*>(seg_mapping_table);
+    view->seg_mapping_entry_size = sizeof(seg_mapping);
+#ifdef MULTIPLE_HEAPS
+    view->offset_region_heap = offsetof(heap_segment, heap);
+    view->offset_heap_loh_compacted = reinterpret_cast<uint8_t*>(&loh_compacted_p) - reinterpret_cast<uint8_t*>(this);
+#else // MULTIPLE_HEAPS
+    view->loh_compacted = &loh_compacted_p;
+#endif // MULTIPLE_HEAPS
+#endif // FEATURE_LOH_COMPACTION
 }
 #endif // RELOCATE_COMPACT_IN_CSHARP
 
@@ -1297,6 +1287,26 @@ void gc_heap::relocate_survivors (int condemned_gen_number,
 
     int stop_gen_idx = get_stop_generation_index (condemned_gen_number);
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    relocate_survivors_view view{};
+    init_relocation_view (&view);
+    view.mark_stack_array = reinterpret_cast<uint8_t*>(mark_stack_array);
+    view.mark_stack_bos = &mark_stack_bos;
+    view.mark_stack_tos = mark_stack_tos;
+    view.oldest_pinned_plug = &oldest_pinned_plug;
+    view.mark_size = sizeof(mark);
+    view.offset_mark_first = offsetof(mark, first);
+    view.offset_saved_pre_plug_info = offsetof(mark, saved_pre_p);
+    view.offset_saved_post_plug_info = offsetof(mark, saved_post_p);
+    view.offset_saved_pre_plug_relocation = offsetof(mark, saved_pre_plug_reloc);
+    view.offset_saved_post_plug_relocation = offsetof(mark, saved_post_plug_reloc);
+    view.offset_saved_pre_plug_relocation_start = offsetof(mark, saved_pre_plug_info_reloc_start);
+    view.offset_saved_post_plug_info_start = offsetof(mark, saved_post_plug_info_start);
+    view.plug_and_gap_size = sizeof(plug_and_gap);
+    view.gap_relocation_pair_size = sizeof(gap_reloc_pair);
+    view.minimum_pre_pin_object_size = min_pre_pin_obj_size;
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 #ifndef USE_REGIONS
     assert (first_condemned_address == generation_allocation_start (generation_of (condemned_gen_number)));
 #endif //!USE_REGIONS
@@ -1318,6 +1328,19 @@ void gc_heap::relocate_survivors (int condemned_gen_number,
         uint8_t*  end_address = heap_segment_allocated (current_heap_segment);
 
         size_t  end_brick = brick_of (end_address - 1);
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+        while (true)
+        {
+            RhpGCHeapRelocateSurvivorsInRegion (&view, current_brick, end_brick, end_address);
+            current_heap_segment = relocate_advance_to_non_sip (heap_segment_next (current_heap_segment));
+            if (current_heap_segment == nullptr)
+                break;
+
+            current_brick = brick_of (heap_segment_mem (current_heap_segment));
+            end_address = heap_segment_allocated (current_heap_segment);
+            end_brick = brick_of (end_address - 1);
+        }
+#else // RELOCATE_COMPACT_IN_CSHARP
         relocate_args args;
         args.is_shortened = FALSE;
         args.pinned_plug_entry = 0;
@@ -1331,17 +1354,11 @@ void gc_heap::relocate_survivors (int condemned_gen_number,
                 {
                     {
                         assert (!(args.is_shortened));
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-                        relocate_survivors_in_brick_nativeaot (nullptr,
-                                                                heap_segment_allocated (current_heap_segment),
-                                                                &args);
-#else
                         relocate_survivors_in_plug (args.last_plug,
                                                     heap_segment_allocated (current_heap_segment),
                                                     args.is_shortened,
                                                     args.pinned_plug_entry);
                         args.last_plug = nullptr;
-#endif // RELOCATE_COMPACT_IN_CSHARP
                     }
 
                     args.last_plug = nullptr;
@@ -1373,20 +1390,14 @@ void gc_heap::relocate_survivors (int condemned_gen_number,
 
                 if (brick_entry >= 0)
                 {
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-                    relocate_survivors_in_brick_nativeaot (brick_address (current_brick) +
-                                                          brick_entry - 1,
-                                                          nullptr,
-                                                          &args);
-#else
                     relocate_survivors_in_brick (brick_address (current_brick) +
                                                 brick_entry -1,
                                                 &args);
-#endif // RELOCATE_COMPACT_IN_CSHARP
                 }
             }
             current_brick++;
         }
+#endif // RELOCATE_COMPACT_IN_CSHARP
     }
 }
 
@@ -2305,9 +2316,6 @@ void gc_heap::compact_phase (int condemned_gen_number,
     compact_in_csharp = compact_in_csharp && !background_running_p() &&
         current_c_gc_state == c_gc_state_free && current_sweep_seg == nullptr;
 #endif // BACKGROUND_GC
-#ifdef FEATURE_LOH_COMPACTION
-    compact_in_csharp = compact_in_csharp && !settings.loh_compaction && !loh_compacted_p;
-#endif // FEATURE_LOH_COMPACTION
 #ifdef FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
     compact_in_csharp = compact_in_csharp && !SoftwareWriteWatch::IsEnabledForGCHeap();
 #endif // FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
@@ -2590,24 +2598,20 @@ void gc_heap::relocate_in_uoh_objects (int gen_num)
     uint8_t* o = get_uoh_start_object (seg, gen);
 
 #ifdef RELOCATE_COMPACT_IN_CSHARP
-    if (!use_native_relocation_p())
+    relocate_survivors_view view{};
+    init_relocation_view (&view);
+    view.object_alignment = AlignQword(1);
+
+    while (true)
     {
-        relocate_survivors_view view{};
-        init_relocation_view (&view);
-        view.object_alignment = AlignQword(1);
+        RhpGCHeapRelocateUohObjects (&view, o, heap_segment_allocated (seg));
+        seg = heap_segment_next_rw (seg);
+        if (seg == nullptr)
+            break;
 
-        while (true)
-        {
-            RhpGCHeapRelocateUohObjects (&view, o, heap_segment_allocated (seg));
-            seg = heap_segment_next_rw (seg);
-            if (seg == nullptr)
-                return;
-
-            o = heap_segment_mem (seg);
-        }
+        o = heap_segment_mem (seg);
     }
-#endif // RELOCATE_COMPACT_IN_CSHARP
-
+#else // RELOCATE_COMPACT_IN_CSHARP
     while (1)
     {
         if (o >= heap_segment_allocated (seg))
@@ -2634,6 +2638,7 @@ void gc_heap::relocate_in_uoh_objects (int gen_num)
             o = o + AlignQword (size (o));
         }
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 } // namespace WKS/SVR

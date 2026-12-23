@@ -3341,11 +3341,7 @@ private:
                                      mark* pinned_plug_entry);
     PER_HEAP_METHOD void relocate_survivors_in_brick (uint8_t* tree, relocate_args* args);
 #ifdef RELOCATE_COMPACT_IN_CSHARP
-    PER_HEAP_METHOD bool use_native_relocation_p();
     PER_HEAP_METHOD void init_relocation_view (struct relocate_survivors_view* view);
-    PER_HEAP_METHOD void relocate_survivors_in_brick_nativeaot (uint8_t* tree,
-                                                                 uint8_t* final_plug_end,
-                                                                 relocate_args* args);
 #endif // RELOCATE_COMPACT_IN_CSHARP
 
     PER_HEAP_METHOD void update_oldest_pinned_plug();

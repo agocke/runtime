@@ -24,9 +24,7 @@ namespace System.Runtime
         [StructLayout(LayoutKind.Sequential)]
         internal unsafe struct RelocateSurvivorsView
         {
-            internal byte** LastPlug;
-            internal int* IsShortened;
-            internal byte** PinnedPlugEntry;
+            internal byte* PinnedPlugEntry;
             internal byte* MarkStackArray;
             internal nuint* MarkStackBottom;
             internal nuint MarkStackTop;
@@ -60,6 +58,12 @@ namespace System.Runtime
             internal uint* CardBundleTable;
             internal nuint CardBundleSize;
             internal uint InterlockedCardBundles;
+            internal uint LohCompaction;
+            internal byte* SegmentMappingTable;
+            internal nuint SegmentMappingEntrySize;
+            internal nuint OffsetRegionHeap;
+            internal nint OffsetHeapLohCompacted;
+            internal int* LohCompacted;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -381,38 +385,82 @@ namespace System.Runtime
             return view->LowestAddress + (nint)(brick << (sizeof(nuint) == 8 ? 12 : 11));
         }
 
-        [RuntimeExport("RhpGCHeapRelocateSurvivorsInBrick")]
-        internal static unsafe void RhpGCHeapRelocateSurvivorsInBrick(
-            RelocateSurvivorsView* view,
-            byte* tree,
-            byte* finalPlugEnd)
+        private unsafe struct RelocatePlugState
         {
-            Debug.Assert(view is not null);
-            Debug.Assert(view->LastPlug is not null);
-            Debug.Assert(view->IsShortened is not null);
-            Debug.Assert(view->PinnedPlugEntry is not null);
-            Debug.Assert(view->MarkStackBottom is not null);
-            Debug.Assert(view->OldestPinnedPlug is not null);
-            Debug.Assert(view->MarkStackArray is not null);
+            internal byte* LastPlug;
+            internal bool IsShortened;
+        }
+
+        [RuntimeExport("RhpGCHeapRelocateSurvivorsInRegion")]
+        internal static unsafe void RhpGCHeapRelocateSurvivorsInRegion(
+            RelocateSurvivorsView* view,
+            nuint currentBrick,
+            nuint endBrick,
+            byte* endAddress)
+        {
             Debug.Assert(view->MarkSize != 0);
             Debug.Assert(view->ObjectAlignment != 0);
             Debug.Assert(view->CardSize != 0);
             Debug.Assert(view->BrickSize != 0);
 
-            if (tree is null)
+            RelocatePlugState state = default;
+            for (; currentBrick <= endBrick; currentBrick++)
             {
-                byte* lastPlug = *view->LastPlug;
-                if (lastPlug is not null)
+                int brickEntry = view->BrickTable[currentBrick];
+                if (brickEntry >= 0)
                 {
-                    Debug.Assert(finalPlugEnd is not null);
-                    RelocateSurvivorsInPlug(view, lastPlug, finalPlugEnd, *view->IsShortened != 0);
-                    *view->LastPlug = null;
+                    byte* tree = view->LowestAddress + (nint)(currentBrick * view->BrickSize) + brickEntry - 1;
+                    RelocateSurvivorsInBrick(view, &state, tree);
                 }
-
-                return;
             }
 
-            RelocateSurvivorsInBrick(view, tree);
+            if (state.LastPlug is not null)
+            {
+                Debug.Assert(!state.IsShortened);
+                RelocateSurvivorsInPlug(view, state.LastPlug, endAddress, state.IsShortened);
+            }
+        }
+
+        [RuntimeExport("RhpGCHeapRelocateMarkedLohObjects")]
+        internal static unsafe void RhpGCHeapRelocateMarkedLohObjects(
+            RelocateSurvivorsView* view,
+            byte* objectAddress,
+            byte* endAddress,
+            nuint* totalReferences,
+            nuint* zeroReferences)
+        {
+            const nuint Marked = 1;
+            while (objectAddress < endAddress)
+            {
+                nuint objectSize = GetObjectSize(objectAddress);
+                Debug.Assert(objectSize != 0);
+                if ((*(nuint*)objectAddress & Marked) != 0 && ContainsGCPointers(objectAddress))
+                {
+                    GCDescSlotEnumerator slots = default;
+                    slots.Initialize(
+                        GetMethodTable(objectAddress),
+                        objectAddress,
+                        objectSize,
+                        null,
+                        useStartAddress: false,
+                        (byte*)((nuint)objectAddress + objectSize - (nuint)sizeof(nuint)));
+
+                    while (slots.MoveNext())
+                    {
+                        byte** slot = slots.Current;
+                        if (*slot is null)
+                        {
+                            (*zeroReferences)++;
+                        }
+
+                        (*totalReferences)++;
+                        RelocateSurvivorReference(view, slot);
+                    }
+                }
+
+                objectAddress = (byte*)((nuint)objectAddress +
+                    ((objectSize + view->ObjectAlignment - 1) & ~(view->ObjectAlignment - 1)));
+            }
         }
 
         [RuntimeExport("RhpGCHeapRelocateUohObjects")]
@@ -599,12 +647,15 @@ namespace System.Runtime
             result->NextObject = objectAddress;
         }
 
-        private static unsafe void RelocateSurvivorsInBrick(RelocateSurvivorsView* view, byte* tree)
+        private static unsafe void RelocateSurvivorsInBrick(
+            RelocateSurvivorsView* view,
+            RelocatePlugState* state,
+            byte* tree)
         {
             short leftChild = *(short*)(tree - (nint)(2 * sizeof(nuint)));
             if (leftChild != 0)
             {
-                RelocateSurvivorsInBrick(view, tree + leftChild);
+                RelocateSurvivorsInBrick(view, state, tree + leftChild);
             }
 
             bool hasPrePlugInfo = false;
@@ -617,19 +668,19 @@ namespace System.Runtime
                 Debug.Assert(*(byte**)(markEntry + (nint)view->OffsetMarkFirst) == tree);
                 hasPrePlugInfo = *(int*)(markEntry + (nint)view->OffsetSavedPrePlugInfo) != 0;
                 hasPostPlugInfo = *(int*)(markEntry + (nint)view->OffsetSavedPostPlugInfo) != 0;
-                *view->PinnedPlugEntry = markEntry;
+                view->PinnedPlugEntry = markEntry;
                 *view->MarkStackBottom = markIndex + 1;
                 *view->OldestPinnedPlug = markIndex + 1 < view->MarkStackTop
                     ? *(byte**)(view->MarkStackArray + (nint)((markIndex + 1) * view->MarkSize + view->OffsetMarkFirst))
                     : null;
             }
 
-            byte* lastPlug = *view->LastPlug;
+            byte* lastPlug = state->LastPlug;
             if (lastPlug is not null)
             {
                 nuint gapSize = NodeGapSize(tree);
                 byte* lastPlugEnd = tree - (nint)gapSize;
-                bool checkLastObject = *view->IsShortened != 0 || hasPrePlugInfo;
+                bool checkLastObject = state->IsShortened || hasPrePlugInfo;
                 RelocateSurvivorsInPlug(view, lastPlug, lastPlugEnd, checkLastObject);
             }
             else
@@ -637,13 +688,13 @@ namespace System.Runtime
                 Debug.Assert(!hasPrePlugInfo);
             }
 
-            *view->LastPlug = tree;
-            *view->IsShortened = hasPostPlugInfo ? 1 : 0;
+            state->LastPlug = tree;
+            state->IsShortened = hasPostPlugInfo;
 
             short rightChild = *(short*)(tree - (nint)(2 * sizeof(nuint)) + sizeof(short));
             if (rightChild != 0)
             {
-                RelocateSurvivorsInBrick(view, tree + rightChild);
+                RelocateSurvivorsInBrick(view, state, tree + rightChild);
             }
         }
 
@@ -680,7 +731,7 @@ namespace System.Runtime
             byte* plug,
             byte* plugEnd)
         {
-            byte* pinnedPlugEntry = *view->PinnedPlugEntry;
+            byte* pinnedPlugEntry = view->PinnedPlugEntry;
             Debug.Assert(pinnedPlugEntry is not null);
             byte* pinnedPlug = *(byte**)(pinnedPlugEntry + (nint)view->OffsetMarkFirst);
             int prePlugInfo = *(int*)(pinnedPlugEntry + (nint)view->OffsetSavedPrePlugInfo);
@@ -862,7 +913,49 @@ namespace System.Runtime
                 return oldAddress;
             }
 
+            if (view->LohCompaction != 0 &&
+                view->BrickTable[((nuint)oldAddress - (nuint)view->LowestAddress) / view->BrickSize] == 0)
+            {
+                return RelocateLohAddress(view, oldAddress);
+            }
+
             return RelocateAddress(oldAddress, view->LowestAddress, view->BrickTable, view->BrickSize);
+        }
+
+        private static unsafe byte* RelocateLohAddress(RelocateSurvivorsView* view, byte* oldAddress)
+        {
+            nuint index = (nuint)oldAddress >> view->SegmentShift;
+            HeapSegmentPrefix* region = (HeapSegmentPrefix*)(view->SegmentMappingTable + (nint)(index * view->SegmentMappingEntrySize));
+
+            // Allocated is zero for a freed region and holds a negative index
+            // adjustment for the trailing basic units of a large region.
+            nint firstField = (nint)region->Allocated;
+            if (firstField == 0)
+            {
+                return oldAddress;
+            }
+
+            if (firstField < 0)
+            {
+                region = (HeapSegmentPrefix*)((byte*)region + firstField * (nint)view->SegmentMappingEntrySize);
+            }
+
+            if (oldAddress < region->Mem || oldAddress >= region->Reserved ||
+                (region->Flags & (HeapSegmentFlagsLoh | HeapSegmentFlagsReadOnly)) != HeapSegmentFlagsLoh)
+            {
+                return oldAddress;
+            }
+
+            int* lohCompacted = view->LohCompacted is not null
+                ? view->LohCompacted
+                : (int*)(*(byte**)((byte*)region + (nint)view->OffsetRegionHeap) + view->OffsetHeapLohCompacted);
+            if (*lohCompacted == 0)
+            {
+                return oldAddress;
+            }
+
+            // plan_loh stored the distance in the padding that precedes each LOH object.
+            return oldAddress + *(nint*)(oldAddress - 2 * sizeof(nuint));
         }
 
         private static unsafe void MarkDemotedReference(
