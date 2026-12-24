@@ -1032,6 +1032,7 @@ size_t gc_heap::sort_mark_list()
     return total_mark_list_size;
 }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::append_to_mark_list (uint8_t **start, uint8_t **end)
 {
     size_t slots_needed = end - start;
@@ -1041,6 +1042,7 @@ void gc_heap::append_to_mark_list (uint8_t **start, uint8_t **end)
     mark_list_index += slots_to_copy;
     dprintf (3, ("h%d: appended %zd slots to mark_list\n", heap_number, slots_to_copy));
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 #ifdef _DEBUG
 static int __cdecl cmp_mark_list_item (const void* vkey, const void* vdatum)
@@ -1057,6 +1059,7 @@ static int __cdecl cmp_mark_list_item (const void* vkey, const void* vdatum)
 
 #endif //_DEBUG
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 #ifdef USE_REGIONS
 uint8_t** gc_heap::get_region_mark_list (BOOL& use_mark_list, uint8_t* start, uint8_t* end, uint8_t*** mark_list_end_ptr)
 {
@@ -1241,9 +1244,10 @@ void gc_heap::merge_mark_lists (size_t total_mark_list_size)
     return mark_list;
 #endif // USE_REGIONS
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 #else //MULTIPLE_HEAPS
-#ifdef USE_REGIONS
+#if defined(USE_REGIONS) && !defined(RELOCATE_COMPACT_IN_CSHARP)
 // a variant of binary search that doesn't look for an exact match,
 // but finds the first element >= e
 static uint8_t** binary_search (uint8_t** left, uint8_t** right, uint8_t* e)
@@ -1285,7 +1289,7 @@ uint8_t** gc_heap::get_region_mark_list (BOOL& use_mark_list, uint8_t* start, ui
     return binary_search (mark_list, *mark_list_end_ptr, start);
 }
 
-#endif //USE_REGIONS
+#endif //USE_REGIONS && !RELOCATE_COMPACT_IN_CSHARP
 #endif //MULTIPLE_HEAPS
 
 void gc_heap::grow_mark_list ()

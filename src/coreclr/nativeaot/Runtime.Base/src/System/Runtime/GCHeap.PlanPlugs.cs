@@ -24,6 +24,7 @@ namespace System.Runtime
             // Null when the oldest generation is condemned.
             internal byte* OlderGeneration;
             internal PlanOlderView* Older;
+            internal PlanEnterView* Enter;
             internal byte** MarkStackArray;
             internal nuint* MarkStackLength;
             internal nuint* MarkStackTop;
@@ -187,11 +188,15 @@ namespace System.Runtime
             state->PlugEnd = region->Mem;
             state->CurrentBrick = PlanBrickOf(view, region->Mem);
 
-            // This also finds the part of the mark list that belongs to the region.
-            if (InternalCalls.RhpGCHeapPlanEnterRegion(
-                view->Heap, region, &state->UseMarkList, &state->MarkListNext, &state->MarkListEnd) != 0)
+            if (state->UseMarkList != 0)
             {
-                // The region was swept, so there is nothing to plan in it.
+                FindRegionMarkList(view, state);
+            }
+
+            if (ShouldSweepInPlan(view, region))
+            {
+                // That leaves nothing to plan in the region.
+                SweepRegionInPlan(view, state);
                 state->Current = state->End;
             }
         }
@@ -210,12 +215,7 @@ namespace System.Runtime
             else
             {
                 Debug.Assert(region->Allocated == state->End);
-                byte** savedAllocated = (byte**)((byte*)region + (nint)view->OffsetRegionSavedAllocated);
-                if (view->MultipleHeaps != 0 || *savedAllocated is null)
-                {
-                    *savedAllocated = region->Allocated;
-                }
-
+                SaveRegionAllocated(view, region);
                 region->Allocated = state->PlugEnd;
                 UpdateBrickTable(view, state, state->Current, state->PlugEnd);
                 state->SequenceNumber = 0;

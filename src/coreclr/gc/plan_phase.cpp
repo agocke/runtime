@@ -172,6 +172,36 @@ struct plan_older_view
 static_assert(offsetof(plan_older_view, segment_shift) == sizeof(thread_gap_view) + sizeof(void*) * 16);
 static_assert(sizeof(BOOL) == sizeof(int32_t));
 
+struct plan_enter_view
+{
+    thread_gap_view free_objects;
+    uint8_t*** mark_list;
+    uint8_t*** mark_list_index;
+    uint8_t*** mark_list_end;
+    uint8_t** mark_list_copy;
+    void* heaps;
+    void* region_to_generation;
+    heap_segment** reserved_free_regions;
+    int* sip_maxgen_regions_per_generation;
+    size_t mark_list_size;
+    size_t first_region_index;
+    size_t basic_region_size;
+    size_t offset_mark_list_piece_start;
+    size_t offset_mark_list_piece_end;
+    size_t offset_region_old_card_survived;
+    size_t offset_region_plan_generation_number;
+    size_t offset_region_free_list_head;
+    size_t offset_region_free_list_tail;
+    size_t offset_region_free_list_size;
+    size_t offset_region_free_obj_size;
+    int32_t heap_count;
+    int32_t segment_shift;
+    int32_t can_sweep_in_plan;
+    int32_t swept_in_plan_flag;
+};
+
+static_assert(offsetof(plan_enter_view, heap_count) == sizeof(thread_gap_view) + sizeof(void*) * 19);
+
 struct plan_plugs_view
 {
     void* heap;
@@ -180,6 +210,7 @@ struct plan_plugs_view
     generation* consing_generation;
     generation* older_generation;
     plan_older_view* older;
+    plan_enter_view* enter;
     mark** mark_stack_array;
     size_t* mark_stack_length;
     size_t* mark_stack_top;
@@ -254,8 +285,8 @@ struct plan_plugs_view
     int32_t decide_promote_gen1_pins;
 };
 
-static_assert(offsetof(plan_plugs_view, condemned_generation) == sizeof(void*) * 69);
-static_assert(offsetof(plan_plugs_view, decide_promote_gen1_pins) == sizeof(void*) * 69 + sizeof(int32_t) * 8);
+static_assert(offsetof(plan_plugs_view, condemned_generation) == sizeof(void*) * 70);
+static_assert(offsetof(plan_plugs_view, decide_promote_gen1_pins) == sizeof(void*) * 70 + sizeof(int32_t) * 8);
 
 extern "C" void F_CALL_CONV RhpGCHeapPlanPlugs(plan_plugs_view* view);
 
@@ -4572,25 +4603,38 @@ void gc_heap::init_plan_older_view (plan_older_view* view, generation* older_gen
 #endif //DOUBLY_LINKED_FL
 }
 
-// Gets the part of the mark list for the region, and sweeps the region if it should not be planned.
-bool gc_heap::plan_enter_region (heap_segment* region,
-                                 BOOL& use_mark_list,
-                                 uint8_t**& mark_list_next,
-                                 uint8_t**& mark_list_end)
+void gc_heap::init_plan_enter_view (plan_enter_view* view)
 {
-    if (use_mark_list)
-    {
-        mark_list_next = get_region_mark_list (use_mark_list, heap_segment_mem (region),
-                                               heap_segment_allocated (region), &mark_list_end);
-    }
+    static_assert(sizeof(region_info) == sizeof(uint8_t));
+    static_assert(sizeof(((heap_segment*)nullptr)->old_card_survived) == sizeof(int32_t));
 
-    if (!should_sweep_in_plan (region))
-    {
-        return false;
-    }
-
-    sweep_region_in_plan (region, use_mark_list, mark_list_next, mark_list_end);
-    return true;
+    // Only what is needed to make free objects is used from this.
+    init_thread_gap_view (&view->free_objects, generation_of (max_generation));
+    view->mark_list = &mark_list;
+    view->mark_list_index = &mark_list_index;
+    view->mark_list_end = &mark_list_end;
+#ifdef MULTIPLE_HEAPS
+    view->mark_list_copy = &g_mark_list_copy [heap_number*mark_list_size];
+    view->heaps = g_heaps;
+    view->offset_mark_list_piece_start = offsetof(gc_heap, mark_list_piece_start);
+    view->offset_mark_list_piece_end = offsetof(gc_heap, mark_list_piece_end);
+#endif //MULTIPLE_HEAPS
+    view->region_to_generation = map_region_to_generation_skewed;
+    view->reserved_free_regions = reserved_free_regions_sip;
+    view->sip_maxgen_regions_per_generation = sip_maxgen_regions_per_gen;
+    view->mark_list_size = mark_list_size;
+    view->first_region_index = get_skewed_basic_region_index_for_address (g_gc_lowest_address);
+    view->basic_region_size = (size_t)1 << min_segment_size_shr;
+    view->offset_region_old_card_survived = offsetof(heap_segment, old_card_survived);
+    view->offset_region_plan_generation_number = offsetof(heap_segment, plan_gen_num);
+    view->offset_region_free_list_head = offsetof(heap_segment, free_list_head);
+    view->offset_region_free_list_tail = offsetof(heap_segment, free_list_tail);
+    view->offset_region_free_list_size = offsetof(heap_segment, free_list_size);
+    view->offset_region_free_obj_size = offsetof(heap_segment, free_obj_size);
+    view->heap_count = n_heaps;
+    view->segment_shift = static_cast<int32_t>(min_segment_size_shr);
+    view->can_sweep_in_plan = enable_special_regions_p && (settings.reason != reason_induced_aggressive);
+    view->swept_in_plan_flag = RI_SIP;
 }
 
 heap_segment* gc_heap::plan_get_new_region (int gen_number)
@@ -5068,6 +5112,9 @@ void gc_heap::plan_phase (int condemned_gen_number)
         init_plan_older_view (&older_view, older_gen);
         plugs_view.older = &older_view;
     }
+    plan_enter_view enter_view{};
+    init_plan_enter_view (&enter_view);
+    plugs_view.enter = &enter_view;
     plugs_view.use_mark_list = use_mark_list;
 #ifdef FEATURE_EVENT_TRACE
     plugs_view.record_free_list_info = record_fl_info_p;
@@ -7244,6 +7291,7 @@ void gc_heap::update_start_tail_regions(generation* gen,
     verify_regions (false, settings.concurrent);
 }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 // There's one complication with deciding whether we can make a region SIP or not - if the plan_gen_num of
 // a generation is not maxgen, and if we want to make every region in that generation maxgen, we need to
 // make sure we can get a new region for this generation so we can guarantee each generation has at least
@@ -7499,6 +7547,7 @@ void gc_heap::sweep_region_in_plan (heap_segment* region,
             generation_allocation_size (generation_of (plan_gen_num))));
     }
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 #endif //USE_REGIONS
 #ifndef USE_REGIONS
@@ -10296,12 +10345,6 @@ extern "C" uint32_t F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanGrowLohPinnedQueu
 }
 
 #ifdef RELOCATE_COMPACT_IN_CSHARP
-extern "C" uint32_t F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanEnterRegion)(
-    void* heap, void* region, int32_t* use_mark_list, uint8_t*** mark_list_next, uint8_t*** mark_list_end)
-{
-    return RH_GC_PLAN_HEAP(heap)plan_enter_region (static_cast<heap_segment*>(region), *use_mark_list, *mark_list_next, *mark_list_end) ? 1 : 0;
-}
-
 extern "C" void* F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanGetNewRegion)(void* heap, int32_t gen_number)
 {
     return RH_GC_PLAN_HEAP(heap)plan_get_new_region (gen_number);

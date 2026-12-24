@@ -204,15 +204,6 @@ namespace System.Runtime
         internal static extern unsafe uint RhpGCHeapPlanGrowSegment(
             byte* heap, RuntimeExports.HeapSegmentPrefix* segment, byte* highAddress);
 
-        [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanEnterRegion")]
-        [MethodImpl(MethodImplOptions.InternalCall)]
-        internal static extern unsafe uint RhpGCHeapPlanEnterRegion(
-            byte* heap,
-            RuntimeExports.HeapSegmentPrefix* region,
-            int* useMarkList,
-            byte*** markListNext,
-            byte*** markListEnd);
-
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanGetNewRegion")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe RuntimeExports.HeapSegmentPrefix* RhpGCHeapPlanGetNewRegion(

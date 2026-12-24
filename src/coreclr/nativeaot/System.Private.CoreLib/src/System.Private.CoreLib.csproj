@@ -545,6 +545,9 @@
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.PlanAllocate.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.PlanAllocate.cs</Link>
     </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.PlanEnter.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.PlanEnter.cs</Link>
+    </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.PlanLoh.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.PlanLoh.cs</Link>
     </Compile>

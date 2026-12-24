@@ -79,7 +79,6 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapCommitAccountingEndWorkstation(
     int32_t should_count, int32_t exceeded, int32_t global_limit_exceeded, size_t base, size_t size,
     size_t limit, void* address, size_t hard_limit, int32_t* hard_limit_exceeded_p,
     int32_t rollback, size_t rollback_current_total, void* segment, void* high_address, int32_t h_number);
-extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanEnterRegionWorkstation(void* heap, void* region, int32_t* use_mark_list, uint8_t*** mark_list_next, uint8_t*** mark_list_end);
 extern "C" void* F_CALL_CONV RhpGCHeapPlanGetNewRegionWorkstation(void* heap, int32_t gen_number);
 extern "C" void F_CALL_CONV RhpGCHeapPlanSetRegionGenerationWorkstation(void* heap, void* region, int32_t plan_gen_num);
 extern "C" void F_CALL_CONV RhpGCHeapPlanFatalErrorWorkstation();
@@ -163,7 +162,6 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapCommitAccountingEndServer(
     int32_t should_count, int32_t exceeded, int32_t global_limit_exceeded, size_t base, size_t size,
     size_t limit, void* address, size_t hard_limit, int32_t* hard_limit_exceeded_p,
     int32_t rollback, size_t rollback_current_total, void* segment, void* high_address, int32_t h_number);
-extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanEnterRegionServer(void* heap, void* region, int32_t* use_mark_list, uint8_t*** mark_list_next, uint8_t*** mark_list_end);
 extern "C" void* F_CALL_CONV RhpGCHeapPlanGetNewRegionServer(void* heap, int32_t gen_number);
 extern "C" void F_CALL_CONV RhpGCHeapPlanSetRegionGenerationServer(void* heap, void* region, int32_t plan_gen_num);
 extern "C" void F_CALL_CONV RhpGCHeapPlanFatalErrorServer();
@@ -1234,17 +1232,6 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapCommitAccountingEnd(
     return RhpGCHeapCommitAccountingEndWorkstation(
         shouldCount, exceeded, globalLimitExceeded, base, size, limit, address, hardLimit,
         hardLimitExceeded, rollback, rollbackCurrentTotal, segment, highAddress, heapNumber);
-}
-
-extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanEnterRegion(void* heap, void* region, int32_t* useMarkList, uint8_t*** markListNext, uint8_t*** markListEnd)
-{
-#ifdef FEATURE_SVR_GC
-    if (GCHeapUtilities::IsServerHeap())
-    {
-        return RhpGCHeapPlanEnterRegionServer(heap, region, useMarkList, markListNext, markListEnd);
-    }
-#endif // FEATURE_SVR_GC
-    return RhpGCHeapPlanEnterRegionWorkstation(heap, region, useMarkList, markListNext, markListEnd);
 }
 
 extern "C" void* F_CALL_CONV RhpGCHeapPlanGetNewRegion(void* heap, int32_t genNumber)
