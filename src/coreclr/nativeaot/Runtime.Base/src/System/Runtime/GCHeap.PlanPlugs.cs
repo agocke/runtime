@@ -26,6 +26,7 @@ namespace System.Runtime
             internal PlanOlderView* Older;
             internal PlanEnterView* Enter;
             internal PlanStartView* Start;
+            internal PlanUndoView* Undo;
             internal byte** MarkStackArray;
             internal nuint* MarkStackLength;
             internal nuint* MarkStackTop;
@@ -159,6 +160,11 @@ namespace System.Runtime
                 {
                     if (!MoveToNextPlanRegion(view, state))
                     {
+                        if (view->CondemnedGeneration == view->MaxGeneration - 1)
+                        {
+                            RecordOldestGenerationGrowth(view);
+                        }
+
                         return;
                     }
 

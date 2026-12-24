@@ -214,6 +214,32 @@ struct plan_start_view
 
 static_assert(sizeof(plan_start_view) == sizeof(void*) * 6);
 
+struct plan_undo_view
+{
+    alloc_list* saved_buckets;
+    size_t* background_size_end_mark;
+    maxgen_size_increase* maxgen_growth;
+    bool* maxgen_grew;
+    size_t free_list_space;
+    size_t free_obj_space;
+    size_t free_list_allocated;
+    size_t end_seg_allocated;
+    size_t condemned_allocated;
+    uint8_t* allocation_pointer;
+    uint8_t* allocation_limit;
+    uint8_t* context_start_region;
+    heap_segment* allocation_segment;
+};
+
+static_assert(sizeof(plan_undo_view) == sizeof(void*) * 13);
+static_assert(offsetof(maxgen_size_increase, free_list_rejected) == sizeof(size_t));
+static_assert(offsetof(maxgen_size_increase, end_seg_allocated) == sizeof(size_t) * 2);
+static_assert(offsetof(maxgen_size_increase, condemned_allocated) == sizeof(size_t) * 3);
+static_assert(offsetof(maxgen_size_increase, pinned_allocated) == sizeof(size_t) * 4);
+static_assert(offsetof(maxgen_size_increase, pinned_allocated_advance) == sizeof(size_t) * 5);
+static_assert(policy_sweep == 0);
+static_assert(policy_compact == 1);
+
 struct plan_plugs_view
 {
     void* heap;
@@ -224,6 +250,7 @@ struct plan_plugs_view
     plan_older_view* older;
     plan_enter_view* enter;
     plan_start_view* start;
+    plan_undo_view* undo;
     mark** mark_stack_array;
     size_t* mark_stack_length;
     size_t* mark_stack_top;
@@ -298,10 +325,18 @@ struct plan_plugs_view
     int32_t decide_promote_gen1_pins;
 };
 
-static_assert(offsetof(plan_plugs_view, condemned_generation) == sizeof(void*) * 71);
-static_assert(offsetof(plan_plugs_view, decide_promote_gen1_pins) == sizeof(void*) * 71 + sizeof(int32_t) * 8);
+static_assert(offsetof(plan_plugs_view, condemned_generation) == sizeof(void*) * 72);
+static_assert(offsetof(plan_plugs_view, decide_promote_gen1_pins) == sizeof(void*) * 72 + sizeof(int32_t) * 8);
 
 extern "C" void F_CALL_CONV RhpGCHeapPlanPlugs(plan_plugs_view* view);
+extern "C" void F_CALL_CONV RhpGCHeapCommitPlan(plan_plugs_view* view);
+extern "C" void F_CALL_CONV RhpGCHeapUndoPlan(plan_plugs_view* view);
+extern "C" void F_CALL_CONV RhpGCHeapThreadGapsBeforePins(plan_plugs_view* view);
+extern "C" void F_CALL_CONV RhpGCHeapMergeCompactionPolicies(
+    void* heaps,
+    int32_t heap_count,
+    size_t offset_gc_policy,
+    size_t offset_special_sweep);
 
 // Returns 0 if the pinned queue could not grow, 1 on success and 2 if the heap is corrupted.
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanLoh(plan_loh_view* view);
@@ -4671,6 +4706,18 @@ void gc_heap::init_plan_start_view (plan_start_view* view)
     view->offset_generation_sweep_allocated = offsetof(generation, sweep_allocated);
 }
 
+void gc_heap::init_plan_undo_view (plan_undo_view* view)
+{
+#ifdef BACKGROUND_GC
+    if (should_update_end_mark_size())
+    {
+        view->background_size_end_mark = &background_soh_size_end_mark;
+    }
+#endif //BACKGROUND_GC
+    view->maxgen_growth = &(get_gc_data_per_heap()->maxgen_size_info);
+    view->maxgen_grew = &maxgen_size_inc_p;
+}
+
 heap_segment* gc_heap::plan_get_new_region (int gen_number)
 {
     return get_new_region (gen_number);
@@ -4916,6 +4963,7 @@ void gc_heap::plan_phase (int condemned_gen_number)
 
     generation*  older_gen = 0;
     generation* consing_gen = condemned_gen1;
+#ifndef RELOCATE_COMPACT_IN_CSHARP
     alloc_list  r_free_list [MAX_SOH_BUCKET_COUNT];
 
     size_t r_free_list_space = 0;
@@ -4930,10 +4978,12 @@ void gc_heap::plan_phase (int condemned_gen_number)
 #ifdef FREE_USAGE_STATS
     size_t r_older_gen_free_space[NUM_GEN_POWER2];
 #endif //FREE_USAGE_STATS
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
     if ((condemned_gen_number < max_generation))
     {
         older_gen = generation_of (min ((int)max_generation, 1 + condemned_gen_number));
+#ifndef RELOCATE_COMPACT_IN_CSHARP
         generation_allocator (older_gen)->copy_to_alloc_list (r_free_list);
 
         r_free_list_space = generation_free_list_space (older_gen);
@@ -4971,7 +5021,6 @@ void gc_heap::plan_phase (int condemned_gen_number)
         assert (generation_allocation_limit (older_gen) == 0);
 #endif //USE_REGIONS
 
-#ifndef RELOCATE_COMPACT_IN_CSHARP
         heap_segment* start_seg = heap_segment_rw (generation_start_segment (older_gen));
 
         _ASSERTE(start_seg != NULL);
@@ -5160,6 +5209,11 @@ void gc_heap::plan_phase (int condemned_gen_number)
     start_view.generations = generation_views;
     init_plan_start_view (&start_view);
     plugs_view.start = &start_view;
+    alloc_list saved_buckets [MAX_SOH_BUCKET_COUNT];
+    plan_undo_view undo_view{};
+    undo_view.saved_buckets = saved_buckets;
+    init_plan_undo_view (&undo_view);
+    plugs_view.undo = &undo_view;
     plugs_view.use_mark_list = use_mark_list;
 #ifdef FEATURE_EVENT_TRACE
     plugs_view.record_free_list_info = record_fl_info_p;
@@ -5834,6 +5888,7 @@ void gc_heap::plan_phase (int condemned_gen_number)
 #endif //SIMPLE_DPRINTF
     }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
     if (settings.condemned_generation == (max_generation - 1 ))
     {
         generation* older_gen = generation_of (settings.condemned_generation + 1);
@@ -5897,6 +5952,7 @@ void gc_heap::plan_phase (int condemned_gen_number)
         }
 #endif //FREE_USAGE_STATS
     }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
     size_t fragmentation =
         generation_fragmentation (generation_of (condemned_gen_number),
@@ -6010,6 +6066,11 @@ void gc_heap::plan_phase (int condemned_gen_number)
         }
         else
         {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+            RhpGCHeapMergeCompactionPolicies (
+                g_heaps, n_heaps, offsetof(gc_heap, gc_policy), offsetof(gc_heap, special_sweep_p));
+            int i;
+#else // RELOCATE_COMPACT_IN_CSHARP
 #ifdef USE_REGIONS
             bool joined_special_sweep_p = false;
 #else
@@ -6093,6 +6154,7 @@ void gc_heap::plan_phase (int condemned_gen_number)
                 }
 #endif //!USE_REGIONS
             }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
             BOOL is_full_compacting_gc = FALSE;
 
@@ -6266,6 +6328,9 @@ void gc_heap::plan_phase (int condemned_gen_number)
     {
         dprintf (2,( "**** Doing Compacting GC ****"));
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+        RhpGCHeapCommitPlan (&plugs_view);
+#else // RELOCATE_COMPACT_IN_CSHARP
 #if defined(USE_REGIONS) && defined(BACKGROUND_GC)
         if (should_update_end_mark_size())
         {
@@ -6300,12 +6365,15 @@ void gc_heap::plan_phase (int condemned_gen_number)
 
         generation_allocation_limit (condemned_gen1) =
             generation_allocation_pointer (condemned_gen1);
+#endif // RELOCATE_COMPACT_IN_CSHARP
         if ((condemned_gen_number < max_generation))
         {
+#ifndef RELOCATE_COMPACT_IN_CSHARP
             generation_allocator (older_gen)->commit_alloc_list_changes();
 
             // Fix the allocation area of the older generation
             fix_older_allocation_area (older_gen);
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 #ifdef FEATURE_EVENT_TRACE
             if (record_fl_info_p)
@@ -6472,6 +6540,9 @@ void gc_heap::plan_phase (int condemned_gen_number)
         }
 
         {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+            RhpGCHeapThreadGapsBeforePins (&plugs_view);
+#else // RELOCATE_COMPACT_IN_CSHARP
             reset_pinned_queue_bos();
 #ifndef USE_REGIONS
             unsigned int  gen_number = (unsigned int)min ((int)max_generation, 1 + condemned_gen_number);
@@ -6549,6 +6620,7 @@ void gc_heap::plan_phase (int condemned_gen_number)
                     add_gen_free (gen_number, len);
                 }
             }
+#endif // RELOCATE_COMPACT_IN_CSHARP
         }
 
         clear_gen1_cards();
@@ -6573,6 +6645,9 @@ void gc_heap::plan_phase (int condemned_gen_number)
 
         dprintf (2, ("**** Doing Mark and Sweep GC****"));
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+        RhpGCHeapUndoPlan (&plugs_view);
+#else // RELOCATE_COMPACT_IN_CSHARP
         if ((condemned_gen_number < max_generation))
         {
 #ifdef FREE_USAGE_STATS
@@ -6618,6 +6693,7 @@ void gc_heap::plan_phase (int condemned_gen_number)
             // Fix the allocation area of the older generation
             fix_older_allocation_area (older_gen);
         }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
         GCToEEInterface::DiagWalkSurvivors(__this, false);
 
@@ -6947,6 +7023,16 @@ void gc_heap::plan_return_free_region (heap_segment* region)
 void gc_heap::plan_decommit_region_end (heap_segment* region)
 {
     decommit_heap_segment_pages (region, 0);
+}
+
+void gc_heap::plan_reset_memory (uint8_t* address, size_t size)
+{
+#ifdef BGC_SERVO_TUNING
+    if (!(bgc_tuning::enable_fl_tuning && bgc_tuning::fl_tuning_triggered))
+#endif //BGC_SERVO_TUNING
+    {
+        reset_memory (address, size);
+    }
 }
 
 void gc_heap::plan_finish_region (heap_segment* region, int gen_num)
@@ -10413,6 +10499,11 @@ extern "C" void F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapReturnFreeRegion)(void* h
 extern "C" void F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapDecommitRegionEnd)(void* heap, void* region)
 {
     RH_GC_PLAN_HEAP(heap)plan_decommit_region_end (static_cast<heap_segment*>(region));
+}
+
+extern "C" void F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanResetMemory)(void* heap, uint8_t* address, size_t size)
+{
+    RH_GC_PLAN_HEAP(heap)plan_reset_memory (address, size);
 }
 
 extern "C" void F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapFinishRegion)(void* heap, void* region, int32_t gen_num)

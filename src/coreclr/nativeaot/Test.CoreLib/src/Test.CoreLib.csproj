@@ -84,6 +84,9 @@
     <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.PlanEnter.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.PlanEnter.cs</Link>
     </Compile>
+    <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.PlanFinish.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.PlanFinish.cs</Link>
+    </Compile>
     <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.PlanLoh.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.PlanLoh.cs</Link>
     </Compile>

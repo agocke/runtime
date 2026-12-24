@@ -44,6 +44,7 @@ namespace System.Runtime
 
             if (view->CondemnedGeneration < view->MaxGeneration)
             {
+                SaveOlderGeneration(view);
                 HeapSegmentPrefix* region = FirstPlanRegion(view, view->CondemnedGeneration + 1);
                 Debug.Assert(region is not null);
                 for (; region is not null; region = HeapSegmentNextReadWrite(region))

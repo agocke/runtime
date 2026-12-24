@@ -85,6 +85,7 @@ extern "C" void F_CALL_CONV RhpGCHeapPlanFatalErrorWorkstation();
 extern "C" void* F_CALL_CONV RhpGCHeapGetFreeRegionWorkstation(void* heap, int32_t gen_number);
 extern "C" void F_CALL_CONV RhpGCHeapReturnFreeRegionWorkstation(void* heap, void* region);
 extern "C" void F_CALL_CONV RhpGCHeapDecommitRegionEndWorkstation(void* heap, void* region);
+extern "C" void F_CALL_CONV RhpGCHeapPlanResetMemoryWorkstation(void* heap, uint8_t* address, size_t size);
 extern "C" void F_CALL_CONV RhpGCHeapFinishRegionWorkstation(void* heap, void* region, int32_t gen_number);
 extern "C" void F_CALL_CONV RhpGCHeapPlanRecordCondemnedPlugWorkstation(void* heap, void* older_gen, size_t size);
 extern "C" void F_CALL_CONV RhpGCHeapPlanFirePinnedPlugWorkstation(uint8_t* plug_start, uint8_t* plug_end, size_t gap_size);
@@ -168,6 +169,7 @@ extern "C" void F_CALL_CONV RhpGCHeapPlanFatalErrorServer();
 extern "C" void* F_CALL_CONV RhpGCHeapGetFreeRegionServer(void* heap, int32_t gen_number);
 extern "C" void F_CALL_CONV RhpGCHeapReturnFreeRegionServer(void* heap, void* region);
 extern "C" void F_CALL_CONV RhpGCHeapDecommitRegionEndServer(void* heap, void* region);
+extern "C" void F_CALL_CONV RhpGCHeapPlanResetMemoryServer(void* heap, uint8_t* address, size_t size);
 extern "C" void F_CALL_CONV RhpGCHeapFinishRegionServer(void* heap, void* region, int32_t gen_number);
 extern "C" void F_CALL_CONV RhpGCHeapPlanRecordCondemnedPlugServer(void* heap, void* older_gen, size_t size);
 extern "C" void F_CALL_CONV RhpGCHeapPlanFirePinnedPlugServer(uint8_t* plug_start, uint8_t* plug_end, size_t gap_size);
@@ -1290,6 +1292,18 @@ extern "C" void F_CALL_CONV RhpGCHeapDecommitRegionEnd(void* heap, void* region)
     }
 #endif // FEATURE_SVR_GC
     RhpGCHeapDecommitRegionEndWorkstation(heap, region);
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapPlanResetMemory(void* heap, uint8_t* address, size_t size)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        RhpGCHeapPlanResetMemoryServer(heap, address, size);
+        return;
+    }
+#endif // FEATURE_SVR_GC
+    RhpGCHeapPlanResetMemoryWorkstation(heap, address, size);
 }
 
 extern "C" void F_CALL_CONV RhpGCHeapFinishRegion(void* heap, void* region, int32_t genNumber)

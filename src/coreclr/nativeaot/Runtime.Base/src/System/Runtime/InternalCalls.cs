@@ -229,6 +229,10 @@ namespace System.Runtime
         internal static extern unsafe void RhpGCHeapDecommitRegionEnd(
             byte* heap, RuntimeExports.HeapSegmentPrefix* region);
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanResetMemory")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapPlanResetMemory(byte* heap, byte* address, nuint size);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapFinishRegion")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapFinishRegion(
