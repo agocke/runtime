@@ -146,6 +146,32 @@ struct plan_loh_view
 
 static_assert(offsetof(plan_loh_view, padding_size) == sizeof(void*) * 13);
 
+struct plan_older_view
+{
+    thread_gap_view free_lists;
+    size_t offset_bucket_damage_count;
+    size_t offset_bucket_added_head;
+    size_t offset_bucket_added_tail;
+    size_t offset_generation_free_list_allocated;
+    size_t offset_generation_end_seg_allocated;
+    size_t offset_generation_allocate_end_seg;
+    size_t offset_generation_set_bgc_mark_bit;
+    size_t* removed_no_undo;
+    heap_segment* current_sweep_region;
+    uint8_t* current_sweep_position;
+    uint8_t* background_saved_lowest_address;
+    uint8_t* background_saved_highest_address;
+    uint8_t* segment_mapping_table;
+    size_t segment_mapping_entry_size;
+    size_t offset_region_background_allocated;
+    size_t swept_region_flag;
+    int32_t segment_shift;
+    int32_t background_sweeping;
+};
+
+static_assert(offsetof(plan_older_view, segment_shift) == sizeof(thread_gap_view) + sizeof(void*) * 16);
+static_assert(sizeof(BOOL) == sizeof(int32_t));
+
 struct plan_plugs_view
 {
     void* heap;
@@ -153,6 +179,7 @@ struct plan_plugs_view
     dynamic_data* dynamic_data_table;
     generation* consing_generation;
     generation* older_generation;
+    plan_older_view* older;
     mark** mark_stack_array;
     size_t* mark_stack_length;
     size_t* mark_stack_top;
@@ -227,8 +254,8 @@ struct plan_plugs_view
     int32_t decide_promote_gen1_pins;
 };
 
-static_assert(offsetof(plan_plugs_view, condemned_generation) == sizeof(void*) * 68);
-static_assert(offsetof(plan_plugs_view, decide_promote_gen1_pins) == sizeof(void*) * 68 + sizeof(int32_t) * 8);
+static_assert(offsetof(plan_plugs_view, condemned_generation) == sizeof(void*) * 69);
+static_assert(offsetof(plan_plugs_view, decide_promote_gen1_pins) == sizeof(void*) * 69 + sizeof(int32_t) * 8);
 
 extern "C" void F_CALL_CONV RhpGCHeapPlanPlugs(plan_plugs_view* view);
 
@@ -4520,6 +4547,31 @@ void gc_heap::init_plan_plugs_view (plan_plugs_view* view, generation* consing_g
     }
 }
 
+void gc_heap::init_plan_older_view (plan_older_view* view, generation* older_gen)
+{
+    init_thread_gap_view (&view->free_lists, older_gen);
+    view->offset_bucket_damage_count = allocator::offset_of_damage_count();
+    view->offset_generation_free_list_allocated = offsetof(generation, free_list_allocated);
+    view->offset_generation_end_seg_allocated = offsetof(generation, end_seg_allocated);
+    view->offset_generation_allocate_end_seg = offsetof(generation, allocate_end_seg_p);
+#ifdef DOUBLY_LINKED_FL
+    view->offset_bucket_added_head = allocator::offset_of_added_head();
+    view->offset_bucket_added_tail = allocator::offset_of_added_tail();
+    view->offset_generation_set_bgc_mark_bit = offsetof(generation, set_bgc_mark_bit_p);
+    view->removed_no_undo = &gen2_removed_no_undo;
+    view->background_sweeping = (current_c_gc_state == c_gc_state_planning);
+    view->current_sweep_region = current_sweep_seg;
+    view->current_sweep_position = current_sweep_pos;
+    view->background_saved_lowest_address = background_saved_lowest_address;
+    view->background_saved_highest_address = background_saved_highest_address;
+    view->segment_mapping_table = reinterpret_cast<uint8_t*>(seg_mapping_table);
+    view->segment_mapping_entry_size = sizeof(seg_mapping);
+    view->segment_shift = static_cast<int32_t>(min_segment_size_shr);
+    view->offset_region_background_allocated = offsetof(heap_segment, background_allocated);
+    view->swept_region_flag = heap_segment_flags_swept;
+#endif //DOUBLY_LINKED_FL
+}
+
 // Gets the part of the mark list for the region, and sweeps the region if it should not be planned.
 bool gc_heap::plan_enter_region (heap_segment* region,
                                  BOOL& use_mark_list,
@@ -4544,11 +4596,6 @@ bool gc_heap::plan_enter_region (heap_segment* region,
 heap_segment* gc_heap::plan_get_new_region (int gen_number)
 {
     return get_new_region (gen_number);
-}
-
-uint8_t* gc_heap::plan_allocate_in_older (generation* older_gen, size_t size, int from_gen_number, uint8_t* old_loc)
-{
-    return allocate_in_older_generation (older_gen, size, from_gen_number, old_loc);
 }
 
 void gc_heap::plan_set_region_generation (heap_segment* region, int plan_gen_num)
@@ -5015,6 +5062,12 @@ void gc_heap::plan_phase (int condemned_gen_number)
 #ifdef RELOCATE_COMPACT_IN_CSHARP
     plan_plugs_view plugs_view{};
     init_plan_plugs_view (&plugs_view, consing_gen, older_gen);
+    plan_older_view older_view{};
+    if (older_gen)
+    {
+        init_plan_older_view (&older_view, older_gen);
+        plugs_view.older = &older_view;
+    }
     plugs_view.use_mark_list = use_mark_list;
 #ifdef FEATURE_EVENT_TRACE
     plugs_view.record_free_list_info = record_fl_info_p;
@@ -10151,12 +10204,6 @@ extern "C" uint32_t F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanEnterRegion)(
 extern "C" void* F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanGetNewRegion)(void* heap, int32_t gen_number)
 {
     return RH_GC_PLAN_HEAP(heap)plan_get_new_region (gen_number);
-}
-
-extern "C" uint8_t* F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanAllocateInOlder)(
-    void* heap, void* older_gen, size_t size, int32_t from_gen_number, uint8_t* old_loc)
-{
-    return RH_GC_PLAN_HEAP(heap)plan_allocate_in_older (static_cast<generation*>(older_gen), size, from_gen_number, old_loc);
 }
 
 extern "C" void F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanSetRegionGeneration)(void* heap, void* region, int32_t plan_gen_num)

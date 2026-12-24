@@ -81,7 +81,6 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapCommitAccountingEndWorkstation(
     int32_t rollback, size_t rollback_current_total, void* segment, void* high_address, int32_t h_number);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanEnterRegionWorkstation(void* heap, void* region, int32_t* use_mark_list, uint8_t*** mark_list_next, uint8_t*** mark_list_end);
 extern "C" void* F_CALL_CONV RhpGCHeapPlanGetNewRegionWorkstation(void* heap, int32_t gen_number);
-extern "C" uint8_t* F_CALL_CONV RhpGCHeapPlanAllocateInOlderWorkstation(void* heap, void* older_gen, size_t size, int32_t from_gen_number, uint8_t* old_loc);
 extern "C" void F_CALL_CONV RhpGCHeapPlanSetRegionGenerationWorkstation(void* heap, void* region, int32_t plan_gen_num);
 extern "C" void F_CALL_CONV RhpGCHeapPlanFatalErrorWorkstation();
 extern "C" void F_CALL_CONV RhpGCHeapPlanRecordCondemnedPlugWorkstation(void* heap, void* older_gen, size_t size);
@@ -162,7 +161,6 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapCommitAccountingEndServer(
     int32_t rollback, size_t rollback_current_total, void* segment, void* high_address, int32_t h_number);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanEnterRegionServer(void* heap, void* region, int32_t* use_mark_list, uint8_t*** mark_list_next, uint8_t*** mark_list_end);
 extern "C" void* F_CALL_CONV RhpGCHeapPlanGetNewRegionServer(void* heap, int32_t gen_number);
-extern "C" uint8_t* F_CALL_CONV RhpGCHeapPlanAllocateInOlderServer(void* heap, void* older_gen, size_t size, int32_t from_gen_number, uint8_t* old_loc);
 extern "C" void F_CALL_CONV RhpGCHeapPlanSetRegionGenerationServer(void* heap, void* region, int32_t plan_gen_num);
 extern "C" void F_CALL_CONV RhpGCHeapPlanFatalErrorServer();
 extern "C" void F_CALL_CONV RhpGCHeapPlanRecordCondemnedPlugServer(void* heap, void* older_gen, size_t size);
@@ -1250,17 +1248,6 @@ extern "C" void* F_CALL_CONV RhpGCHeapPlanGetNewRegion(void* heap, int32_t genNu
     }
 #endif // FEATURE_SVR_GC
     return RhpGCHeapPlanGetNewRegionWorkstation(heap, genNumber);
-}
-
-extern "C" uint8_t* F_CALL_CONV RhpGCHeapPlanAllocateInOlder(void* heap, void* olderGen, size_t size, int32_t fromGenNumber, uint8_t* oldLoc)
-{
-#ifdef FEATURE_SVR_GC
-    if (GCHeapUtilities::IsServerHeap())
-    {
-        return RhpGCHeapPlanAllocateInOlderServer(heap, olderGen, size, fromGenNumber, oldLoc);
-    }
-#endif // FEATURE_SVR_GC
-    return RhpGCHeapPlanAllocateInOlderWorkstation(heap, olderGen, size, fromGenNumber, oldLoc);
 }
 
 extern "C" void F_CALL_CONV RhpGCHeapPlanSetRegionGeneration(void* heap, void* region, int32_t planGenNum)

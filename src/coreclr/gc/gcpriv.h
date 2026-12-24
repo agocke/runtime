@@ -1183,6 +1183,26 @@ class allocator
 public:
     allocator (unsigned int num_b, int fbb, alloc_list* b, int gen=-1);
 
+    static size_t offset_of_damage_count()
+    {
+        alloc_list al;
+        return reinterpret_cast<uint8_t*>(&al.alloc_list_damage_count()) - reinterpret_cast<uint8_t*>(&al);
+    }
+
+#ifdef DOUBLY_LINKED_FL
+    static size_t offset_of_added_head()
+    {
+        alloc_list al;
+        return reinterpret_cast<uint8_t*>(&al.added_alloc_list_head()) - reinterpret_cast<uint8_t*>(&al);
+    }
+
+    static size_t offset_of_added_tail()
+    {
+        alloc_list al;
+        return reinterpret_cast<uint8_t*>(&al.added_alloc_list_tail()) - reinterpret_cast<uint8_t*>(&al);
+    }
+#endif //DOUBLY_LINKED_FL
+
     allocator()
     {
         num_buckets = 1;
@@ -6056,9 +6076,9 @@ public:
     PER_HEAP_METHOD bool plan_grow_loh_pinned_queue();
 #ifdef RELOCATE_COMPACT_IN_CSHARP
     PER_HEAP_METHOD void init_plan_plugs_view (plan_plugs_view* view, generation* consing_gen, generation* older_gen);
+    PER_HEAP_METHOD void init_plan_older_view (struct plan_older_view* view, generation* older_gen);
     PER_HEAP_METHOD bool plan_enter_region (heap_segment* region, BOOL& use_mark_list, uint8_t**& mark_list_next, uint8_t**& mark_list_end);
     PER_HEAP_METHOD heap_segment* plan_get_new_region (int gen_number);
-    PER_HEAP_METHOD uint8_t* plan_allocate_in_older (generation* older_gen, size_t size, int from_gen_number, uint8_t* old_loc);
     PER_HEAP_METHOD void plan_set_region_generation (heap_segment* region, int plan_gen_num);
     PER_HEAP_METHOD void plan_record_condemned_plug (generation* older_gen, size_t size);
     PER_HEAP_METHOD void plan_grow_mark_stack();

@@ -23,6 +23,7 @@ namespace System.Runtime
 
             // Null when the oldest generation is condemned.
             internal byte* OlderGeneration;
+            internal PlanOlderView* Older;
             internal byte** MarkStackArray;
             internal nuint* MarkStackLength;
             internal nuint* MarkStackTop;
@@ -455,8 +456,7 @@ namespace System.Runtime
             convertToPinned = false;
             if (!state->AllocateInCondemned)
             {
-                byte* olderAddress = InternalCalls.RhpGCHeapPlanAllocateInOlder(
-                    view->Heap, view->OlderGeneration, plugSize, state->OldGeneration, plugStart);
+                byte* olderAddress = AllocateInOlderGeneration(view, plugSize, state->OldGeneration, plugStart);
                 if (olderAddress is not null)
                 {
                     return olderAddress;

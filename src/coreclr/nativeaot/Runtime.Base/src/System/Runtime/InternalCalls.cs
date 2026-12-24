@@ -218,11 +218,6 @@ namespace System.Runtime
         internal static extern unsafe RuntimeExports.HeapSegmentPrefix* RhpGCHeapPlanGetNewRegion(
             byte* heap, int generation);
 
-        [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanAllocateInOlder")]
-        [MethodImpl(MethodImplOptions.InternalCall)]
-        internal static extern unsafe byte* RhpGCHeapPlanAllocateInOlder(
-            byte* heap, byte* olderGeneration, nuint size, int fromGeneration, byte* oldAddress);
-
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanSetRegionGeneration")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapPlanSetRegionGeneration(

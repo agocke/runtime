@@ -143,11 +143,7 @@ namespace System.Runtime
                 view->ResetCount++;
             }
 
-            RhpGCHeapMakeUnusedArray(
-                gap, size, view->FreeObjectMethodTable, view->NumComponentsOffset, view->FreeObjectSize,
-                view->ArrayBaseSize, view->MinFreeListSize, 2 * (nuint)sizeof(nuint), 3 * (nuint)sizeof(nuint),
-                view->FreeListPrevEmpty, view->AlignmentConstant, view->AlignedMinObjectSize, view->HeapVerifyGc,
-                view->DoublyLinkedFreeList, sizeof(nuint) == 8 ? 1u : 0u);
+            MakeUnusedArray(view, gap, size);
 
             if (view->ClearCards != 0)
             {
@@ -167,7 +163,16 @@ namespace System.Runtime
             }
         }
 
-        private static unsafe void ThreadFreeListItem(ThreadGapView* view, byte* item, nuint size)
+        private static unsafe void MakeUnusedArray(ThreadGapView* view, byte* address, nuint size)
+        {
+            RhpGCHeapMakeUnusedArray(
+                address, size, view->FreeObjectMethodTable, view->NumComponentsOffset, view->FreeObjectSize,
+                view->ArrayBaseSize, view->MinFreeListSize, 2 * (nuint)sizeof(nuint), 3 * (nuint)sizeof(nuint),
+                view->FreeListPrevEmpty, view->AlignmentConstant, view->AlignedMinObjectSize, view->HeapVerifyGc,
+                view->DoublyLinkedFreeList, sizeof(nuint) == 8 ? 1u : 0u);
+        }
+
+        private static unsafe uint FirstSuitableBucket(ThreadGapView* view, nuint size)
         {
             // Bucket 0 takes sizes up to first_bucket_bits + 1 bits, each later bucket one bit more,
             // and the last bucket takes everything else.
@@ -179,9 +184,17 @@ namespace System.Runtime
                 bucketIndex++;
             }
 
-            byte* bucket = bucketIndex == 0
+            return bucketIndex;
+        }
+
+        private static unsafe byte* FreeListBucketAddress(ThreadGapView* view, uint bucketIndex) =>
+            bucketIndex == 0
                 ? view->FirstBucket
                 : view->OtherBuckets + (nint)((bucketIndex - 1) * view->BucketSize);
+
+        private static unsafe void ThreadFreeListItem(ThreadGapView* view, byte* item, nuint size)
+        {
+            byte* bucket = FreeListBucketAddress(view, FirstSuitableBucket(view, size));
             byte** head = (byte**)(bucket + (nint)view->OffsetBucketHead);
             byte** tail = (byte**)(bucket + (nint)view->OffsetBucketTail);
 
