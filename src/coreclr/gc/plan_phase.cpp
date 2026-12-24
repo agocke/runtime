@@ -6622,6 +6622,7 @@ void gc_heap::fix_generation_bounds (int condemned_gen_number,
     dprintf (2, ("---- thread regions gen%d GC ----", gen_number));
 
 #ifdef USE_REGIONS
+#ifndef RELOCATE_COMPACT_IN_CSHARP
     // For ephemeral GCs, we handle up till the generation_allocation_segment as that's the last one we
     // changed in the older gen.
     if (settings.promotion && (condemned_gen_number < max_generation))
@@ -6641,7 +6642,7 @@ void gc_heap::fix_generation_bounds (int condemned_gen_number,
             region = heap_segment_next (region);
         }
     }
-
+#endif // !RELOCATE_COMPACT_IN_CSHARP
     thread_final_regions (true);
 
     ephemeral_heap_segment = generation_start_segment (generation_of (0));
@@ -6772,6 +6773,105 @@ uint8_t* gc_heap::allocate_at_end (size_t size)
 }
 
 #ifdef USE_REGIONS
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+struct thread_regions_view
+{
+    void* heap;
+    generation* generation_table;
+    heap_segment** reserved_free_regions;
+    size_t* background_size_end_mark;
+    int* new_regions_in_threading;
+    size_t generation_size;
+    size_t offset_generation_start_segment;
+    size_t offset_generation_tail_region;
+    size_t offset_generation_tail_ro_region;
+    size_t offset_generation_allocation_pointer;
+    size_t offset_generation_allocation_limit;
+    size_t offset_generation_allocation_segment;
+    size_t offset_region_plan_allocated;
+    size_t offset_region_generation_number;
+    size_t offset_region_plan_generation_number;
+    size_t offset_region_swept_in_plan;
+    int32_t condemned_generation;
+    int32_t max_generation;
+    int32_t promotion;
+    int32_t compacting;
+    int32_t special_sweep;
+};
+
+static_assert(offsetof(thread_regions_view, condemned_generation) == sizeof(void*) * 16);
+static_assert(sizeof(((heap_segment*)nullptr)->plan_gen_num) == sizeof(int32_t));
+
+extern "C" void F_CALL_CONV RhpGCHeapThreadFinalRegions(thread_regions_view* view);
+
+// If compact_p is true, this also sets the allocated of the regions in the older generation.
+void gc_heap::thread_final_regions (bool compact_p)
+{
+    assert (!compact_p || settings.compaction);
+    check_seg_gen_num (generation_allocation_segment (generation_of (max_generation)));
+
+    thread_regions_view view{};
+    view.heap = __this;
+    view.generation_table = generation_of (0);
+    view.reserved_free_regions = reserved_free_regions_sip;
+#ifdef BACKGROUND_GC
+    if (should_update_end_mark_size())
+    {
+        view.background_size_end_mark = &background_soh_size_end_mark;
+    }
+#endif //BACKGROUND_GC
+    view.new_regions_in_threading = &new_regions_in_threading;
+    view.generation_size = sizeof(generation);
+    view.offset_generation_start_segment = offsetof(generation, start_segment);
+    view.offset_generation_tail_region = offsetof(generation, tail_region);
+    view.offset_generation_tail_ro_region = offsetof(generation, tail_ro_region);
+    view.offset_generation_allocation_pointer = offsetof(generation, allocation_context) + offsetof(alloc_context, alloc_ptr);
+    view.offset_generation_allocation_limit = offsetof(generation, allocation_context) + offsetof(alloc_context, alloc_limit);
+    view.offset_generation_allocation_segment = offsetof(generation, allocation_segment);
+    view.offset_region_plan_allocated = offsetof(heap_segment, plan_allocated);
+    view.offset_region_generation_number = offsetof(heap_segment, gen_num);
+    view.offset_region_plan_generation_number = offsetof(heap_segment, plan_gen_num);
+    view.offset_region_swept_in_plan = offsetof(heap_segment, swept_in_plan_p);
+    view.condemned_generation = settings.condemned_generation;
+    view.max_generation = max_generation;
+    view.promotion = settings.promotion;
+    view.compacting = compact_p ? 1 : 0;
+    view.special_sweep = special_sweep_p ? 1 : 0;
+    RhpGCHeapThreadFinalRegions (&view);
+
+    verify_regions (true, false);
+}
+
+heap_segment* gc_heap::plan_get_free_region (int gen_number)
+{
+    return get_free_region (gen_number);
+}
+
+void gc_heap::plan_return_free_region (heap_segment* region)
+{
+    return_free_region (region);
+}
+
+void gc_heap::plan_decommit_region_end (heap_segment* region)
+{
+    decommit_heap_segment_pages (region, 0);
+}
+
+void gc_heap::plan_finish_region (heap_segment* region, int gen_num)
+{
+    set_region_gen_num (region, gen_num);
+    if (heap_segment_swept_in_plan (region))
+    {
+        generation* gen = generation_of (gen_num);
+        generation_allocator (gen)->thread_sip_fl (region);
+        generation_free_list_space (gen) += heap_segment_free_list_size (region);
+        generation_free_obj_space (gen) += heap_segment_free_obj_size (region);
+    }
+
+    clear_region_sweep_in_plan (region);
+    clear_region_demoted (region);
+}
+#else // RELOCATE_COMPACT_IN_CSHARP
 // Find the first non empty region and also does the following in the process -
 // + decommit end of region if it's not a gen0 region;
 // + set the region gen_num to the new one;
@@ -7052,6 +7152,7 @@ void gc_heap::thread_final_regions (bool compact_p)
 
     verify_regions (true, false);
 }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 void gc_heap::thread_start_region (generation* gen, heap_segment* region)
 {
@@ -10209,6 +10310,26 @@ extern "C" void* F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanGetNewRegion)(void* 
 extern "C" void F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanSetRegionGeneration)(void* heap, void* region, int32_t plan_gen_num)
 {
     RH_GC_PLAN_HEAP(heap)plan_set_region_generation (static_cast<heap_segment*>(region), plan_gen_num);
+}
+
+extern "C" void* F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapGetFreeRegion)(void* heap, int32_t gen_number)
+{
+    return RH_GC_PLAN_HEAP(heap)plan_get_free_region (gen_number);
+}
+
+extern "C" void F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapReturnFreeRegion)(void* heap, void* region)
+{
+    RH_GC_PLAN_HEAP(heap)plan_return_free_region (static_cast<heap_segment*>(region));
+}
+
+extern "C" void F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapDecommitRegionEnd)(void* heap, void* region)
+{
+    RH_GC_PLAN_HEAP(heap)plan_decommit_region_end (static_cast<heap_segment*>(region));
+}
+
+extern "C" void F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapFinishRegion)(void* heap, void* region, int32_t gen_num)
+{
+    RH_GC_PLAN_HEAP(heap)plan_finish_region (static_cast<heap_segment*>(region), gen_num);
 }
 
 extern "C" void F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanFatalError)()

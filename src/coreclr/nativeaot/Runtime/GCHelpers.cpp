@@ -83,6 +83,10 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanEnterRegionWorkstation(void* heap, 
 extern "C" void* F_CALL_CONV RhpGCHeapPlanGetNewRegionWorkstation(void* heap, int32_t gen_number);
 extern "C" void F_CALL_CONV RhpGCHeapPlanSetRegionGenerationWorkstation(void* heap, void* region, int32_t plan_gen_num);
 extern "C" void F_CALL_CONV RhpGCHeapPlanFatalErrorWorkstation();
+extern "C" void* F_CALL_CONV RhpGCHeapGetFreeRegionWorkstation(void* heap, int32_t gen_number);
+extern "C" void F_CALL_CONV RhpGCHeapReturnFreeRegionWorkstation(void* heap, void* region);
+extern "C" void F_CALL_CONV RhpGCHeapDecommitRegionEndWorkstation(void* heap, void* region);
+extern "C" void F_CALL_CONV RhpGCHeapFinishRegionWorkstation(void* heap, void* region, int32_t gen_number);
 extern "C" void F_CALL_CONV RhpGCHeapPlanRecordCondemnedPlugWorkstation(void* heap, void* older_gen, size_t size);
 extern "C" void F_CALL_CONV RhpGCHeapPlanFirePinnedPlugWorkstation(uint8_t* plug_start, uint8_t* plug_end, size_t gap_size);
 extern "C" void F_CALL_CONV RhpGCHeapPlanGrowMarkStackWorkstation(void* heap);
@@ -163,6 +167,10 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanEnterRegionServer(void* heap, void*
 extern "C" void* F_CALL_CONV RhpGCHeapPlanGetNewRegionServer(void* heap, int32_t gen_number);
 extern "C" void F_CALL_CONV RhpGCHeapPlanSetRegionGenerationServer(void* heap, void* region, int32_t plan_gen_num);
 extern "C" void F_CALL_CONV RhpGCHeapPlanFatalErrorServer();
+extern "C" void* F_CALL_CONV RhpGCHeapGetFreeRegionServer(void* heap, int32_t gen_number);
+extern "C" void F_CALL_CONV RhpGCHeapReturnFreeRegionServer(void* heap, void* region);
+extern "C" void F_CALL_CONV RhpGCHeapDecommitRegionEndServer(void* heap, void* region);
+extern "C" void F_CALL_CONV RhpGCHeapFinishRegionServer(void* heap, void* region, int32_t gen_number);
 extern "C" void F_CALL_CONV RhpGCHeapPlanRecordCondemnedPlugServer(void* heap, void* older_gen, size_t size);
 extern "C" void F_CALL_CONV RhpGCHeapPlanFirePinnedPlugServer(uint8_t* plug_start, uint8_t* plug_end, size_t gap_size);
 extern "C" void F_CALL_CONV RhpGCHeapPlanGrowMarkStackServer(void* heap);
@@ -1260,6 +1268,53 @@ extern "C" void F_CALL_CONV RhpGCHeapPlanSetRegionGeneration(void* heap, void* r
     }
 #endif // FEATURE_SVR_GC
     RhpGCHeapPlanSetRegionGenerationWorkstation(heap, region, planGenNum);
+}
+
+extern "C" void* F_CALL_CONV RhpGCHeapGetFreeRegion(void* heap, int32_t genNumber)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapGetFreeRegionServer(heap, genNumber);
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapGetFreeRegionWorkstation(heap, genNumber);
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapReturnFreeRegion(void* heap, void* region)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        RhpGCHeapReturnFreeRegionServer(heap, region);
+        return;
+    }
+#endif // FEATURE_SVR_GC
+    RhpGCHeapReturnFreeRegionWorkstation(heap, region);
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapDecommitRegionEnd(void* heap, void* region)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        RhpGCHeapDecommitRegionEndServer(heap, region);
+        return;
+    }
+#endif // FEATURE_SVR_GC
+    RhpGCHeapDecommitRegionEndWorkstation(heap, region);
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapFinishRegion(void* heap, void* region, int32_t genNumber)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        RhpGCHeapFinishRegionServer(heap, region, genNumber);
+        return;
+    }
+#endif // FEATURE_SVR_GC
+    RhpGCHeapFinishRegionWorkstation(heap, region, genNumber);
 }
 
 extern "C" void F_CALL_CONV RhpGCHeapPlanFatalError()

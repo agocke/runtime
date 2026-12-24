@@ -569,6 +569,9 @@
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.Sweep.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.Sweep.cs</Link>
     </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.ThreadRegions.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.ThreadRegions.cs</Link>
+    </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\__Finalizer.cs">
       <Link>Runtime.Base\src\System\Runtime\__Finalizer.cs</Link>
     </Compile>

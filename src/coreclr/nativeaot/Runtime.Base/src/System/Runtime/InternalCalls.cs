@@ -223,6 +223,26 @@ namespace System.Runtime
         internal static extern unsafe void RhpGCHeapPlanSetRegionGeneration(
             byte* heap, RuntimeExports.HeapSegmentPrefix* region, int planGeneration);
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapGetFreeRegion")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe RuntimeExports.HeapSegmentPrefix* RhpGCHeapGetFreeRegion(
+            byte* heap, int generation);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapReturnFreeRegion")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapReturnFreeRegion(
+            byte* heap, RuntimeExports.HeapSegmentPrefix* region);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapDecommitRegionEnd")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapDecommitRegionEnd(
+            byte* heap, RuntimeExports.HeapSegmentPrefix* region);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapFinishRegion")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapFinishRegion(
+            byte* heap, RuntimeExports.HeapSegmentPrefix* region, int generation);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanFatalError")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern void RhpGCHeapPlanFatalError();

@@ -6079,6 +6079,10 @@ public:
     PER_HEAP_METHOD void init_plan_older_view (struct plan_older_view* view, generation* older_gen);
     PER_HEAP_METHOD bool plan_enter_region (heap_segment* region, BOOL& use_mark_list, uint8_t**& mark_list_next, uint8_t**& mark_list_end);
     PER_HEAP_METHOD heap_segment* plan_get_new_region (int gen_number);
+    PER_HEAP_METHOD heap_segment* plan_get_free_region (int gen_number);
+    PER_HEAP_METHOD void plan_return_free_region (heap_segment* region);
+    PER_HEAP_METHOD void plan_decommit_region_end (heap_segment* region);
+    PER_HEAP_METHOD void plan_finish_region (heap_segment* region, int gen_num);
     PER_HEAP_METHOD void plan_set_region_generation (heap_segment* region, int plan_gen_num);
     PER_HEAP_METHOD void plan_record_condemned_plug (generation* older_gen, size_t size);
     PER_HEAP_METHOD void plan_grow_mark_stack();
