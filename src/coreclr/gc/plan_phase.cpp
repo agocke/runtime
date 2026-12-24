@@ -202,6 +202,18 @@ struct plan_enter_view
 
 static_assert(offsetof(plan_enter_view, heap_count) == sizeof(thread_gap_view) + sizeof(void*) * 19);
 
+struct plan_start_view
+{
+    thread_gap_view* generations;
+    uint8_t* lowest_marked;
+    uint8_t* highest_marked;
+    size_t offset_generation_free_list_allocated;
+    size_t offset_generation_end_seg_allocated;
+    size_t offset_generation_sweep_allocated;
+};
+
+static_assert(sizeof(plan_start_view) == sizeof(void*) * 6);
+
 struct plan_plugs_view
 {
     void* heap;
@@ -211,6 +223,7 @@ struct plan_plugs_view
     generation* older_generation;
     plan_older_view* older;
     plan_enter_view* enter;
+    plan_start_view* start;
     mark** mark_stack_array;
     size_t* mark_stack_length;
     size_t* mark_stack_top;
@@ -285,8 +298,8 @@ struct plan_plugs_view
     int32_t decide_promote_gen1_pins;
 };
 
-static_assert(offsetof(plan_plugs_view, condemned_generation) == sizeof(void*) * 70);
-static_assert(offsetof(plan_plugs_view, decide_promote_gen1_pins) == sizeof(void*) * 70 + sizeof(int32_t) * 8);
+static_assert(offsetof(plan_plugs_view, condemned_generation) == sizeof(void*) * 71);
+static_assert(offsetof(plan_plugs_view, decide_promote_gen1_pins) == sizeof(void*) * 71 + sizeof(int32_t) * 8);
 
 extern "C" void F_CALL_CONV RhpGCHeapPlanPlugs(plan_plugs_view* view);
 
@@ -4643,6 +4656,21 @@ void gc_heap::init_plan_enter_view (plan_enter_view* view)
     view->swept_in_plan_flag = RI_SIP;
 }
 
+void gc_heap::init_plan_start_view (plan_start_view* view)
+{
+    for (int i = 0; i <= max_generation; i++)
+    {
+        init_thread_gap_view (&view->generations[i], generation_of (i));
+    }
+#ifndef MULTIPLE_HEAPS
+    view->lowest_marked = slow;
+    view->highest_marked = shigh;
+#endif //!MULTIPLE_HEAPS
+    view->offset_generation_free_list_allocated = offsetof(generation, free_list_allocated);
+    view->offset_generation_end_seg_allocated = offsetof(generation, end_seg_allocated);
+    view->offset_generation_sweep_allocated = offsetof(generation, sweep_allocated);
+}
+
 heap_segment* gc_heap::plan_get_new_region (int gen_number)
 {
     return get_new_region (gen_number);
@@ -4727,7 +4755,7 @@ void gc_heap::plan_phase (int condemned_gen_number)
 
     sweep_ro_segments();
 
-#ifndef MULTIPLE_HEAPS
+#if !defined(MULTIPLE_HEAPS) && !defined(RELOCATE_COMPACT_IN_CSHARP)
     int condemned_gen_index = get_stop_generation_index (condemned_gen_number);
     for (; condemned_gen_index <= condemned_gen_number; condemned_gen_index++)
     {
@@ -4849,7 +4877,7 @@ void gc_heap::plan_phase (int condemned_gen_number)
             } while (seg);
         }
     }
-#endif //MULTIPLE_HEAPS
+#endif // !MULTIPLE_HEAPS && !RELOCATE_COMPACT_IN_CSHARP
 
     heap_segment*  seg1 = heap_segment_rw (generation_start_segment (condemned_gen1));
 
@@ -4860,6 +4888,7 @@ void gc_heap::plan_phase (int condemned_gen_number)
     uint8_t*  x = first_condemned_address;
 
 #ifdef USE_REGIONS
+#ifndef RELOCATE_COMPACT_IN_CSHARP
     memset (regions_per_gen, 0, sizeof (regions_per_gen));
     memset (planned_regions_per_gen, 0, sizeof (planned_regions_per_gen));
     memset (sip_maxgen_regions_per_gen, 0, sizeof (sip_maxgen_regions_per_gen));
@@ -4867,7 +4896,6 @@ void gc_heap::plan_phase (int condemned_gen_number)
     int pinned_survived_region = 0;
     uint8_t** mark_list_index = nullptr;
     uint8_t** mark_list_next = nullptr;
-#ifndef RELOCATE_COMPACT_IN_CSHARP
     if (use_mark_list)
         mark_list_next = get_region_mark_list (use_mark_list, x, end, &mark_list_index);
 #endif // !RELOCATE_COMPACT_IN_CSHARP
@@ -4938,15 +4966,18 @@ void gc_heap::plan_phase (int condemned_gen_number)
         }
 #endif //USE_REGIONS
 
+#ifdef USE_REGIONS
+        assert (generation_allocation_pointer (older_gen) == 0);
+        assert (generation_allocation_limit (older_gen) == 0);
+#endif //USE_REGIONS
+
+#ifndef RELOCATE_COMPACT_IN_CSHARP
         heap_segment* start_seg = heap_segment_rw (generation_start_segment (older_gen));
 
         _ASSERTE(start_seg != NULL);
 
 #ifdef USE_REGIONS
         heap_segment* skip_seg = 0;
-
-        assert (generation_allocation_pointer (older_gen) == 0);
-        assert (generation_allocation_limit (older_gen) == 0);
 #else //USE_REGIONS
         heap_segment* skip_seg = ephemeral_heap_segment;
         if (start_seg != ephemeral_heap_segment)
@@ -4967,8 +4998,10 @@ void gc_heap::plan_phase (int condemned_gen_number)
                 start_seg = heap_segment_next_rw (start_seg);
             }
         }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
     }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
     //reset all of the segment's plan_allocated
     {
         int condemned_gen_index1 = get_stop_generation_index (condemned_gen_number);
@@ -5047,6 +5080,7 @@ void gc_heap::plan_phase (int condemned_gen_number)
 
         condemned_gn--;
     }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
     BOOL allocate_first_generation_start = FALSE;
 
@@ -5121,6 +5155,11 @@ void gc_heap::plan_phase (int condemned_gen_number)
     plan_enter_view enter_view{};
     init_plan_enter_view (&enter_view);
     plugs_view.enter = &enter_view;
+    thread_gap_view generation_views[max_generation + 1] = {};
+    plan_start_view start_view{};
+    start_view.generations = generation_views;
+    init_plan_start_view (&start_view);
+    plugs_view.start = &start_view;
     plugs_view.use_mark_list = use_mark_list;
 #ifdef FEATURE_EVENT_TRACE
     plugs_view.record_free_list_info = record_fl_info_p;

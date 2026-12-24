@@ -563,6 +563,9 @@
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.PlanRegions.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.PlanRegions.cs</Link>
     </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.PlanStart.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.PlanStart.cs</Link>
+    </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.Regions.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.Regions.cs</Link>
     </Compile>

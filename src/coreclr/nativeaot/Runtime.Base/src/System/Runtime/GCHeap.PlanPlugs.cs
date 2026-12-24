@@ -25,6 +25,7 @@ namespace System.Runtime
             internal byte* OlderGeneration;
             internal PlanOlderView* Older;
             internal PlanEnterView* Enter;
+            internal PlanStartView* Start;
             internal byte** MarkStackArray;
             internal nuint* MarkStackLength;
             internal nuint* MarkStackTop;
@@ -142,6 +143,8 @@ namespace System.Runtime
         [RuntimeExport("RhpGCHeapPlanPlugs")]
         internal static unsafe void RhpGCHeapPlanPlugs(PlanPlugsView* view)
         {
+            StartPlan(view);
+
             PlanPlugsState localState = default;
             PlanPlugsState* state = &localState;
             state->UseMarkList = view->UseMarkList;

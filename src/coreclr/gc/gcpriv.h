@@ -6079,6 +6079,7 @@ public:
     PER_HEAP_METHOD void init_plan_plugs_view (plan_plugs_view* view, generation* consing_gen, generation* older_gen);
     PER_HEAP_METHOD void init_plan_older_view (struct plan_older_view* view, generation* older_gen);
     PER_HEAP_METHOD void init_plan_enter_view (struct plan_enter_view* view);
+    PER_HEAP_METHOD void init_plan_start_view (struct plan_start_view* view);
     PER_HEAP_METHOD heap_segment* plan_get_new_region (int gen_number);
     PER_HEAP_METHOD heap_segment* plan_get_free_region (int gen_number);
     PER_HEAP_METHOD void plan_return_free_region (heap_segment* region);
