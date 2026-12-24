@@ -113,6 +113,25 @@ namespace System.Runtime
                 }
             }
 
+            // The region to allocate in may have been swept after it was chosen. Nothing is allocated in it then.
+            HeapSegmentPrefix* allocationRegion = *AllocationRegion(view);
+            if (allocationRegion is not null && IsSweptInPlan(view, allocationRegion))
+            {
+                Debug.Assert(*pointer == allocationRegion->Mem);
+                allocationRegion = NextRegionToPlan(view, allocationRegion);
+                if (allocationRegion is not null)
+                {
+                    InitializeAllocationContext(view, allocationRegion);
+                }
+                else
+                {
+                    Debug.Assert(*view->MarkStackBottom == *view->MarkStackTop);
+                    *AllocationRegion(view) = null;
+                    *pointer = null;
+                    *ConsingField(view, view->OffsetGenerationAllocationLimit) = null;
+                }
+            }
+
             bool promoteGen1Pins = view->DecidePromoteGen1Pins != 0 && ShouldPromoteGen1Pins(view);
             *view->OldestPinnedCompactBeforeAdvance =
                 *PlanGenerationField(view, view->MaxGeneration, view->OffsetGenerationPinnedCompactSize);
@@ -151,7 +170,6 @@ namespace System.Runtime
                 return;
             }
 
-            currentRegion = SkipSweptInPlanRegions(view, currentRegion);
             if (currentRegion is not null)
             {
                 DecideOnDemotion(view, currentRegion, &emptyRegions, promoteGen1Pins, hasLargePin);
@@ -310,12 +328,21 @@ namespace System.Runtime
             }
         }
 
-        // Continues with the next younger generation at the end of a generation.
-        private static unsafe HeapSegmentPrefix* NextRegionToPlan(PlanPlugsView* view, HeapSegmentPrefix* region)
+        private static unsafe HeapSegmentPrefix* NextRegionToPlan(PlanPlugsView* view, HeapSegmentPrefix* region) =>
+            FirstRegionToPlan(view, region->Next, RegionGeneration(view, region));
+
+        // Finds the first region from this one on that isn't swept. Continues with the next younger generation at
+        // the end of a generation.
+        private static unsafe HeapSegmentPrefix* FirstRegionToPlan(
+            PlanPlugsView* view, HeapSegmentPrefix* region, int generation)
         {
-            HeapSegmentPrefix* nextRegion = SkipSweptInPlanRegions(view, region->Next);
-            int generation = RegionGeneration(view, region);
-            return nextRegion is null && generation > 0 ? PlanGenerationStart(view, generation - 1) : nextRegion;
+            region = SkipSweptInPlanRegions(view, region);
+            while (region is null && generation > 0)
+            {
+                region = SkipSweptInPlanRegions(view, PlanGenerationStart(view, --generation));
+            }
+
+            return region;
         }
 
         private static unsafe HeapSegmentPrefix* SkipSweptInPlanRegions(PlanPlugsView* view, HeapSegmentPrefix* region)

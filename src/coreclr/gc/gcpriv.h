@@ -2081,6 +2081,7 @@ private:
                                                       bool promote_gen1_pins_p,
                                                       bool large_pins_p);
     PER_HEAP_METHOD void skip_pins_in_alloc_region (generation* consing_gen, int plan_gen_num);
+    PER_HEAP_METHOD heap_segment* first_non_sip_region (heap_segment* region, int gen_num);
     PER_HEAP_METHOD void process_last_np_surv_region (generation* consing_gen,
                                       int current_plan_gen_num,
                                       int next_plan_gen_num);

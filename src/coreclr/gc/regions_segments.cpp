@@ -1069,6 +1069,13 @@ heap_segment* gc_heap::get_region_at_index (size_t index)
 void gc_heap::check_seg_gen_num (heap_segment* seg)
 {
 #ifdef _DEBUG
+    // The plan phase leaves the generation it allocated in without an alloc region if there's no region left to plan.
+    // thread_final_regions sets it again.
+    if (!seg)
+    {
+        return;
+    }
+
     uint8_t* mem = heap_segment_mem (seg);
 
     if ((mem < g_gc_lowest_address) || (mem >= g_gc_highest_address))

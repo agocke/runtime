@@ -3807,6 +3807,20 @@ void gc_heap::decide_on_demotion_pin_surv (heap_segment* region, int* no_pinned_
     set_region_plan_gen_num (region, new_gen_num);
 }
 
+// Finds the first region that is not SIP, starting with the given one and continuing with the regions of the next
+// younger generations. Returns 0 if there is none.
+heap_segment* gc_heap::first_non_sip_region (heap_segment* region, int gen_num)
+{
+    region = heap_segment_non_sip (region);
+    while (!region && (gen_num > 0))
+    {
+        gen_num--;
+        region = heap_segment_non_sip (heap_segment_rw (generation_start_segment (generation_of (gen_num))));
+    }
+
+    return region;
+}
+
 // If the next plan gen number is different, since different generations cannot share the same
 // region, we need to get a new alloc region and skip all remaining pins in the alloc region if
 // any.
@@ -3845,42 +3859,32 @@ void gc_heap::process_last_np_surv_region (generation* consing_gen,
         // skip all the pins in this region since we cannot use it to plan the next gen.
         skip_pins_in_alloc_region (consing_gen, current_plan_gen_num);
 
-        heap_segment* next_region = heap_segment_next_non_sip (alloc_region);
+        heap_segment* next_region = first_non_sip_region (heap_segment_next (alloc_region), heap_segment_gen_num (alloc_region));
 
         if (!next_region)
         {
-            int gen_num = heap_segment_gen_num (alloc_region);
-            if (gen_num > 0)
+            if (settings.promotion)
             {
-                next_region = generation_start_segment (generation_of (gen_num - 1));
-                dprintf (REGIONS_LOG, ("h%d consing switching to next gen%d seg %p",
-                    heap_number, heap_segment_gen_num (next_region), heap_segment_mem (next_region)));
-            }
-            else
-            {
-                if (settings.promotion)
+                assert (next_plan_gen_num == 0);
+                next_region = get_new_region (0);
+                if (next_region)
                 {
-                    assert (next_plan_gen_num == 0);
-                    next_region = get_new_region (0);
-                    if (next_region)
-                    {
-                        dprintf (REGIONS_LOG, ("h%d getting a new region for gen0 plan start seg to %p",
-                            heap_number, heap_segment_mem (next_region)));
+                    dprintf (REGIONS_LOG, ("h%d getting a new region for gen0 plan start seg to %p",
+                        heap_number, heap_segment_mem (next_region)));
 
-                        regions_per_gen[0]++;
-                        new_gen0_regions_in_plns++;
-                    }
-                    else
-                    {
-                        dprintf (REGIONS_LOG, ("h%d couldn't get a region to plan gen0, special sweep on",
-                            heap_number));
-                        special_sweep_p = true;
-                    }
+                    regions_per_gen[0]++;
+                    new_gen0_regions_in_plns++;
                 }
                 else
                 {
-                    assert (!"ran out of regions for non promotion case??");
+                    dprintf (REGIONS_LOG, ("h%d couldn't get a region to plan gen0, special sweep on",
+                        heap_number));
+                    special_sweep_p = true;
                 }
+            }
+            else
+            {
+                assert (!"ran out of regions for non promotion case??");
             }
         }
         else
@@ -3933,12 +3937,7 @@ void gc_heap::process_remaining_regions (int current_plan_gen_num, generation* c
         if (generation_allocation_pointer (consing_gen) > heap_segment_mem (alloc_region))
         {
             skip_pins_in_alloc_region (consing_gen, current_plan_gen_num);
-            heap_segment* next_region = heap_segment_next_non_sip (alloc_region);
-
-            if ((next_region == 0) && (heap_segment_gen_num (alloc_region) > 0))
-            {
-                next_region = generation_start_segment (generation_of (heap_segment_gen_num (alloc_region) - 1));
-            }
+            heap_segment* next_region = first_non_sip_region (heap_segment_next (alloc_region), heap_segment_gen_num (alloc_region));
 
             if (next_region)
             {
@@ -3961,6 +3960,26 @@ void gc_heap::process_remaining_regions (int current_plan_gen_num, generation* c
                 generation_allocation_pointer (consing_gen) = 0;
                 generation_allocation_limit (consing_gen) = 0;
             }
+        }
+    }
+
+    // The alloc region could have become SIP after we switched to it. Nothing is allocated in it in that case, so
+    // move on to a region that we can plan - the alloc pointer needs to be in the alloc region below.
+    heap_segment* sip_alloc_region = generation_allocation_segment (consing_gen);
+    if (sip_alloc_region && heap_segment_swept_in_plan (sip_alloc_region))
+    {
+        assert (generation_allocation_pointer (consing_gen) == heap_segment_mem (sip_alloc_region));
+        heap_segment* non_sip_region = first_non_sip_region (heap_segment_next (sip_alloc_region), heap_segment_gen_num (sip_alloc_region));
+        if (non_sip_region)
+        {
+            init_alloc_info (consing_gen, non_sip_region);
+        }
+        else
+        {
+            assert (pinned_plug_que_empty_p());
+            generation_allocation_segment (consing_gen) = 0;
+            generation_allocation_pointer (consing_gen) = 0;
+            generation_allocation_limit (consing_gen) = 0;
         }
     }
 
@@ -4090,14 +4109,7 @@ void gc_heap::process_remaining_regions (int current_plan_gen_num, generation* c
             heap_segment_plan_allocated (nseg) = generation_allocation_pointer (consing_gen);
             decide_on_demotion_pin_surv (nseg, &to_be_empty_regions, actual_promote_gen1_pins_p, large_pins_p);
 
-            heap_segment* next_seg = heap_segment_next_non_sip (nseg);
-
-            if ((next_seg == 0) && (heap_segment_gen_num (nseg) > 0))
-            {
-                next_seg = generation_start_segment (generation_of (heap_segment_gen_num (nseg) - 1));
-                dprintf (3, ("h%d PRR: switching to next gen%d start %zx",
-                    heap_number, heap_segment_gen_num (next_seg), (size_t)next_seg));
-            }
+            heap_segment* next_seg = first_non_sip_region (heap_segment_next (nseg), heap_segment_gen_num (nseg));
 
             assert (next_seg != 0);
             nseg = next_seg;
@@ -4139,23 +4151,17 @@ void gc_heap::process_remaining_regions (int current_plan_gen_num, generation* c
     dprintf (REGIONS_LOG, ("after going through the rest of regions - regions in g2: %d, g1: %d, g0: %d, to be empty %d now",
         planned_regions_per_gen[2], planned_regions_per_gen[1], planned_regions_per_gen[0], to_be_empty_regions));
 
-    // We may not have gone through the while loop above so we could get an alloc region that's SIP (which normally would be
-    // filtered out by get_next_alloc_seg in allocate_in_condemned_generations. But we are not allocating in condemned anymore
-    // so make sure we skip if it's SIP.
-    current_region = heap_segment_non_sip (current_region);
     dprintf (REGIONS_LOG, ("now current region is %p", (current_region ? heap_segment_mem (current_region) : 0)));
 
     if (current_region)
     {
         decide_on_demotion_pin_surv (current_region, &to_be_empty_regions, actual_promote_gen1_pins_p, large_pins_p);
 
-        if (!heap_segment_swept_in_plan (current_region))
-        {
-            heap_segment_plan_allocated (current_region) = generation_allocation_pointer (consing_gen);
-            dprintf (REGIONS_LOG, ("h%d setting alloc seg %p plan alloc to %p",
-                heap_number, heap_segment_mem (current_region),
-                heap_segment_plan_allocated (current_region)));
-        }
+        assert (!heap_segment_swept_in_plan (current_region));
+        heap_segment_plan_allocated (current_region) = generation_allocation_pointer (consing_gen);
+        dprintf (REGIONS_LOG, ("h%d setting alloc seg %p plan alloc to %p",
+            heap_number, heap_segment_mem (current_region),
+            heap_segment_plan_allocated (current_region)));
 
         dprintf (REGIONS_LOG, ("before going through the rest of empty regions - regions in g2: %d, g1: %d, g0: %d, to be empty %d now",
             planned_regions_per_gen[2], planned_regions_per_gen[1], planned_regions_per_gen[0], to_be_empty_regions));
