@@ -278,6 +278,33 @@ extern "C" size_t F_CALL_CONV RhpGCHeapBackgroundProcessOverflow(
     int32_t align_const,
     int32_t concurrent_p);
 
+struct background_revisit_view
+{
+    background_mark_view* mark;
+    exclusive_sync_view* alloc_lock;
+    short** brick_table;
+    uint8_t** lowest_address;
+    uint8_t** written_addresses;
+    size_t max_written_addresses;
+    heap_segment* ephemeral_region;
+    uint8_t** alloc_allocated;
+    size_t write_watch_unit_size;
+    size_t page_size;
+    size_t dirtied_pages;
+    size_t marked_objects;
+    int32_t align_const;
+    int32_t concurrent_p;
+    int32_t reset_only_p;
+    int32_t uoh_p;
+};
+
+static_assert(offsetof(background_revisit_view, align_const) == sizeof(void*) * 12);
+static_assert(sizeof(background_revisit_view) == sizeof(void*) * 12 + sizeof(int32_t) * 4);
+
+extern "C" void F_CALL_CONV RhpGCHeapBackgroundRevisitWrittenPages(
+    background_revisit_view* view,
+    heap_segment* first_region);
+
 void gc_heap::init_background_mark_view (background_mark_view* view)
 {
 #ifdef MULTIPLE_HEAPS
@@ -1354,17 +1381,59 @@ extern "C" void F_CALL_CONV RhpGCHeapAllowForegroundGCServer (void* heap)
 {
     static_cast<gc_heap*>(heap)->background_allow_fgc();
 }
+
+extern "C" size_t F_CALL_CONV RhpGCHeapBackgroundGetWrittenPagesServer (void* heap, uint8_t* address, size_t size, int32_t concurrent_p)
+{
+    return static_cast<gc_heap*>(heap)->background_get_written_pages (address, size, concurrent_p);
+}
 #else //MULTIPLE_HEAPS
 extern "C" void F_CALL_CONV RhpGCHeapAllowForegroundGCWorkstation (void* heap)
 {
     UNREFERENCED_PARAMETER(heap);
     gc_heap::background_allow_fgc();
 }
+
+extern "C" size_t F_CALL_CONV RhpGCHeapBackgroundGetWrittenPagesWorkstation (void* heap, uint8_t* address, size_t size, int32_t concurrent_p)
+{
+    UNREFERENCED_PARAMETER(heap);
+    return gc_heap::background_get_written_pages (address, size, concurrent_p);
+}
 #endif //MULTIPLE_HEAPS
 
 void gc_heap::background_allow_fgc()
 {
     allow_fgc();
+}
+
+// Fills background_written_addresses and returns the number of pages.
+size_t gc_heap::background_get_written_pages (uint8_t* address, size_t size, BOOL concurrent_p)
+{
+    uintptr_t bcount = array_size;
+    bool is_runtime_suspended = !concurrent_p;
+
+#ifdef FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
+    // When the runtime is not suspended, it's possible for the table to be resized concurrently with the scan
+    // for dirty pages below. Prevent that by synchronizing with grow_brick_card_tables(). When the runtime is
+    // suspended, it's ok to scan for dirty pages concurrently from multiple background GC threads for disjoint
+    // memory regions.
+    if (!is_runtime_suspended)
+    {
+        enter_spin_lock(&gc_lock);
+    }
+#endif // FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
+
+    get_write_watch_for_gc_heap (!!concurrent_p, address, size,
+                                 (void**)background_written_addresses,
+                                 &bcount, is_runtime_suspended);
+
+#ifdef FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
+    if (!is_runtime_suspended)
+    {
+        leave_spin_lock(&gc_lock);
+    }
+#endif // FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
+
+    return (size_t)bcount;
 }
 #endif // RELOCATE_COMPACT_IN_CSHARP
 
@@ -2413,6 +2482,7 @@ void gc_heap::background_mark_phase ()
     dprintf(2,("---- (GC%zu)End of background mark phase ----", VolatileLoad(&settings.gc_index)));
 }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 inline uint8_t* gc_heap::high_page (heap_segment* seg, BOOL concurrent_p)
 {
 #ifdef USE_REGIONS
@@ -2597,6 +2667,7 @@ end_limit:
         allow_fgc();
     }
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 // When reset_only_p is TRUE, we should only reset pages that are in range
 // because we need to consider the segments or part of segments that were
@@ -2615,6 +2686,25 @@ void gc_heap::revisit_written_pages (BOOL concurrent_p, BOOL reset_only_p)
     bool is_runtime_suspended = !concurrent_p;
     BOOL small_object_segments = TRUE;
     int start_gen_idx = get_start_generation_index();
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    background_mark_view mark_view{};
+    init_background_mark_view (&mark_view);
+    exclusive_sync_view alloc_lock_view;
+    bgc_alloc_lock->get_view (&alloc_lock_view);
+    background_revisit_view view{};
+    view.mark = &mark_view;
+    view.alloc_lock = &alloc_lock_view;
+    view.brick_table = &brick_table;
+    view.lowest_address = &lowest_address;
+    view.written_addresses = background_written_addresses;
+    view.max_written_addresses = array_size;
+    view.ephemeral_region = ephemeral_heap_segment;
+    view.alloc_allocated = &alloc_allocated;
+    view.write_watch_unit_size = WRITE_WATCH_UNIT_SIZE;
+    view.page_size = OS_PAGE_SIZE;
+    view.concurrent_p = concurrent_p;
+    view.reset_only_p = reset_only_p;
+#endif // RELOCATE_COMPACT_IN_CSHARP
 #ifdef USE_REGIONS
     if (concurrent_p && !reset_only_p)
     {
@@ -2625,6 +2715,15 @@ void gc_heap::revisit_written_pages (BOOL concurrent_p, BOOL reset_only_p)
 
     for (int i = start_gen_idx; i < total_generation_count; i++)
     {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+        view.align_const = get_alignment_constant (small_object_segments);
+        view.uoh_p = !small_object_segments;
+        view.dirtied_pages = total_dirtied_pages;
+        view.marked_objects = total_marked_objects;
+        RhpGCHeapBackgroundRevisitWrittenPages (&view, generation_start_segment (generation_of (i)));
+        total_dirtied_pages = view.dirtied_pages;
+        total_marked_objects = view.marked_objects;
+#else // RELOCATE_COMPACT_IN_CSHARP
         heap_segment* seg = heap_segment_rw (generation_start_segment (generation_of (i)));
         _ASSERTE(seg != NULL);
 
@@ -2757,6 +2856,7 @@ void gc_heap::revisit_written_pages (BOOL concurrent_p, BOOL reset_only_p)
 
             seg = heap_segment_next_rw (seg);
         }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
         if (i == soh_gen2)
         {

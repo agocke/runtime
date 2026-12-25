@@ -91,6 +91,7 @@ extern "C" void F_CALL_CONV RhpGCHeapPlanRecordCondemnedPlugWorkstation(void* he
 extern "C" void F_CALL_CONV RhpGCHeapPlanFirePinnedPlugWorkstation(uint8_t* plug_start, uint8_t* plug_end, size_t gap_size);
 extern "C" void F_CALL_CONV RhpGCHeapPlanGrowMarkStackWorkstation(void* heap);
 extern "C" void F_CALL_CONV RhpGCHeapAllowForegroundGCWorkstation(void* heap);
+extern "C" size_t F_CALL_CONV RhpGCHeapBackgroundGetWrittenPagesWorkstation(void* heap, uint8_t* address, size_t size, int32_t concurrent_p);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowSegmentWorkstation(void* heap, void* segment, uint8_t* high_address);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowLohPinnedQueueWorkstation(void* heap);
 extern "C" void* F_CALL_CONV RhpGCHeapSohAdvanceRegionWorkstation(
@@ -176,6 +177,7 @@ extern "C" void F_CALL_CONV RhpGCHeapPlanRecordCondemnedPlugServer(void* heap, v
 extern "C" void F_CALL_CONV RhpGCHeapPlanFirePinnedPlugServer(uint8_t* plug_start, uint8_t* plug_end, size_t gap_size);
 extern "C" void F_CALL_CONV RhpGCHeapPlanGrowMarkStackServer(void* heap);
 extern "C" void F_CALL_CONV RhpGCHeapAllowForegroundGCServer(void* heap);
+extern "C" size_t F_CALL_CONV RhpGCHeapBackgroundGetWrittenPagesServer(void* heap, uint8_t* address, size_t size, int32_t concurrent_p);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowSegmentServer(void* heap, void* segment, uint8_t* high_address);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowLohPinnedQueueServer(void* heap);
 extern "C" void* F_CALL_CONV RhpGCHeapSohAdvanceRegionServer(
@@ -1366,6 +1368,17 @@ extern "C" void F_CALL_CONV RhpGCHeapAllowForegroundGC(void* heap)
     }
 #endif // FEATURE_SVR_GC
     RhpGCHeapAllowForegroundGCWorkstation(heap);
+}
+
+extern "C" size_t F_CALL_CONV RhpGCHeapBackgroundGetWrittenPages(void* heap, uint8_t* address, size_t size, int32_t concurrent_p)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapBackgroundGetWrittenPagesServer(heap, address, size, concurrent_p);
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapBackgroundGetWrittenPagesWorkstation(heap, address, size, concurrent_p);
 }
 
 extern "C" void F_CALL_CONV RhpGCHeapPlanGrowMarkStack(void* heap)

@@ -387,10 +387,13 @@ namespace System.Runtime
             return ((*view->MarkArray)[bit / 32] & (1u << (int)(bit % 32))) != 0;
         }
 
+        private static unsafe bool IsFreeObject(BackgroundMarkView* view, byte* objectAddress) =>
+            (nuint)GetMethodTable(objectAddress) == view->FreeObjectMethodTable;
+
         // The length of a free object uses the whole word, unlike the one of an array.
         private static unsafe nuint GetUohObjectSize(BackgroundMarkView* view, byte* objectAddress)
         {
-            return (nuint)GetMethodTable(objectAddress) == view->FreeObjectMethodTable
+            return IsFreeObject(view, objectAddress)
                 ? view->UnusedArrayBaseSize + *(nuint*)(objectAddress + sizeof(nuint))
                 : GetObjectSize(objectAddress);
         }

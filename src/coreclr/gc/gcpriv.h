@@ -6084,6 +6084,7 @@ public:
 #ifdef BACKGROUND_GC
     PER_HEAP_METHOD void init_background_mark_view (struct background_mark_view* view);
     PER_HEAP_METHOD void background_allow_fgc();
+    PER_HEAP_METHOD size_t background_get_written_pages (uint8_t* address, size_t size, BOOL concurrent_p);
 #endif //BACKGROUND_GC
     PER_HEAP_METHOD heap_segment* plan_get_new_region (int gen_number);
     PER_HEAP_METHOD heap_segment* plan_get_free_region (int gen_number);

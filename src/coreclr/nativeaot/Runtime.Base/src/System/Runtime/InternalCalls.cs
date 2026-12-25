@@ -256,6 +256,11 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapAllowForegroundGC(byte* heap);
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapBackgroundGetWrittenPages")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe nuint RhpGCHeapBackgroundGetWrittenPages(
+            byte* heap, byte* address, nuint size, int concurrent);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanGrowMarkStack")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapPlanGrowMarkStack(byte* heap);

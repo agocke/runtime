@@ -512,6 +512,9 @@
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.BackgroundMark.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.BackgroundMark.cs</Link>
     </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.BackgroundRevisit.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.BackgroundRevisit.cs</Link>
+    </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.CardWalk.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.CardWalk.cs</Link>
     </Compile>
