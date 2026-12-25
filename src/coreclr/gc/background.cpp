@@ -231,6 +231,88 @@ void gc_heap::concurrent_print_time_delta (const char* msg)
 
 #ifdef BACKGROUND_GC
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+struct background_mark_view
+{
+    void* heap;
+    uint32_t** mark_array;
+    uint8_t*** mark_stack_array;
+    size_t* mark_stack_array_length;
+    uint8_t*** mark_stack_tos;
+    uint8_t*** mark_list;
+    size_t* mark_list_index;
+    size_t* promoted_bytes;
+    size_t* overflow_count;
+    BOOL* overflow_p;
+    int32_t* suspension_pending;
+    uint8_t* saved_lowest_address;
+    uint8_t* saved_highest_address;
+    uint8_t* lowest_address;
+    uint8_t* highest_address;
+    void* first_heap;
+    seg_mapping* seg_mapping_table;
+    size_t seg_mapping_entry_size;
+    size_t offset_region_heap;
+    size_t offset_heap_saved_lowest_address;
+    size_t offset_heap_saved_highest_address;
+    size_t free_object_method_table;
+    size_t unused_array_base_size;
+    int32_t segment_shift;
+    int32_t partial_ref_count;
+    int32_t partial_size_threshold;
+    int32_t multiple_heaps;
+};
+
+static_assert(offsetof(background_mark_view, segment_shift) == sizeof(void*) * 23);
+static_assert(sizeof(background_mark_view) == sizeof(void*) * 23 + sizeof(int32_t) * 4);
+static_assert(sizeof(BOOL) == sizeof(int32_t));
+static_assert(heap_segment_flags_overflow == 1024);
+
+extern "C" void F_CALL_CONV RhpGCHeapBackgroundMarkSimple(background_mark_view* view, uint8_t* o);
+extern "C" void F_CALL_CONV RhpGCHeapBackgroundDrainMarkList(background_mark_view* view);
+// alloc_lock is null unless this is for a UOH generation while the mutators are running.
+extern "C" size_t F_CALL_CONV RhpGCHeapBackgroundProcessOverflow(
+    background_mark_view* view,
+    heap_segment* first_region,
+    exclusive_sync_view* alloc_lock,
+    int32_t align_const,
+    int32_t concurrent_p);
+
+void gc_heap::init_background_mark_view (background_mark_view* view)
+{
+#ifdef MULTIPLE_HEAPS
+    view->heap = this;
+    view->first_heap = g_heaps[0];
+    view->offset_region_heap = offsetof(heap_segment, heap);
+    view->offset_heap_saved_lowest_address = offsetof(gc_heap, background_saved_lowest_address);
+    view->offset_heap_saved_highest_address = offsetof(gc_heap, background_saved_highest_address);
+    view->multiple_heaps = 1;
+#endif //MULTIPLE_HEAPS
+    view->mark_array = &mark_array;
+    view->mark_stack_array = &background_mark_stack_array;
+    view->mark_stack_array_length = &background_mark_stack_array_length;
+    view->mark_stack_tos = &background_mark_stack_tos;
+    view->mark_list = &c_mark_list;
+    view->mark_list_index = &c_mark_list_index;
+    view->promoted_bytes = &bpromoted_bytes (heap_number);
+    view->overflow_count = &bgc_overflow_count;
+    view->overflow_p = &background_overflow_p;
+    view->suspension_pending = (int32_t*)&g_fSuspensionPending;
+    view->saved_lowest_address = background_saved_lowest_address;
+    view->saved_highest_address = background_saved_highest_address;
+    view->lowest_address = g_gc_lowest_address;
+    view->highest_address = g_gc_highest_address;
+    view->seg_mapping_table = seg_mapping_table;
+    view->seg_mapping_entry_size = sizeof (seg_mapping);
+    view->free_object_method_table = (size_t)g_gc_pFreeObjectMethodTable;
+    view->unused_array_base_size = free_object_base_size;
+    view->segment_shift = (int32_t)min_segment_size_shr;
+    view->partial_ref_count = num_partial_refs;
+    view->partial_size_threshold = partial_size_th;
+}
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 #ifdef USE_REGIONS
 void gc_heap::set_background_overflow_p (uint8_t* oo)
 {
@@ -450,6 +532,7 @@ next_level:
 
 
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 //this version is different than the foreground GC because
 //it can't keep pointers to the inside of an object
@@ -463,6 +546,11 @@ gc_heap::background_mark_simple (uint8_t* o THREAD_NUMBER_DCL)
 #else  //MULTIPLE_HEAPS
     const int thread = 0;
 #endif //MULTIPLE_HEAPS
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    background_mark_view view{};
+    init_background_mark_view (&view);
+    RhpGCHeapBackgroundMarkSimple (&view, o);
+#else // RELOCATE_COMPACT_IN_CSHARP
     {
         dprintf (3, ("bmarking %p", o));
 
@@ -479,6 +567,7 @@ gc_heap::background_mark_simple (uint8_t* o THREAD_NUMBER_DCL)
         }
         allow_fgc();
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 inline
@@ -682,6 +771,7 @@ void gc_heap::check_bgc_mark_stack_length()
     grow_bgc_mark_stack (new_size);
 }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 uint8_t* gc_heap::background_seg_end (heap_segment* seg, BOOL concurrent_p)
 {
 #ifndef USE_REGIONS
@@ -740,6 +830,7 @@ uint8_t* gc_heap::background_first_overflow (uint8_t* min_add,
     return o;
 #endif //USE_REGIONS
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 void gc_heap::background_process_mark_overflow_internal (uint8_t* min_add, uint8_t* max_add,
                                                          BOOL concurrent_p)
@@ -762,6 +853,11 @@ void gc_heap::background_process_mark_overflow_internal (uint8_t* min_add, uint8
 #endif //USE_REGIONS
 
     exclusive_sync* loh_alloc_lock = 0;
+
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    background_mark_view view{};
+    init_background_mark_view (&view);
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 #ifndef USE_REGIONS
     dprintf (2,("Processing Mark overflow [%zx %zx]", (size_t)min_add, (size_t)max_add));
@@ -787,6 +883,16 @@ void gc_heap::background_process_mark_overflow_internal (uint8_t* min_add, uint8
         {
             int align_const = get_alignment_constant (small_object_segments);
             generation* gen = hp->generation_of (i);
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+            exclusive_sync_view alloc_lock_view;
+            loh_alloc_lock->get_view (&alloc_lock_view);
+            total_marked_objects = RhpGCHeapBackgroundProcessOverflow (
+                &view,
+                generation_start_segment (gen),
+                ((concurrent_p && !small_object_segments) ? &alloc_lock_view : nullptr),
+                align_const,
+                concurrent_p);
+#else // RELOCATE_COMPACT_IN_CSHARP
             heap_segment* seg = heap_segment_in_range (generation_start_segment (gen));
             _ASSERTE(seg != NULL);
 
@@ -871,6 +977,7 @@ void gc_heap::background_process_mark_overflow_internal (uint8_t* min_add, uint8
 #endif //!USE_REGIONS
                 seg = heap_segment_next_in_range (seg);
             }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
             if (concurrent_p)
             {
@@ -1035,6 +1142,11 @@ void gc_heap::background_drain_mark_list (int thread)
     {
         concurrent_print_time_delta ("SML");
     }
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    background_mark_view view{};
+    init_background_mark_view (&view);
+    RhpGCHeapBackgroundDrainMarkList (&view);
+#else // RELOCATE_COMPACT_IN_CSHARP
     while (c_mark_list_index != 0)
     {
         size_t current_index = c_mark_list_index - 1;
@@ -1042,6 +1154,7 @@ void gc_heap::background_drain_mark_list (int thread)
         background_mark_object (o THREAD_NUMBER_ARG);
         c_mark_list_index--;
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
     if (saved_c_mark_list_index)
     {
         concurrent_print_time_delta ("EML");
@@ -1234,6 +1347,26 @@ void gc_heap::allow_fgc()
         }
     }
 }
+
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+#ifdef MULTIPLE_HEAPS
+extern "C" void F_CALL_CONV RhpGCHeapAllowForegroundGCServer (void* heap)
+{
+    static_cast<gc_heap*>(heap)->background_allow_fgc();
+}
+#else //MULTIPLE_HEAPS
+extern "C" void F_CALL_CONV RhpGCHeapAllowForegroundGCWorkstation (void* heap)
+{
+    UNREFERENCED_PARAMETER(heap);
+    gc_heap::background_allow_fgc();
+}
+#endif //MULTIPLE_HEAPS
+
+void gc_heap::background_allow_fgc()
+{
+    allow_fgc();
+}
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 BOOL gc_heap::is_bgc_in_progress()
 {

@@ -2030,6 +2030,42 @@ namespace System.Runtime
             Volatile.Write(ref *(nint*)&view->AllocObjects[cookie], 0);
         }
 
+        // exclusive_sync::bgc_mark_set. Waits until nobody is allocating the object, and keeps it from being allocated
+        // until BgcMarkDone.
+        private static unsafe void BgcMarkSet(ExclusiveSyncView* view, byte* obj)
+        {
+            while (true)
+            {
+                if (Interlocked.CompareExchange(ref *view->NeedsChecking, 1, 0) != 0)
+                {
+                    SpinAndSwitch(view, SpinUntilNotChecking, null);
+                    continue;
+                }
+
+                int index = 0;
+                while (index < view->PendingAllocCount && Volatile.Read(ref *(nint*)&view->AllocObjects[index]) != (nint)obj)
+                {
+                    index++;
+                }
+
+                if (index == view->PendingAllocCount)
+                {
+                    Volatile.Write(ref *(nint*)view->RwpObject, (nint)obj);
+                    Volatile.Write(ref *view->NeedsChecking, 0);
+                    return;
+                }
+
+                Volatile.Write(ref *view->NeedsChecking, 0);
+                SpinAndSwitch(view, SpinUntilAllocObjectChanges + index, obj);
+            }
+        }
+
+        // exclusive_sync::bgc_mark_done
+        private static unsafe void BgcMarkDone(ExclusiveSyncView* view)
+        {
+            Volatile.Write(ref *(nint*)view->RwpObject, 0);
+        }
+
         private static unsafe byte* ReadRwpObject(ExclusiveSyncView* view)
         {
             return (byte*)Volatile.Read(ref *(nint*)view->RwpObject);
@@ -2051,6 +2087,8 @@ namespace System.Runtime
         private const int SpinUntilRwpObjectChanges = 0;
         private const int SpinUntilFreeAllocIndex = 1;
         private const int SpinUntilNotChecking = 2;
+        // The index of the object is added to this.
+        private const int SpinUntilAllocObjectChanges = 3;
 
         private static unsafe bool SpinConditionMet(ExclusiveSyncView* view, int condition, byte* obj)
         {
@@ -2058,7 +2096,8 @@ namespace System.Runtime
             {
                 SpinUntilRwpObjectChanges => ReadRwpObject(view) != obj,
                 SpinUntilFreeAllocIndex => FindFreeAllocIndex(view) != -1,
-                _ => Volatile.Read(ref *view->NeedsChecking) == 0,
+                SpinUntilNotChecking => Volatile.Read(ref *view->NeedsChecking) == 0,
+                _ => Volatile.Read(ref *(nint*)&view->AllocObjects[condition - SpinUntilAllocObjectChanges]) != (nint)obj,
             };
         }
 

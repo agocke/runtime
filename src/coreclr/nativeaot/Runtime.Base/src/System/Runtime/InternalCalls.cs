@@ -252,6 +252,10 @@ namespace System.Runtime
         internal static extern unsafe void RhpGCHeapPlanFirePinnedPlug(
             byte* plugStart, byte* plugEnd, nuint gapSize);
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapAllowForegroundGC")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapAllowForegroundGC(byte* heap);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanGrowMarkStack")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapPlanGrowMarkStack(byte* heap);
