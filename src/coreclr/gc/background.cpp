@@ -3569,6 +3569,109 @@ void gc_heap::background_delay_delete_uoh_segments()
     }
 }
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+struct background_sweep_view
+{
+    background_mark_view* mark;
+    thread_gap_view* free_lists;
+    short** brick_table;
+    uint8_t** lowest_address;
+    heap_segment** current_sweep_seg;
+    uint8_t** current_sweep_pos;
+    uint8_t** next_sweep_obj;
+    size_t* survived_size;
+    size_t offset_region_background_allocated;
+    int32_t gen_number;
+    int32_t max_gen_number;
+    int32_t loh_gen_number;
+    int32_t align_const;
+    int32_t rebuild_free_list_p;
+    int32_t max_num_objs;
+    int32_t current_num_objs;
+};
+
+static_assert(offsetof(background_sweep_view, gen_number) == sizeof(void*) * 9);
+static_assert(offsetof(background_sweep_view, current_num_objs) == sizeof(void*) * 9 + sizeof(int32_t) * 6);
+
+// What became of a region that was swept, has to match GCHeap.BackgroundSweep.cs.
+enum background_region_action
+{
+    background_region_unchanged = 0,
+    background_region_trimmed = 1,
+    background_region_empty = 2
+};
+
+extern "C" void F_CALL_CONV RhpGCHeapBackgroundSweepEphemeral(
+    background_sweep_view* view,
+    heap_segment* first_region);
+
+extern "C" void F_CALL_CONV RhpGCHeapBackgroundSweepGeneration(
+    background_sweep_view* view,
+    heap_segment* start_region);
+
+// The caller sets mark and free_lists.
+void gc_heap::init_background_sweep_view (background_sweep_view* view, generation* gen)
+{
+    view->brick_table = &brick_table;
+    view->lowest_address = &lowest_address;
+    view->current_sweep_seg = &current_sweep_seg;
+    view->current_sweep_pos = &current_sweep_pos;
+    view->next_sweep_obj = &next_sweep_obj;
+    view->survived_size = &dd_survived_size (dynamic_data_of (max_generation));
+    view->offset_region_background_allocated = offsetof(heap_segment, background_allocated);
+    view->gen_number = gen->gen_num;
+    view->max_gen_number = max_generation;
+    view->loh_gen_number = loh_generation;
+    view->align_const = get_alignment_constant (gen->gen_num <= max_generation);
+}
+
+// The rest of process_background_segment_end, and the deletion of the region if it's empty.
+void gc_heap::background_end_region (int gen_number,
+                                     heap_segment* region,
+                                     heap_segment* prev_region,
+                                     heap_segment* next_region,
+                                     int action)
+{
+    if (action != background_region_unchanged)
+    {
+        // by default, if allocated == background_allocated, it can't
+        // be the ephemeral segment.
+        if (region == ephemeral_heap_segment)
+        {
+            FATAL_GC_ERROR();
+        }
+
+        if (action == background_region_trimmed)
+        {
+            set_mem_verify (heap_segment_allocated (region) - plug_skew, heap_segment_used (region), 0xbb);
+            decommit_heap_segment_pages (region, 0);
+        }
+    }
+
+    dprintf (3, ("verifying seg %p's mark array was completely cleared", region));
+    bgc_verify_mark_array_cleared (region);
+
+    if (action == background_region_empty)
+    {
+        generation_delete_heap_segment (generation_of (gen_number), region, prev_region, next_region);
+    }
+}
+
+#ifdef MULTIPLE_HEAPS
+extern "C" void F_CALL_CONV RhpGCHeapBackgroundEndRegionServer (void* heap, int32_t gen_number, void* region, void* prev_region, void* next_region, int32_t action)
+{
+    static_cast<gc_heap*>(heap)->background_end_region (gen_number, static_cast<heap_segment*>(region),
+        static_cast<heap_segment*>(prev_region), static_cast<heap_segment*>(next_region), action);
+}
+#else //MULTIPLE_HEAPS
+extern "C" void F_CALL_CONV RhpGCHeapBackgroundEndRegionWorkstation (void* heap, int32_t gen_number, void* region, void* prev_region, void* next_region, int32_t action)
+{
+    UNREFERENCED_PARAMETER(heap);
+    gc_heap::background_end_region (gen_number, static_cast<heap_segment*>(region),
+        static_cast<heap_segment*>(prev_region), static_cast<heap_segment*>(next_region), action);
+}
+#endif //MULTIPLE_HEAPS
+#else // RELOCATE_COMPACT_IN_CSHARP
 uint8_t* gc_heap::background_next_end (heap_segment* seg, BOOL uoh_objects_p)
 {
     return
@@ -3669,6 +3772,7 @@ void gc_heap::process_background_segment_end (heap_segment* seg,
     dprintf (3, ("verifying seg %p's mark array was completely cleared", seg));
     bgc_verify_mark_array_cleared (seg);
 }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 BOOL gc_heap::fgc_should_consider_object (uint8_t* o,
                                           heap_segment* seg,
@@ -3790,7 +3894,12 @@ void gc_heap::background_ephemeral_sweep()
 {
     dprintf (3, ("bgc ephemeral sweep"));
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    background_mark_view mark_view{};
+    init_background_mark_view (&mark_view);
+#else
     int align_const = get_alignment_constant (TRUE);
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 #ifndef USE_REGIONS
     saved_sweep_ephemeral_seg = ephemeral_heap_segment;
@@ -3816,6 +3925,22 @@ void gc_heap::background_ephemeral_sweep()
     for (int i = (max_generation - 1); i >= 0; i--)
     {
         generation* current_gen = generation_of (i);
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+        thread_gap_view free_lists_view{};
+        init_thread_gap_view (&free_lists_view, current_gen);
+        if (i == 0)
+        {
+            youngest_free_list.init_thread_gap_view (&free_lists_view);
+            free_lists_view.free_list_space = &youngest_free_list_space;
+            free_lists_view.free_obj_space = &youngest_free_obj_space;
+        }
+
+        background_sweep_view view{};
+        init_background_sweep_view (&view, current_gen);
+        view.mark = &mark_view;
+        view.free_lists = &free_lists_view;
+        RhpGCHeapBackgroundSweepEphemeral (&view, generation_start_segment (current_gen));
+#else // RELOCATE_COMPACT_IN_CSHARP
 #ifdef USE_REGIONS
         heap_segment* ephemeral_region = heap_segment_rw (generation_start_segment (current_gen));
         while (ephemeral_region)
@@ -3930,6 +4055,7 @@ void gc_heap::background_ephemeral_sweep()
             ephemeral_region = heap_segment_next (ephemeral_region);
 #endif //USE_REGIONS
         }
+#endif // RELOCATE_COMPACT_IN_CSHARP
         dd_fragmentation (dynamic_data_of (i)) =
             generation_free_list_space (current_gen) + generation_free_obj_space (current_gen);
     }
@@ -4081,18 +4207,25 @@ void gc_heap::background_sweep()
 
     disable_preemptive (true);
 
-    dynamic_data* dd     = dynamic_data_of (max_generation);
     const int num_objs   = 256;
     int current_num_objs = 0;
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    background_mark_view mark_view{};
+    init_background_mark_view (&mark_view);
+#else
+    dynamic_data* dd     = dynamic_data_of (max_generation);
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
     for (int i = max_generation; i < total_generation_count; i++)
     {
         generation* gen = generation_of (i);
         heap_segment* gen_start_seg = heap_segment_rw (generation_start_segment(gen));
+        heap_segment* start_seg;
+#ifndef RELOCATE_COMPACT_IN_CSHARP
         heap_segment* next_seg = 0;
         heap_segment* prev_seg;
-        heap_segment* start_seg;
         int align_const = get_alignment_constant (i == max_generation);
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 #ifndef DOUBLY_LINKED_FL
         if (i == max_generation)
@@ -4111,7 +4244,9 @@ void gc_heap::background_sweep()
         {
             // If we use doubly linked FL we don't need to go backwards as we are maintaining the free list.
             start_seg = gen_start_seg;
+#ifndef RELOCATE_COMPACT_IN_CSHARP
             prev_seg = NULL;
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
             if (i > max_generation)
             {
@@ -4138,6 +4273,19 @@ void gc_heap::background_sweep()
         }
 
         _ASSERTE(start_seg != NULL);
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+        thread_gap_view free_lists_view{};
+        init_thread_gap_view (&free_lists_view, gen);
+        background_sweep_view view{};
+        init_background_sweep_view (&view, gen);
+        view.mark = &mark_view;
+        view.free_lists = &free_lists_view;
+        view.rebuild_free_list_p = rebuild_maxgen_fl_p;
+        view.max_num_objs = num_objs;
+        view.current_num_objs = current_num_objs;
+        RhpGCHeapBackgroundSweepGeneration (&view, start_seg);
+        current_num_objs = view.current_num_objs;
+#else // RELOCATE_COMPACT_IN_CSHARP
         heap_segment* seg = start_seg;
         dprintf (2, ("bgs: sweeping gen %d seg %p->%p(%p)", gen->gen_num,
             heap_segment_mem (seg),
@@ -4364,6 +4512,7 @@ void gc_heap::background_sweep()
                 (delete_p ? 1 : 0)));
             seg = next_seg;
         }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
         generation_allocation_segment (gen) = heap_segment_rw (generation_start_segment (gen));
         _ASSERTE(generation_allocation_segment(gen) != NULL);

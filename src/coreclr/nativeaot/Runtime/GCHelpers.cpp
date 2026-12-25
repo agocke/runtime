@@ -91,6 +91,7 @@ extern "C" void F_CALL_CONV RhpGCHeapPlanRecordCondemnedPlugWorkstation(void* he
 extern "C" void F_CALL_CONV RhpGCHeapPlanFirePinnedPlugWorkstation(uint8_t* plug_start, uint8_t* plug_end, size_t gap_size);
 extern "C" void F_CALL_CONV RhpGCHeapPlanGrowMarkStackWorkstation(void* heap);
 extern "C" void F_CALL_CONV RhpGCHeapAllowForegroundGCWorkstation(void* heap);
+extern "C" void F_CALL_CONV RhpGCHeapBackgroundEndRegionWorkstation(void* heap, int32_t gen_number, void* region, void* prev_region, void* next_region, int32_t action);
 extern "C" size_t F_CALL_CONV RhpGCHeapBackgroundGetWrittenPagesWorkstation(void* heap, uint8_t* address, size_t size, int32_t concurrent_p);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowSegmentWorkstation(void* heap, void* segment, uint8_t* high_address);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowLohPinnedQueueWorkstation(void* heap);
@@ -177,6 +178,7 @@ extern "C" void F_CALL_CONV RhpGCHeapPlanRecordCondemnedPlugServer(void* heap, v
 extern "C" void F_CALL_CONV RhpGCHeapPlanFirePinnedPlugServer(uint8_t* plug_start, uint8_t* plug_end, size_t gap_size);
 extern "C" void F_CALL_CONV RhpGCHeapPlanGrowMarkStackServer(void* heap);
 extern "C" void F_CALL_CONV RhpGCHeapAllowForegroundGCServer(void* heap);
+extern "C" void F_CALL_CONV RhpGCHeapBackgroundEndRegionServer(void* heap, int32_t gen_number, void* region, void* prev_region, void* next_region, int32_t action);
 extern "C" size_t F_CALL_CONV RhpGCHeapBackgroundGetWrittenPagesServer(void* heap, uint8_t* address, size_t size, int32_t concurrent_p);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowSegmentServer(void* heap, void* segment, uint8_t* high_address);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowLohPinnedQueueServer(void* heap);
@@ -1379,6 +1381,18 @@ extern "C" size_t F_CALL_CONV RhpGCHeapBackgroundGetWrittenPages(void* heap, uin
     }
 #endif // FEATURE_SVR_GC
     return RhpGCHeapBackgroundGetWrittenPagesWorkstation(heap, address, size, concurrent_p);
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapBackgroundEndRegion(void* heap, int32_t gen_number, void* region, void* prev_region, void* next_region, int32_t action)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        RhpGCHeapBackgroundEndRegionServer(heap, gen_number, region, prev_region, next_region, action);
+        return;
+    }
+#endif // FEATURE_SVR_GC
+    RhpGCHeapBackgroundEndRegionWorkstation(heap, gen_number, region, prev_region, next_region, action);
 }
 
 extern "C" void F_CALL_CONV RhpGCHeapPlanGrowMarkStack(void* heap)

@@ -6085,6 +6085,8 @@ public:
     PER_HEAP_METHOD void init_background_mark_view (struct background_mark_view* view);
     PER_HEAP_METHOD void background_allow_fgc();
     PER_HEAP_METHOD size_t background_get_written_pages (uint8_t* address, size_t size, BOOL concurrent_p);
+    PER_HEAP_METHOD void init_background_sweep_view (struct background_sweep_view* view, generation* gen);
+    PER_HEAP_METHOD void background_end_region (int gen_number, heap_segment* region, heap_segment* prev_region, heap_segment* next_region, int action);
 #endif //BACKGROUND_GC
     PER_HEAP_METHOD heap_segment* plan_get_new_region (int gen_number);
     PER_HEAP_METHOD heap_segment* plan_get_free_region (int gen_number);

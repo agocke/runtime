@@ -261,6 +261,16 @@ namespace System.Runtime
         internal static extern unsafe nuint RhpGCHeapBackgroundGetWrittenPages(
             byte* heap, byte* address, nuint size, int concurrent);
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapBackgroundEndRegion")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapBackgroundEndRegion(
+            byte* heap,
+            int generation,
+            RuntimeExports.HeapSegmentPrefix* region,
+            RuntimeExports.HeapSegmentPrefix* previousRegion,
+            RuntimeExports.HeapSegmentPrefix* nextRegion,
+            int action);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanGrowMarkStack")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapPlanGrowMarkStack(byte* heap);
