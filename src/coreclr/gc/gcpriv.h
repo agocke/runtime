@@ -2132,6 +2132,12 @@ private:
     PER_HEAP_ISOLATED_METHOD void verify_region_to_generation_map();
 
     PER_HEAP_ISOLATED_METHOD void compute_gc_and_ephemeral_range (int condemned_gen_number, bool end_of_gc_p);
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    PER_HEAP_METHOD void init_generation_accounting_view (struct generation_accounting_view* view);
+#ifdef MULTIPLE_HEAPS
+    PER_HEAP_METHOD void equalize_desired_allocation (int gen, bool end_of_bgc_p);
+#endif //MULTIPLE_HEAPS
+#endif //RELOCATE_COMPACT_IN_CSHARP
 
     PER_HEAP_ISOLATED_METHOD void distribute_free_regions();
     PER_HEAP_ISOLATED_METHOD void move_all_aged_regions(size_t total_num_free_regions[count_distributed_free_region_kinds], region_free_list aged_regions[count_free_region_kinds], bool joined_last_gc_before_oom);

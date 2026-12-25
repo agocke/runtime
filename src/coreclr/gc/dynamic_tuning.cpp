@@ -641,6 +641,7 @@ void gc_heap::decide_on_decommit_strategy(bool joined_last_gc_before_oom)
 
 #endif
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 size_t gc_heap::exponential_smoothing (int gen, size_t collection_count, size_t desired_per_heap)
 {
     // to avoid spikes in mem usage due to short terms fluctuations in survivorship,
@@ -667,6 +668,7 @@ size_t gc_heap::exponential_smoothing (int gen, size_t collection_count, size_t 
 
     return new_smoothed_desired_per_heap;
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 #ifdef DYNAMIC_HEAP_COUNT
 size_t gc_heap::get_total_soh_stable_size()

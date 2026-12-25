@@ -3416,6 +3416,9 @@ void gc_heap::bgc_thread_function()
 #ifdef MULTIPLE_HEAPS
             for (int gen = max_generation; gen < total_generation_count; gen++)
             {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+                equalize_desired_allocation (gen, true);
+#else // RELOCATE_COMPACT_IN_CSHARP
                 size_t desired_per_heap = 0;
                 size_t total_desired = 0;
                 gc_heap* hp = 0;
@@ -3449,6 +3452,7 @@ void gc_heap::bgc_thread_function()
                     dd_gc_new_allocation (dd) = desired_per_heap;
                     dd_new_allocation (dd) = desired_per_heap;
                 }
+#endif // RELOCATE_COMPACT_IN_CSHARP
             }
 
             fire_pevents();

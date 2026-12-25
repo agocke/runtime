@@ -63,6 +63,9 @@
     <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.DynamicTuning.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.DynamicTuning.cs</Link>
     </Compile>
+    <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.EndOfGC.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.EndOfGC.cs</Link>
+    </Compile>
     <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.Gc.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.Gc.cs</Link>
     </Compile>

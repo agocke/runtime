@@ -58,8 +58,142 @@ wait_full_gc_status gc_heap::full_gc_wait (GCEvent *event, int time_out_ms)
     }
 }
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+struct generation_accounting_view
+{
+    dynamic_data* dynamic_data_table;
+    gc_generation_data* records;
+    uint8_t* generations;
+    size_t generation_size;
+    size_t offset_start_segment;
+    size_t offset_free_list_space;
+    size_t offset_free_obj_space;
+    size_t offset_allocation_size;
+    size_t offset_pinned_allocation_compact_size;
+    size_t offset_pinned_allocation_sweep_size;
+};
+
+struct desired_allocation_view
+{
+    uint8_t** heaps;
+    size_t offset_dynamic_data;
+    size_t offset_last_alloc;
+    size_t* smoothed_desired_total;
+    size_t collection_count;
+    size_t alignment_constant;
+    size_t cache_size;
+    size_t already_consumed_per_heap;
+    int32_t n_heaps;
+    int32_t adjust_for_consumed_p;
+};
+
+struct ephemeral_range_view
+{
+    uint8_t** heaps;
+    uint8_t* generations;
+    size_t offset_generations;
+    size_t generation_size;
+    size_t offset_start_segment;
+    size_t region_header_size;
+    uint8_t* lowest_address;
+    uint8_t* highest_address;
+    uint8_t* ephemeral_low;
+    uint8_t* ephemeral_high;
+    uint8_t* gc_low;
+    uint8_t* gc_high;
+    int32_t n_heaps;
+    int32_t max_gen_number;
+};
+
+// These have to match GCHeap.EndOfGC.cs.
+static_assert(offsetof(dynamic_data, desired_allocation) == sizeof(size_t) * 3);
+static_assert(offsetof(dynamic_data, current_size) == sizeof(size_t) * 10);
+static_assert(offsetof(dynamic_data, fragmentation) == sizeof(size_t) * 14);
+static_assert(offsetof(dynamic_data, time_clock) == sizeof(size_t) * 16);
+static_assert(offsetof(dynamic_data, gc_elapsed_time) == sizeof(size_t) * 18);
+static_assert(offsetof(dynamic_data, min_size) == sizeof(size_t) * 19);
+static_assert(sizeof(dynamic_data) == sizeof(size_t) * 21);
+static_assert(offsetof(gc_generation_data, size_after) == sizeof(size_t) * 3);
+static_assert(offsetof(gc_generation_data, in) == sizeof(size_t) * 6);
+static_assert(sizeof(gc_generation_data) == sizeof(size_t) * 10);
+
+extern "C" void F_CALL_CONV RhpGCHeapUpdateCollectionCounts(
+    dynamic_data* dynamic_data_table, int32_t condemned_gen_number, int32_t max_gen_number, int32_t gen_count, uint64_t now);
+extern "C" void F_CALL_CONV RhpGCHeapUpdateElapsedTimes(
+    dynamic_data* dynamic_data_table, int32_t condemned_gen_number, uint64_t end_time);
+extern "C" void F_CALL_CONV RhpGCHeapAddPinnedAllocationSizes(
+    generation_accounting_view* view, int32_t last_gen_number, int32_t compaction_p);
+extern "C" void F_CALL_CONV RhpGCHeapRecordGenerationSizes(
+    generation_accounting_view* view, int32_t first_gen_number, int32_t end_gen_number);
+extern "C" void F_CALL_CONV RhpGCHeapUpdateOlderGenerations(
+    generation_accounting_view* view, int32_t condemned_gen_number, int32_t max_gen_number, int32_t promotion_p, int32_t background_sweeping_p);
+extern "C" size_t F_CALL_CONV RhpGCHeapComputeDesiredPerHeap(desired_allocation_view* view);
+extern "C" void F_CALL_CONV RhpGCHeapDistributeDesiredAllocation(desired_allocation_view* view, size_t desired_per_heap);
+extern "C" void F_CALL_CONV RhpGCHeapComputeEphemeralRange(
+    ephemeral_range_view* view, int32_t condemned_gen_number, int32_t end_of_gc_p);
+
+void gc_heap::init_generation_accounting_view (generation_accounting_view* view)
+{
+    view->dynamic_data_table = dynamic_data_table;
+    view->records = get_gc_data_per_heap()->gen_data;
+    view->generations = reinterpret_cast<uint8_t*>(generation_table);
+    view->generation_size = sizeof (generation);
+    view->offset_start_segment = offsetof(generation, start_segment);
+    view->offset_free_list_space = offsetof(generation, free_list_space);
+    view->offset_free_obj_space = offsetof(generation, free_obj_space);
+    view->offset_allocation_size = offsetof(generation, allocation_size);
+    view->offset_pinned_allocation_compact_size = offsetof(generation, pinned_allocation_compact_size);
+    view->offset_pinned_allocation_sweep_size = offsetof(generation, pinned_allocation_sweep_size);
+}
+
+#ifdef MULTIPLE_HEAPS
+// Gives all heaps the same desired allocation for a generation.
+void gc_heap::equalize_desired_allocation (int gen, bool end_of_bgc_p)
+{
+    desired_allocation_view view{};
+    view.heaps = reinterpret_cast<uint8_t**>(g_heaps);
+    view.offset_dynamic_data = offsetof(gc_heap, dynamic_data_table) + sizeof (dynamic_data) * gen;
+    view.alignment_constant = get_alignment_constant (!end_of_bgc_p && (gen <= max_generation));
+    view.n_heaps = n_heaps;
+    // for gen 1 and gen 2, there may have been some incoming size
+    // already accounted for
+    view.adjust_for_consumed_p = !end_of_bgc_p;
+    if ((gen == 0) || (gen >= uoh_start_generation))
+    {
+        view.smoothed_desired_total = &smoothed_desired_total[gen];
+        view.collection_count = dd_collection_count (dynamic_data_of ((gen == 0) ? 0 : max_generation));
+    }
+
+    if (gen == 0)
+    {
+        view.offset_last_alloc = offsetof(gc_heap, fgn_last_alloc);
+        if (!heap_hard_limit
+#ifdef DYNAMIC_HEAP_COUNT
+            && (dynamic_adaptation_mode != dynamic_adaptation_to_application_sizes)
+#endif //DYNAMIC_HEAP_COUNT
+            )
+        {
+            view.cache_size = GCToOSInterface::GetCacheSizePerLogicalCpu(TRUE);
+        }
+    }
+
+    size_t desired_per_heap = RhpGCHeapComputeDesiredPerHeap (&view);
+    if (gen == 0)
+    {
+        desired_per_heap = joined_youngest_desired (desired_per_heap);
+        gc_data_global.final_youngest_desired = desired_per_heap;
+    }
+
+    RhpGCHeapDistributeDesiredAllocation (&view, desired_per_heap);
+}
+#endif //MULTIPLE_HEAPS
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 void gc_heap::update_end_gc_time_per_heap()
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    RhpGCHeapUpdateElapsedTimes (dynamic_data_table, settings.condemned_generation, end_gc_time);
+#else // RELOCATE_COMPACT_IN_CSHARP
     for (int gen_number = 0; gen_number <= settings.condemned_generation; gen_number++)
     {
         dynamic_data* dd = dynamic_data_of (gen_number);
@@ -77,6 +211,7 @@ void gc_heap::update_end_gc_time_per_heap()
             dprintf (3, ("updated NGC%d %zd elapsed time to %" PRIu64 " - %" PRIu64 " = %zu", gen_number, dd_gc_clock (dd), end_gc_time, dd_time_clock (dd), dd_gc_elapsed_time (dd)));
         }
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 void gc_heap::update_end_ngc_time()
@@ -178,6 +313,11 @@ void gc_heap::gc1()
     }
 
     //adjust the allocation size from the pinned quantities.
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    generation_accounting_view accounting_view{};
+    init_generation_accounting_view (&accounting_view);
+    RhpGCHeapAddPinnedAllocationSizes (&accounting_view, min ((int)max_generation,n+1), settings.compaction);
+#else // RELOCATE_COMPACT_IN_CSHARP
     for (int gen_number = 0; gen_number <= min ((int)max_generation,n+1); gen_number++)
     {
         generation* gn = generation_of (gen_number);
@@ -192,6 +332,7 @@ void gc_heap::gc1()
         generation_pinned_allocation_sweep_size (gn) = 0;
         generation_pinned_allocation_compact_size (gn) = 0;
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 #ifdef BACKGROUND_GC
     if (settings.concurrent)
@@ -240,6 +381,9 @@ void gc_heap::gc1()
 
         free_list_info (max_generation, "after computing new dynamic data");
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+        RhpGCHeapRecordGenerationSizes (&accounting_view, 0, max_generation);
+#else // RELOCATE_COMPACT_IN_CSHARP
         gc_history_per_heap* current_gc_data_per_heap = get_gc_data_per_heap();
 
         for (int gen_number = 0; gen_number < max_generation; gen_number++)
@@ -250,6 +394,7 @@ void gc_heap::gc1()
             current_gc_data_per_heap->gen_data[gen_number].free_list_space_after = generation_free_list_space (generation_of (gen_number));
             current_gc_data_per_heap->gen_data[gen_number].free_obj_space_after = generation_free_obj_space (generation_of (gen_number));
         }
+#endif // RELOCATE_COMPACT_IN_CSHARP
     }
     else
 #endif //BACKGROUND_GC
@@ -262,12 +407,16 @@ void gc_heap::gc1()
 
         if (n != max_generation)
         {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+            RhpGCHeapRecordGenerationSizes (&accounting_view, (n + 1), total_generation_count);
+#else // RELOCATE_COMPACT_IN_CSHARP
             for (int gen_number = (n + 1); gen_number < total_generation_count; gen_number++)
             {
                 get_gc_data_per_heap()->gen_data[gen_number].size_after = generation_size (gen_number);
                 get_gc_data_per_heap()->gen_data[gen_number].free_list_space_after = generation_free_list_space (generation_of (gen_number));
                 get_gc_data_per_heap()->gen_data[gen_number].free_obj_space_after = generation_free_obj_space (generation_of (gen_number));
             }
+#endif // RELOCATE_COMPACT_IN_CSHARP
         }
 
         get_gc_data_per_heap()->maxgen_size_info.running_free_list_efficiency = (uint32_t)(generation_allocator_efficiency_percent (generation_of (max_generation)));
@@ -277,6 +426,14 @@ void gc_heap::gc1()
 
     if (n < max_generation)
     {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+#ifdef BACKGROUND_GC
+        bool background_sweeping_p = (current_c_gc_state == c_gc_state_planning);
+#else //BACKGROUND_GC
+        bool background_sweeping_p = false;
+#endif //BACKGROUND_GC
+        RhpGCHeapUpdateOlderGenerations (&accounting_view, n, max_generation, settings.promotion, background_sweeping_p);
+#else // RELOCATE_COMPACT_IN_CSHARP
         int highest_gen_number =
 #ifdef USE_REGIONS
             max_generation;
@@ -306,6 +463,7 @@ void gc_heap::gc1()
                 }
             }
         }
+#endif // RELOCATE_COMPACT_IN_CSHARP
     }
 
 #ifdef BACKGROUND_GC
@@ -515,6 +673,9 @@ void gc_heap::gc1()
 
             for (int gen = 0; gen <= limit; gen++)
             {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+                equalize_desired_allocation (gen, false);
+#else // RELOCATE_COMPACT_IN_CSHARP
                 size_t total_desired = 0;
                 size_t total_already_consumed = 0;
 
@@ -610,6 +771,7 @@ void gc_heap::gc1()
                         hp->fgn_last_alloc = desired_per_heap;
                     }
                 }
+#endif // RELOCATE_COMPACT_IN_CSHARP
             }
 
 #ifdef FEATURE_LOH_COMPACTION
@@ -742,6 +904,9 @@ void gc_heap::gc1()
 //update counters
 void gc_heap::update_collection_counts ()
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    RhpGCHeapUpdateCollectionCounts (dynamic_data_table, settings.condemned_generation, max_generation, total_generation_count, GetHighPrecisionTimeStamp());
+#else // RELOCATE_COMPACT_IN_CSHARP
     dynamic_data* dd0 = dynamic_data_of (0);
     dd_gc_clock (dd0) += 1;
 
@@ -762,6 +927,7 @@ void gc_heap::update_collection_counts ()
         dd_previous_time_clock (dd) = dd_time_clock (dd);
         dd_time_clock (dd) = now;
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 void gc_heap::pm_full_gc_init_or_clear()
@@ -1320,6 +1486,28 @@ done:
 // and deallocation of regions
 void gc_heap::compute_gc_and_ephemeral_range (int condemned_gen_number, bool end_of_gc_p)
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    ephemeral_range_view view{};
+#ifdef MULTIPLE_HEAPS
+    view.heaps = reinterpret_cast<uint8_t**>(g_heaps);
+    view.offset_generations = offsetof(gc_heap, generation_table);
+    view.n_heaps = n_heaps;
+#else //MULTIPLE_HEAPS
+    view.generations = reinterpret_cast<uint8_t*>(generation_table);
+    view.n_heaps = 1;
+#endif //MULTIPLE_HEAPS
+    view.generation_size = sizeof (generation);
+    view.offset_start_segment = offsetof(generation, start_segment);
+    view.region_header_size = sizeof (aligned_plug_and_gap);
+    view.lowest_address = g_gc_lowest_address;
+    view.highest_address = g_gc_highest_address;
+    view.max_gen_number = max_generation;
+    RhpGCHeapComputeEphemeralRange (&view, condemned_gen_number, end_of_gc_p);
+    ephemeral_low = view.ephemeral_low;
+    ephemeral_high = view.ephemeral_high;
+    gc_low = view.gc_low;
+    gc_high = view.gc_high;
+#else // RELOCATE_COMPACT_IN_CSHARP
     ephemeral_low = MAX_PTR;
     ephemeral_high = nullptr;
     gc_low = MAX_PTR;
@@ -1379,6 +1567,7 @@ void gc_heap::compute_gc_and_ephemeral_range (int condemned_gen_number, bool end
             }
         }
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
     dprintf (2, ("ephemeral_low = %p, ephemeral_high = %p, gc_low = %p, gc_high = %p", (uint8_t*)ephemeral_low, (uint8_t*)ephemeral_high, gc_low, gc_high));
 }
 
