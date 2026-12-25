@@ -271,6 +271,15 @@ namespace System.Runtime
             RuntimeExports.HeapSegmentPrefix* nextRegion,
             int action);
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapGetDesiredNewAllocation")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe nuint RhpGCHeapGetDesiredNewAllocation(
+            byte* heap, int generation, nuint survived, int pass);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapTrimYoungestDesired")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapTrimYoungestDesired(byte* heap);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanGrowMarkStack")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapPlanGrowMarkStack(byte* heap);

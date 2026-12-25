@@ -3034,8 +3034,95 @@ size_t gc_heap::joined_youngest_desired (size_t new_allocation)
 
 #endif //HOST_64BIT
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+struct new_dynamic_data_view
+{
+    generation_accounting_view* accounting;
+    gc_heap* heap;
+    size_t* end_uoh_size;
+    size_t offset_free_list_allocated;
+    size_t offset_end_seg_allocated;
+    size_t offset_condemned_allocated;
+    size_t finalization_promoted_bytes;
+    size_t low_latency_alloc;
+    size_t alignment_constant_large;
+    int32_t condemned_gen_number;
+    int32_t max_gen_number;
+    int32_t gen_count;
+    int32_t concurrent_p;
+    int32_t low_latency_p;
+};
+
+static_assert(offsetof(new_dynamic_data_view, condemned_gen_number) == sizeof(size_t) * 9);
+static_assert(offsetof(new_dynamic_data_view, low_latency_p) == sizeof(size_t) * 9 + sizeof(int32_t) * 4);
+
+extern "C" void F_CALL_CONV RhpGCHeapComputeNewDynamicData(new_dynamic_data_view* view, int32_t gen_number);
+
+size_t gc_heap::get_desired_new_allocation (int gen_number, size_t survived, int pass)
+{
+    return desired_new_allocation (dynamic_data_of (gen_number), survived, gen_number, pass);
+}
+
+void gc_heap::trim_youngest_desired_allocation()
+{
+#if defined (HOST_64BIT) && !defined (MULTIPLE_HEAPS)
+    dynamic_data* dd = dynamic_data_of (0);
+    dd_desired_allocation (dd) = joined_youngest_desired (dd_desired_allocation (dd));
+#endif // HOST_64BIT && !MULTIPLE_HEAPS
+    trim_youngest_desired_low_memory();
+}
+
+#ifdef MULTIPLE_HEAPS
+extern "C" size_t F_CALL_CONV RhpGCHeapGetDesiredNewAllocationServer (void* heap, int32_t gen_number, size_t survived, int32_t pass)
+{
+    return static_cast<gc_heap*>(heap)->get_desired_new_allocation (gen_number, survived, pass);
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapTrimYoungestDesiredServer (void* heap)
+{
+    static_cast<gc_heap*>(heap)->trim_youngest_desired_allocation();
+}
+#else //MULTIPLE_HEAPS
+extern "C" size_t F_CALL_CONV RhpGCHeapGetDesiredNewAllocationWorkstation (void* heap, int32_t gen_number, size_t survived, int32_t pass)
+{
+    UNREFERENCED_PARAMETER(heap);
+    return gc_heap::get_desired_new_allocation (gen_number, survived, pass);
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapTrimYoungestDesiredWorkstation (void* heap)
+{
+    UNREFERENCED_PARAMETER(heap);
+    gc_heap::trim_youngest_desired_allocation();
+}
+#endif //MULTIPLE_HEAPS
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 void gc_heap::compute_new_dynamic_data (int gen_number)
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    generation_accounting_view accounting_view{};
+    init_generation_accounting_view (&accounting_view);
+    new_dynamic_data_view view{};
+    view.accounting = &accounting_view;
+#ifdef MULTIPLE_HEAPS
+    view.heap = this;
+#endif //MULTIPLE_HEAPS
+#ifdef BACKGROUND_GC
+    view.end_uoh_size = end_uoh_size;
+#endif //BACKGROUND_GC
+    view.offset_free_list_allocated = offsetof(generation, free_list_allocated);
+    view.offset_end_seg_allocated = offsetof(generation, end_seg_allocated);
+    view.offset_condemned_allocated = offsetof(generation, condemned_allocated);
+    view.finalization_promoted_bytes = finalization_promoted_bytes;
+    view.low_latency_alloc = low_latency_alloc;
+    view.alignment_constant_large = get_alignment_constant (FALSE);
+    view.condemned_gen_number = settings.condemned_generation;
+    view.max_gen_number = max_generation;
+    view.gen_count = total_generation_count;
+    view.concurrent_p = settings.concurrent;
+    view.low_latency_p = (settings.pause_mode == pause_low_latency);
+    RhpGCHeapComputeNewDynamicData (&view, gen_number);
+#else // RELOCATE_COMPACT_IN_CSHARP
     _ASSERTE(gen_number >= 0);
     _ASSERTE(gen_number <= max_generation);
 
@@ -3181,6 +3268,7 @@ void gc_heap::compute_new_dynamic_data (int gen_number)
             dd_promoted_size (dd) = out;
         }
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 void gc_heap::trim_youngest_desired_low_memory()

@@ -448,6 +448,24 @@ struct thread_gap_view
     uint32_t doubly_linked_free_list;
 };
 
+class dynamic_data;
+struct gc_generation_data;
+
+// Has to match GenerationAccountingView in GCHeap.EndOfGC.cs.
+struct generation_accounting_view
+{
+    dynamic_data* dynamic_data_table;
+    gc_generation_data* records;
+    uint8_t* generations;
+    size_t generation_size;
+    size_t offset_start_segment;
+    size_t offset_free_list_space;
+    size_t offset_free_obj_space;
+    size_t offset_allocation_size;
+    size_t offset_pinned_allocation_compact_size;
+    size_t offset_pinned_allocation_sweep_size;
+};
+
 struct compact_region_view;
 struct plan_plugs_view;
 
@@ -2133,7 +2151,7 @@ private:
 
     PER_HEAP_ISOLATED_METHOD void compute_gc_and_ephemeral_range (int condemned_gen_number, bool end_of_gc_p);
 #ifdef RELOCATE_COMPACT_IN_CSHARP
-    PER_HEAP_METHOD void init_generation_accounting_view (struct generation_accounting_view* view);
+    PER_HEAP_METHOD void init_generation_accounting_view (generation_accounting_view* view);
 #ifdef MULTIPLE_HEAPS
     PER_HEAP_METHOD void equalize_desired_allocation (int gen, bool end_of_bgc_p);
 #endif //MULTIPLE_HEAPS
@@ -6094,6 +6112,8 @@ public:
     PER_HEAP_METHOD void init_background_sweep_view (struct background_sweep_view* view, generation* gen);
     PER_HEAP_METHOD void background_end_region (int gen_number, heap_segment* region, heap_segment* prev_region, heap_segment* next_region, int action);
 #endif //BACKGROUND_GC
+    PER_HEAP_METHOD size_t get_desired_new_allocation (int gen_number, size_t survived, int pass);
+    PER_HEAP_METHOD void trim_youngest_desired_allocation();
     PER_HEAP_METHOD heap_segment* plan_get_new_region (int gen_number);
     PER_HEAP_METHOD heap_segment* plan_get_free_region (int gen_number);
     PER_HEAP_METHOD void plan_return_free_region (heap_segment* region);

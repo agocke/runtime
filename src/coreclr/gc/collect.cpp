@@ -59,20 +59,6 @@ wait_full_gc_status gc_heap::full_gc_wait (GCEvent *event, int time_out_ms)
 }
 
 #ifdef RELOCATE_COMPACT_IN_CSHARP
-struct generation_accounting_view
-{
-    dynamic_data* dynamic_data_table;
-    gc_generation_data* records;
-    uint8_t* generations;
-    size_t generation_size;
-    size_t offset_start_segment;
-    size_t offset_free_list_space;
-    size_t offset_free_obj_space;
-    size_t offset_allocation_size;
-    size_t offset_pinned_allocation_compact_size;
-    size_t offset_pinned_allocation_sweep_size;
-};
-
 struct desired_allocation_view
 {
     uint8_t** heaps;
