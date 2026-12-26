@@ -1384,7 +1384,10 @@ void gc_heap::garbage_collect (int n)
 
                 // In theory we could be in a situation where bgc_thread_running is false but bgc_thread is non NULL. We don't
                 // support this scenario so don't do a BGC.
-                if (!(hp->bgc_thread_running && hp->bgc_thread && hp->commit_mark_array_bgc_init()))
+                //
+                // Don't check bgc_thread here. It's set by the BGC thread itself, which might not have gotten to that yet if
+                // we only just created it. That's fine as we'll wait for it when we start the BGC.
+                if (!(hp->bgc_thread_running && hp->commit_mark_array_bgc_init()))
                 {
                     do_concurrent_p = FALSE;
                     break;
@@ -1500,6 +1503,10 @@ void gc_heap::garbage_collect (int n)
             {
                 settings.compaction = TRUE;
                 c_write (settings.concurrent, FALSE);
+
+                // do_pre_gc already switched to a new entry for this BGC, which will now be recorded as a blocking GC instead.
+                // Switch back so we don't report an entry that's never filled in as the last BGC.
+                last_bgc_info_index = !last_bgc_info_index;
             }
 
 #ifdef MULTIPLE_HEAPS
