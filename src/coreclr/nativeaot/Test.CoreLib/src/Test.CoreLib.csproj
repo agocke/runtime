@@ -72,6 +72,12 @@
     <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.BalanceHeaps.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.BalanceHeaps.cs</Link>
     </Compile>
+    <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.RegionAllocator.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.RegionAllocator.cs</Link>
+    </Compile>
+    <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.RegionLists.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.RegionLists.cs</Link>
+    </Compile>
     <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.Gc.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.Gc.cs</Link>
     </Compile>

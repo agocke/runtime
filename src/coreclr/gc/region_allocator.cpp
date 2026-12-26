@@ -5,6 +5,13 @@
 
 #ifdef USE_REGIONS
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+extern "C" uint8_t* F_CALL_CONV RhpGCHeapAllocateRegionUnits(void* allocator, uint32_t units, int32_t direction, uint32_t* at_end);
+extern "C" void F_CALL_CONV RhpGCHeapDeleteRegionUnits(void* allocator, uint8_t* region_start);
+extern "C" void F_CALL_CONV RhpGCHeapMoveHighestFreeRegions(
+    void* allocator, const void* layout, int64_t units, uint32_t small_regions, void* to_lists);
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 #ifdef SERVER_GC
 namespace SVR
 {
@@ -64,6 +71,7 @@ uint8_t* region_allocator::region_address_of (uint32_t* map_index)
     return (global_region_start + ((map_index - region_map_left_start) * region_alignment));
 }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 inline
 uint32_t* region_allocator::region_map_index_of (uint8_t* address)
 {
@@ -89,6 +97,7 @@ void region_allocator::make_free_block (uint32_t* index_start, uint32_t num_unit
     uint32_t* index_end = index_start + (num_units - 1);
     *index_start = *index_end = region_alloc_free_bit | num_units;
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 void region_allocator::print_map (const char* msg)
 {
@@ -142,6 +151,7 @@ void region_allocator::print_map (const char* msg)
 #endif //_DEBUG
 }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 uint8_t* region_allocator::allocate_end (uint32_t num_units, allocate_direction direction)
 {
     uint8_t* alloc = NULL;
@@ -174,6 +184,7 @@ uint8_t* region_allocator::allocate_end (uint32_t num_units, allocate_direction 
 
     return alloc;
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 void region_allocator::enter_spin_lock()
 {
@@ -202,6 +213,35 @@ void region_allocator::leave_spin_lock()
 
 uint8_t* region_allocator::allocate (uint32_t num_units, allocate_direction direction, region_allocator_callback_fn fn)
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    static_assert(offsetof(region_allocator, region_alignment) == sizeof(size_t) * 5);
+    static_assert(offsetof(region_allocator, region_map_left_start) == sizeof(size_t) * 7);
+    static_assert(offsetof(region_allocator, num_left_used_free_units) == sizeof(size_t) * 11);
+    static_assert(offsetof(region_allocator, num_right_used_free_units) == sizeof(size_t) * 11 + sizeof(uint32_t));
+
+    enter_spin_lock();
+
+    print_map ("before alloc");
+
+    uint32_t at_end = 0;
+    uint8_t* alloc;
+    {
+        managed_call_scope call_scope;
+        alloc = RhpGCHeapAllocateRegionUnits (this, num_units, direction, &at_end);
+    }
+
+    if (at_end && (fn != nullptr) && !fn (global_region_left_used))
+    {
+        delete_region_impl (alloc);
+        alloc = nullptr;
+    }
+
+    print_map ("after alloc");
+
+    leave_spin_lock();
+
+    return alloc;
+#else // RELOCATE_COMPACT_IN_CSHARP
     enter_spin_lock();
 
     uint32_t* current_index;
@@ -320,6 +360,7 @@ uint8_t* region_allocator::allocate (uint32_t num_units, allocate_direction dire
     leave_spin_lock();
 
     return alloc;
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 bool region_allocator::allocate_region (int gen_num, size_t size, uint8_t** start, uint8_t** end, allocate_direction direction, region_allocator_callback_fn fn)
@@ -391,6 +432,15 @@ void region_allocator::delete_region (uint8_t* region_start)
 
 void region_allocator::delete_region_impl (uint8_t* region_start)
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    ASSERT_HOLDING_SPIN_LOCK (&region_allocator_lock);
+    print_map ("before delete");
+    {
+        managed_call_scope call_scope;
+        RhpGCHeapDeleteRegionUnits (this, region_start);
+    }
+    print_map ("after delete");
+#else // RELOCATE_COMPACT_IN_CSHARP
     ASSERT_HOLDING_SPIN_LOCK (&region_allocator_lock);
     assert (is_region_aligned (region_start));
 
@@ -461,10 +511,18 @@ void region_allocator::delete_region_impl (uint8_t* region_start)
     total_free_units += current_val;
 
     print_map ("after delete");
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 void region_allocator::move_highest_free_regions (int64_t n, bool small_region_p, region_free_list to_free_list[count_free_region_kinds])
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    assert (n > 0);
+
+    region_layout layout;
+    managed_call_scope call_scope;
+    RhpGCHeapMoveHighestFreeRegions (this, &layout, n, small_region_p, to_free_list);
+#else // RELOCATE_COMPACT_IN_CSHARP
     assert (n > 0);
 
     uint32_t* current_index = region_map_left_end - 1;
@@ -497,6 +555,7 @@ void region_allocator::move_highest_free_regions (int64_t n, bool small_region_p
         }
         current_index -= current_num_units;
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 } // namespace WKS/SVR

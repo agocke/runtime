@@ -5,6 +5,17 @@
 
 #ifdef USE_REGIONS
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+extern "C" void F_CALL_CONV RhpGCHeapAddRegionFront(const void* layout, void* list, void* region);
+extern "C" void F_CALL_CONV RhpGCHeapAddRegionDescending(const void* layout, void* list, void* region);
+extern "C" void F_CALL_CONV RhpGCHeapUnlinkFreeRegion(const void* layout, void* region);
+extern "C" int32_t F_CALL_CONV RhpGCHeapRegionKind(const void* layout, void* region);
+extern "C" void* F_CALL_CONV RhpGCHeapUnlinkSmallestRegion(const void* layout, void* list, size_t minimum_size);
+extern "C" void F_CALL_CONV RhpGCHeapTransferRegions(const void* layout, void* list, void* from);
+extern "C" void F_CALL_CONV RhpGCHeapAgeFreeRegions(const void* layout, void* list);
+extern "C" void F_CALL_CONV RhpGCHeapSortFreeRegions(const void* layout, void* list);
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 #ifdef SERVER_GC
 namespace SVR
 {
@@ -12,6 +23,22 @@ namespace SVR
 namespace WKS
 {
 #endif // SERVER_GC
+
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+static_assert(offsetof(region_layout, segment_shr) == sizeof(size_t) * 8);
+
+region_layout::region_layout() : offset_age_in_free (offsetof(heap_segment, age_in_free)),
+                                 offset_prev_free_region (offsetof(heap_segment, prev_free_region)),
+                                 offset_containing_free_list (offsetof(heap_segment, containing_free_list)),
+                                 region_header_size (sizeof(aligned_plug_and_gap)),
+                                 basic_region_size (global_region_allocator.get_region_alignment()),
+                                 large_region_size (global_region_allocator.get_large_region_alignment()),
+                                 mapping_table ((uint8_t*)seg_mapping_table),
+                                 mapping_entry_size (sizeof(seg_mapping)),
+                                 segment_shr ((int32_t)gc_heap::min_segment_size_shr)
+{
+}
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 region_free_list::region_free_list() : num_free_regions (0),
                                        size_free_regions (0),
@@ -61,6 +88,12 @@ void region_free_list::verify (bool empty_p)
 
 void region_free_list::reset()
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    // Has to match RegionFreeList in GCHeap.RegionLists.cs.
+    static_assert(offsetof(region_free_list, num_free_regions_removed) == sizeof(size_t) * 4);
+    static_assert(offsetof(region_free_list, tail_free_region) == sizeof(size_t) * 6);
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
     num_free_regions = 0;
     size_free_regions = 0;
     size_committed_in_free_regions = 0;
@@ -69,6 +102,7 @@ void region_free_list::reset()
     tail_free_region = nullptr;
 }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 inline
 void region_free_list::update_added_region_info (heap_segment* region)
 {
@@ -83,9 +117,18 @@ void region_free_list::update_added_region_info (heap_segment* region)
 
     verify (false);
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 void region_free_list::add_region_front (heap_segment* region)
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    {
+        region_layout layout;
+        managed_call_scope call_scope;
+        RhpGCHeapAddRegionFront (&layout, this, region);
+    }
+    verify (false);
+#else // RELOCATE_COMPACT_IN_CSHARP
     assert (heap_segment_containing_free_list (region) == nullptr);
     heap_segment_containing_free_list(region) = this;
     if (head_free_region != nullptr)
@@ -102,12 +145,21 @@ void region_free_list::add_region_front (heap_segment* region)
     heap_segment_prev_free_region (region) = nullptr;
 
     update_added_region_info (region);
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 // This inserts fully committed regions at the head, otherwise it goes backward in the list till
 // we find a region whose committed size is >= this region's committed or we reach the head.
 void region_free_list::add_region_in_descending_order (heap_segment* region_to_add)
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    {
+        region_layout layout;
+        managed_call_scope call_scope;
+        RhpGCHeapAddRegionDescending (&layout, this, region_to_add);
+    }
+    verify (false);
+#else // RELOCATE_COMPACT_IN_CSHARP
     assert (heap_segment_containing_free_list (region_to_add) == nullptr);
     heap_segment_containing_free_list (region_to_add) = this;
     heap_segment_age_in_free (region_to_add) = 0;
@@ -162,6 +214,7 @@ void region_free_list::add_region_in_descending_order (heap_segment* region_to_a
     }
 
     update_added_region_info (region_to_add);
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 heap_segment* region_free_list::unlink_region_front()
@@ -177,6 +230,13 @@ heap_segment* region_free_list::unlink_region_front()
 
 void region_free_list::unlink_region (heap_segment* region)
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    heap_segment_containing_free_list (region)->verify (false);
+
+    region_layout layout;
+    managed_call_scope call_scope;
+    RhpGCHeapUnlinkFreeRegion (&layout, region);
+#else // RELOCATE_COMPACT_IN_CSHARP
     region_free_list* rfl = heap_segment_containing_free_list (region);
     rfl->verify (false);
 
@@ -218,10 +278,16 @@ void region_free_list::unlink_region (heap_segment* region)
     size_t region_committed_size = get_region_committed_size (region);
     assert (rfl->size_committed_in_free_regions >= region_committed_size);
     rfl->size_committed_in_free_regions -= region_committed_size;
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 free_region_kind region_free_list::get_region_kind (heap_segment* region)
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    region_layout layout;
+    managed_call_scope call_scope;
+    return (free_region_kind)RhpGCHeapRegionKind (&layout, region);
+#else // RELOCATE_COMPACT_IN_CSHARP
     const size_t BASIC_REGION_SIZE = global_region_allocator.get_region_alignment();
     const size_t LARGE_REGION_SIZE = global_region_allocator.get_large_region_alignment();
     size_t region_size = get_region_size (region);
@@ -235,10 +301,18 @@ free_region_kind region_free_list::get_region_kind (heap_segment* region)
         assert(region_size > LARGE_REGION_SIZE);
         return huge_free_region;
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 heap_segment* region_free_list::unlink_smallest_region (size_t minimum_size)
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    verify (num_free_regions == 0);
+
+    region_layout layout;
+    managed_call_scope call_scope;
+    return (heap_segment*)RhpGCHeapUnlinkSmallestRegion (&layout, this, minimum_size);
+#else // RELOCATE_COMPACT_IN_CSHARP
     verify (num_free_regions == 0);
 
     // look for the smallest region that is large enough
@@ -278,10 +352,23 @@ heap_segment* region_free_list::unlink_smallest_region (size_t minimum_size)
     }
 
     return smallest_region;
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 void region_free_list::transfer_regions (region_free_list* from)
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    this->verify (this->num_free_regions == 0);
+    from->verify (from->num_free_regions == 0);
+
+    {
+        region_layout layout;
+        managed_call_scope call_scope;
+        RhpGCHeapTransferRegions (&layout, this, from);
+    }
+    verify (num_free_regions == 0);
+    from->verify (true);
+#else // RELOCATE_COMPACT_IN_CSHARP
     this->verify (this->num_free_regions == 0);
     from->verify (from->num_free_regions == 0);
 
@@ -325,6 +412,7 @@ void region_free_list::transfer_regions (region_free_list* from)
     from->reset();
 
     verify (false);
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 size_t region_free_list::get_num_free_regions()
@@ -356,12 +444,18 @@ bool region_free_list::is_on_free_list (heap_segment* region, region_free_list f
 
 void region_free_list::age_free_regions()
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    region_layout layout;
+    managed_call_scope call_scope;
+    RhpGCHeapAgeFreeRegions (&layout, this);
+#else // RELOCATE_COMPACT_IN_CSHARP
     for (heap_segment* region = head_free_region; region != nullptr; region = heap_segment_next (region))
     {
         // only age to 99... that's enough for us to decommit this.
         if (heap_segment_age_in_free (region) < MAX_AGE_IN_FREE)
             heap_segment_age_in_free (region)++;
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 void region_free_list::age_free_regions (region_free_list free_lists[count_free_region_kinds])
@@ -398,6 +492,7 @@ void region_free_list::print (region_free_list free_lists[count_free_region_kind
     }
 }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 static int compare_by_committed_and_age (heap_segment* l, heap_segment* r)
 {
     size_t l_committed = get_region_committed_size (l);
@@ -472,9 +567,19 @@ static heap_segment* merge_sort_by_committed_and_age (heap_segment *head, size_t
     }
     return new_head;
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 void region_free_list::sort_by_committed_and_age()
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    verify (num_free_regions == 0);
+    {
+        region_layout layout;
+        managed_call_scope call_scope;
+        RhpGCHeapSortFreeRegions (&layout, this);
+    }
+    verify (num_free_regions == 0);
+#else // RELOCATE_COMPACT_IN_CSHARP
     if (num_free_regions <= 1)
         return;
     heap_segment* new_head = merge_sort_by_committed_and_age (head_free_region, num_free_regions);
@@ -489,6 +594,7 @@ void region_free_list::sort_by_committed_and_age()
         prev = region;
     }
     tail_free_region = prev;
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 } // namespace WKS/SVR

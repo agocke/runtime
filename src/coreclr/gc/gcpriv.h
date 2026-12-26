@@ -1860,6 +1860,24 @@ enum free_region_kind
     count_free_region_kinds = 3,
 };
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+// Has to match RegionLayout in GCHeap.RegionLists.cs.
+struct region_layout
+{
+    size_t offset_age_in_free;
+    size_t offset_prev_free_region;
+    size_t offset_containing_free_list;
+    size_t region_header_size;
+    size_t basic_region_size;
+    size_t large_region_size;
+    uint8_t* mapping_table;
+    size_t mapping_entry_size;
+    int32_t segment_shr;
+
+    region_layout();
+};
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 static_assert(count_free_region_kinds == FREE_REGION_KINDS, "Keep count_free_region_kinds in sync with FREE_REGION_KINDS, changing this is not a version breaking change.");
 
 #ifdef TRACE_GC
@@ -1877,7 +1895,9 @@ class region_free_list
     heap_segment* tail_free_region;
 
     static free_region_kind get_region_kind(heap_segment* region);
+#ifndef RELOCATE_COMPACT_IN_CSHARP
     void update_added_region_info (heap_segment* region);
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 public:
     region_free_list();
@@ -6967,8 +6987,6 @@ private:
     size_t region_alignment;
     size_t large_region_alignment;
 
-    GCSpinLock region_allocator_lock;
-
     uint32_t* region_map_left_start;
     uint32_t* region_map_left_end;
 
@@ -6978,17 +6996,24 @@ private:
     uint32_t num_left_used_free_units;
     uint32_t num_right_used_free_units;
 
+    // The fields above have to match RegionAllocator in GCHeap.RegionAllocator.cs.
+    GCSpinLock region_allocator_lock;
+
     uint8_t* region_address_of (uint32_t* map_index);
     uint32_t* region_map_index_of (uint8_t* address);
 
     uint8_t* allocate (uint32_t num_units, allocate_direction direction, region_allocator_callback_fn fn);
+#ifndef RELOCATE_COMPACT_IN_CSHARP
     uint8_t* allocate_end (uint32_t num_units, allocate_direction direction);
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
     void enter_spin_lock();
     void leave_spin_lock();
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
     void make_busy_block (uint32_t* index_start, uint32_t num_units);
     void make_free_block (uint32_t* index_start, uint32_t num_units);
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
     void print_map (const char* msg);
 
