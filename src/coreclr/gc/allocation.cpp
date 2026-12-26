@@ -5363,6 +5363,29 @@ allocation_state gc_heap::try_allocate_more_space (alloc_context* acontext, size
 }
 
 #ifdef MULTIPLE_HEAPS
+#ifdef BALANCE_HEAPS_IN_CSHARP
+struct balance_heaps_view
+{
+    gc_heap** heaps;
+    size_t offset_dynamic_data;
+    size_t offset_alloc_context_count;
+    size_t delta;
+    int32_t heap_count;
+    int32_t org_hp_num;
+    int32_t home_hp_num;
+    int32_t start;
+    int32_t end;
+    int32_t alloc_count;
+};
+
+static_assert(offsetof(balance_heaps_view, heap_count) == sizeof(size_t) * 4);
+static_assert(offsetof(balance_heaps_view, alloc_count) == sizeof(size_t) * 4 + sizeof(int32_t) * 5);
+static_assert(offsetof(dynamic_data, new_allocation) == 0);
+
+extern "C" int32_t F_CALL_CONV RhpGCHeapSelectAllocHeap(balance_heaps_view* view);
+extern "C" int32_t F_CALL_CONV RhpGCHeapSelectUohAllocHeap(balance_heaps_view* view);
+#endif // BALANCE_HEAPS_IN_CSHARP
+
 void gc_heap::balance_heaps (alloc_context* acontext)
 {
     if (acontext->get_alloc_count() < 4)
@@ -5455,11 +5478,13 @@ void gc_heap::balance_heaps (alloc_context* acontext)
                     ((proc_hp_num == home_hp->heap_number) ? "AC" : "H")));
 #endif //HEAP_BALANCE_INSTRUMENTATION
 
+#ifndef BALANCE_HEAPS_IN_CSHARP
                 int org_alloc_context_count;
                 int max_alloc_context_count;
-                gc_heap* max_hp;
                 int max_hp_num = 0;
                 ptrdiff_t max_size;
+#endif // !BALANCE_HEAPS_IN_CSHARP
+                gc_heap* max_hp;
                 size_t local_delta = max (((size_t)org_size >> 6), min_gen0_balance_delta);
                 size_t delta = local_delta;
 
@@ -5485,6 +5510,19 @@ void gc_heap::balance_heaps (alloc_context* acontext)
                 gc_heap* new_home_hp = gc_heap::g_heaps[new_home_hp_num];
                 acontext->set_home_heap (new_home_hp->vm_heap);
 
+#ifdef BALANCE_HEAPS_IN_CSHARP
+                balance_heaps_view view{};
+                view.heaps = g_heaps;
+                view.offset_dynamic_data = offsetof(gc_heap, dynamic_data_table);
+                view.offset_alloc_context_count = offsetof(gc_heap, alloc_context_count);
+                view.delta = delta;
+                view.heap_count = n_heaps;
+                view.org_hp_num = org_hp_num;
+                view.home_hp_num = new_home_hp_num;
+                heap_select::get_heap_range_for_heap (new_home_hp_num, &view.start, &view.end);
+                view.alloc_count = acontext->get_alloc_count();
+                max_hp = g_heaps[RhpGCHeapSelectAllocHeap (&view)];
+#else // BALANCE_HEAPS_IN_CSHARP
                 int start, end, finish;
                 heap_select::get_heap_range_for_heap (new_home_hp_num, &start, &end);
                 finish = start + n_heaps;
@@ -5616,6 +5654,7 @@ void gc_heap::balance_heaps (alloc_context* acontext)
                 }
                 while (org_alloc_context_count != org_hp->alloc_context_count ||
                        max_alloc_context_count != max_hp->alloc_context_count);
+#endif // BALANCE_HEAPS_IN_CSHARP
 
 #ifdef HEAP_BALANCE_INSTRUMENTATION
                 uint16_t ideal_proc_no_before_set_ideal = 0;
@@ -5676,6 +5715,7 @@ void gc_heap::balance_heaps (alloc_context* acontext)
     acontext->inc_alloc_count();
 }
 
+#ifndef BALANCE_HEAPS_IN_CSHARP
 ptrdiff_t gc_heap::get_balance_heaps_uoh_effective_budget (int generation_num)
 {
 #ifndef USE_REGIONS
@@ -5695,9 +5735,20 @@ ptrdiff_t gc_heap::get_balance_heaps_uoh_effective_budget (int generation_num)
         return dd_new_allocation (dynamic_data_of (generation_num));
     }
 }
+#endif // !BALANCE_HEAPS_IN_CSHARP
 
 gc_heap* gc_heap::balance_heaps_uoh (alloc_context* acontext, size_t alloc_size, int generation_num)
 {
+#ifdef BALANCE_HEAPS_IN_CSHARP
+    UNREFERENCED_PARAMETER(alloc_size);
+    balance_heaps_view view{};
+    view.heaps = g_heaps;
+    view.offset_dynamic_data = offsetof(gc_heap, dynamic_data_table) + sizeof (dynamic_data) * generation_num;
+    view.heap_count = n_heaps;
+    view.home_hp_num = heap_select::select_heap (acontext);
+    heap_select::get_heap_range_for_heap (view.home_hp_num, &view.start, &view.end);
+    return g_heaps[RhpGCHeapSelectUohAllocHeap (&view)];
+#else // BALANCE_HEAPS_IN_CSHARP
     const int home_hp_num = heap_select::select_heap(acontext);
     dprintf (3, ("[h%d] LA: %zd", home_hp_num, alloc_size));
     gc_heap* home_hp = GCHeap::GetHeap(home_hp_num)->pGenGCHeap;
@@ -5748,6 +5799,7 @@ try_again:
     }
 
     return max_hp;
+#endif // BALANCE_HEAPS_IN_CSHARP
 }
 
 gc_heap* gc_heap::balance_heaps_uoh_hard_limit_retry (alloc_context* acontext, size_t alloc_size, int generation_num)

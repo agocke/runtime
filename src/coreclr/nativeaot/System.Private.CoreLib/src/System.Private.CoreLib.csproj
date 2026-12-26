@@ -533,6 +533,9 @@
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.GarbageCollect.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.GarbageCollect.cs</Link>
     </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.BalanceHeaps.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.BalanceHeaps.cs</Link>
+    </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.Gc.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.Gc.cs</Link>
     </Compile>
