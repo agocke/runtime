@@ -3180,8 +3180,21 @@ BOOL gc_heap::create_bgc_thread_support()
     return TRUE;
 }
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+extern "C" int32_t F_CALL_CONV RhpGCHeapCheckForEphemeralAllocation(
+    uint8_t** heaps, dynamic_data* dynamic_data_table, size_t offset_dynamic_data, int32_t heap_count, int32_t reason);
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 int gc_heap::check_for_ephemeral_alloc()
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+#ifdef MULTIPLE_HEAPS
+    return RhpGCHeapCheckForEphemeralAllocation (reinterpret_cast<uint8_t**>(g_heaps), nullptr,
+        offsetof(gc_heap, dynamic_data_table), n_heaps, settings.reason);
+#else //MULTIPLE_HEAPS
+    return RhpGCHeapCheckForEphemeralAllocation (nullptr, dynamic_data_table, 0, 1, settings.reason);
+#endif //MULTIPLE_HEAPS
+#else // RELOCATE_COMPACT_IN_CSHARP
     int gen = ((settings.reason == reason_oos_soh) ? (max_generation - 1) : -1);
 
     if (gen == -1)
@@ -3207,6 +3220,7 @@ int gc_heap::check_for_ephemeral_alloc()
     }
 
     return gen;
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 // Wait for gc to finish sequential part

@@ -3643,6 +3643,7 @@ void gc_heap::get_and_reset_uoh_alloc_info()
 
 #endif //BACKGROUND_GC
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 bool gc_heap::is_pm_ratio_exceeded()
 {
     size_t maxgen_frag = 0;
@@ -3680,6 +3681,7 @@ bool gc_heap::is_pm_ratio_exceeded()
 
     return maxgen_highfrag_p;
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 void gc_heap::update_recorded_gen_data (last_recorded_gc_info* gc_info)
 {

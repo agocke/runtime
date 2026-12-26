@@ -103,6 +103,90 @@ static_assert(offsetof(gc_generation_data, size_after) == sizeof(size_t) * 3);
 static_assert(offsetof(gc_generation_data, in) == sizeof(size_t) * 6);
 static_assert(sizeof(gc_generation_data) == sizeof(size_t) * 10);
 
+struct condemn_decisions_view
+{
+    uint8_t** heaps;
+    size_t offset_condemned_generation_num;
+    size_t offset_elevation_requested;
+    size_t offset_blocking_collection;
+    int32_t heap_count;
+    int32_t condemned_generation;
+    int32_t evaluate_elevation_p;
+    int32_t blocking_collection_p;
+};
+
+struct gc_info_view
+{
+    gc_mechanisms* settings;
+    last_recorded_gc_info* info;
+    uint64_t* total_suspended_time;
+    uint64_t start_time;
+    uint64_t end_time;
+    uint64_t suspended_start_time;
+    uint64_t process_start_time;
+    size_t total_committed;
+    size_t promoted;
+    size_t pinned_objects;
+    size_t finalize_promoted_objects;
+    size_t heap_size;
+    size_t fragmentation;
+    int32_t bgc_initialized_p;
+};
+
+struct provisional_mode_view
+{
+    gc_mechanisms* settings;
+    uint8_t** heaps;
+    uint8_t* generations;
+    dynamic_data* dynamic_data_table;
+    size_t offset_generation_table;
+    size_t offset_dynamic_data;
+    size_t generation_size;
+    size_t offset_start_segment;
+    size_t total_heap_size;
+    size_t full_compacting_gc_count;
+    size_t triggered_gc_count;
+    size_t off_gc_count;
+    size_t num_triggered;
+    uint64_t random;
+    int32_t heap_count;
+    uint32_t high_memory_load_th;
+    int32_t stress_p;
+    int32_t provisional_mode_p;
+};
+
+// GcMechanisms and LastRecordedGcInfo have to match these.
+static_assert(offsetof(gc_mechanisms, condemned_generation) == sizeof(size_t));
+static_assert(offsetof(gc_mechanisms, loh_compaction) == sizeof(size_t) + sizeof(int32_t) * 3);
+static_assert(offsetof(gc_mechanisms, concurrent) == sizeof(size_t) + sizeof(int32_t) * 5);
+static_assert(offsetof(gc_mechanisms, should_lock_elevation) == sizeof(size_t) + sizeof(int32_t) * 9);
+static_assert(offsetof(gc_mechanisms, elevation_locked_count) == sizeof(size_t) + sizeof(int32_t) * 10);
+static_assert(offsetof(gc_mechanisms, elevation_reduced) == sizeof(size_t) + sizeof(int32_t) * 11);
+static_assert(offsetof(gc_mechanisms, reason) == sizeof(size_t) + sizeof(int32_t) * 13);
+static_assert(offsetof(gc_mechanisms, pause_mode) == sizeof(size_t) + sizeof(int32_t) * 14);
+#ifndef STRESS_HEAP
+static_assert(offsetof(gc_mechanisms, background_p) == sizeof(size_t) + sizeof(int32_t) * 16);
+static_assert(offsetof(gc_mechanisms, entry_memory_load) == sizeof(size_t) + sizeof(int32_t) * 18);
+static_assert(offsetof(gc_mechanisms, exit_memory_load) == sizeof(size_t) + sizeof(int32_t) * 20 + sizeof(uint64_t));
+#endif // !STRESS_HEAP
+static_assert(offsetof(last_recorded_gc_info, pause_percentage) == sizeof(size_t) * 7);
+static_assert(offsetof(last_recorded_gc_info, heap_size) ==
+    sizeof(size_t) * 8 + sizeof(recorded_generation_info) * total_generation_count);
+static_assert(offsetof(last_recorded_gc_info, concurrent) ==
+    offsetof(last_recorded_gc_info, heap_size) + sizeof(size_t) * 2 + sizeof(uint32_t) + 2);
+static_assert(offsetof(condemn_decisions_view, blocking_collection_p) == sizeof(size_t) * 4 + sizeof(int32_t) * 3);
+static_assert(offsetof(gc_info_view, bgc_initialized_p) == sizeof(size_t) * 13);
+static_assert(offsetof(provisional_mode_view, provisional_mode_p) == sizeof(size_t) * 14 + sizeof(int32_t) * 3);
+static_assert(gc_type_blocking == 1);
+static_assert(gc_type_background == 2);
+static_assert(reason_oos_soh == 5);
+static_assert(reason_pm_full_gc == 12);
+
+extern "C" void F_CALL_CONV RhpGCHeapMergeCondemnDecisions(condemn_decisions_view* view);
+extern "C" void F_CALL_CONV RhpGCHeapCountGC(
+    gc_mechanisms* settings, size_t* full_gc_counts, size_t* ephemeral_fgc_counts);
+extern "C" void F_CALL_CONV RhpGCHeapRecordGCInfo(gc_info_view* view);
+extern "C" void F_CALL_CONV RhpGCHeapUpdateProvisionalMode(provisional_mode_view* view);
 extern "C" void F_CALL_CONV RhpGCHeapUpdateCollectionCounts(
     dynamic_data* dynamic_data_table, int32_t condemned_gen_number, int32_t max_gen_number, int32_t gen_count, uint64_t now);
 extern "C" void F_CALL_CONV RhpGCHeapUpdateElapsedTimes(
@@ -1069,6 +1153,18 @@ void gc_heap::garbage_collect (int n)
         BOOL should_do_blocking_collection = FALSE;
 
 #ifdef MULTIPLE_HEAPS
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+        condemn_decisions_view decisions{};
+        decisions.heaps = reinterpret_cast<uint8_t**>(g_heaps);
+        decisions.offset_condemned_generation_num = offsetof(gc_heap, condemned_generation_num);
+        decisions.offset_elevation_requested = offsetof(gc_heap, elevation_requested);
+        decisions.offset_blocking_collection = offsetof(gc_heap, blocking_collection);
+        decisions.heap_count = n_heaps;
+        RhpGCHeapMergeCondemnDecisions (&decisions);
+        settings.condemned_generation = decisions.condemned_generation;
+        should_evaluate_elevation = decisions.evaluate_elevation_p;
+        should_do_blocking_collection = decisions.blocking_collection_p;
+#else // RELOCATE_COMPACT_IN_CSHARP
         int gen_max = condemned_generation_num;
         for (int i = 0; i < n_heaps; i++)
         {
@@ -1081,6 +1177,7 @@ void gc_heap::garbage_collect (int n)
         }
 
         settings.condemned_generation = gen_max;
+#endif // RELOCATE_COMPACT_IN_CSHARP
 #else //MULTIPLE_HEAPS
         settings.condemned_generation = generation_to_condemn (n,
                                                             &blocking_collection,
@@ -1641,6 +1738,9 @@ void gc_heap::do_pre_gc()
                                          static_cast<int>(GCEventStatus::GetEnabledKeywords(GCEventProvider_Private)));
 #endif // __linux__
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    RhpGCHeapCountGC (&settings, full_gc_counts, ephemeral_fgc_counts);
+#else // RELOCATE_COMPACT_IN_CSHARP
     if (settings.concurrent)
     {
 #ifdef BACKGROUND_GC
@@ -1663,6 +1763,7 @@ void gc_heap::do_pre_gc()
 #endif //BACKGROUND_GC
         }
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 void gc_heap::do_post_gc()
@@ -1751,8 +1852,29 @@ void gc_heap::do_post_gc()
     {
         last_gc_info = ((settings.condemned_generation == max_generation) ?
                         &last_full_blocking_gc_info : &last_ephemeral_gc_info);
+#ifndef RELOCATE_COMPACT_IN_CSHARP
         last_gc_info->index = settings.gc_index;
+#endif // !RELOCATE_COMPACT_IN_CSHARP
     }
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    gc_info_view info_view{};
+    info_view.settings = &settings;
+    info_view.info = last_gc_info;
+    info_view.total_suspended_time = &total_suspended_time;
+    info_view.start_time = dd_time_clock (hp->dynamic_data_of (settings.condemned_generation));
+    info_view.end_time = end_gc_time;
+    info_view.suspended_start_time = suspended_start_time;
+    info_view.process_start_time = process_start_time;
+    info_view.total_committed = get_total_committed_size();
+    info_view.promoted = get_total_promoted();
+    info_view.pinned_objects = get_total_pinned_objects();
+    info_view.finalize_promoted_objects = GCHeap::GetFinalizablePromotedCount();
+    info_view.heap_size = get_total_heap_size();
+    info_view.fragmentation = get_total_fragmentation();
+    info_view.bgc_initialized_p = (hp->current_bgc_state == bgc_initialized);
+    RhpGCHeapRecordGCInfo (&info_view);
+    update_recorded_gen_data (last_gc_info);
+#else // RELOCATE_COMPACT_IN_CSHARP
     size_t total_heap_committed = get_total_committed_size();
     last_gc_info->total_committed = total_heap_committed;
     last_gc_info->promoted = get_total_promoted();
@@ -1793,6 +1915,7 @@ void gc_heap::do_post_gc()
     last_gc_info->condemned_generation = (uint8_t)settings.condemned_generation;
     last_gc_info->compaction = settings.compaction;
     last_gc_info->concurrent = settings.concurrent;
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 #ifdef BACKGROUND_GC
     is_last_recorded_bgc = settings.concurrent;
@@ -1804,7 +1927,7 @@ void gc_heap::do_post_gc()
         size_t total_heap_committed_recorded = current_total_committed - current_total_committed_bookkeeping;
         dprintf (1, ("(%d)GC commit END #%zd: %zd (recorded: %zd=%zd-%zd), heap %zd, frag: %zd",
             settings.condemned_generation,
-            (size_t)settings.gc_index, total_heap_committed, total_heap_committed_recorded,
+            (size_t)settings.gc_index, last_gc_info->total_committed, total_heap_committed_recorded,
             current_total_committed, current_total_committed_bookkeeping,
             last_gc_info->heap_size, last_gc_info->fragmentation));
     }
@@ -1814,6 +1937,39 @@ void gc_heap::do_post_gc()
     // to turn on this provisional mode during the middle of a BGC.
     if ((settings.condemned_generation == max_generation) && (!settings.concurrent))
     {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+        provisional_mode_view pm_view{};
+        pm_view.settings = &settings;
+#ifdef MULTIPLE_HEAPS
+        pm_view.heaps = reinterpret_cast<uint8_t**>(g_heaps);
+        pm_view.offset_generation_table = offsetof(gc_heap, generation_table);
+        pm_view.offset_dynamic_data = offsetof(gc_heap, dynamic_data_table);
+        pm_view.heap_count = n_heaps;
+#else //MULTIPLE_HEAPS
+        pm_view.generations = reinterpret_cast<uint8_t*>(generation_table);
+        pm_view.dynamic_data_table = dynamic_data_table;
+        pm_view.heap_count = 1;
+#endif //MULTIPLE_HEAPS
+        pm_view.generation_size = sizeof (generation);
+        pm_view.offset_start_segment = offsetof(generation, start_segment);
+        pm_view.total_heap_size = last_gc_info->heap_size;
+        pm_view.full_compacting_gc_count = full_gc_counts[gc_type_compacting];
+        pm_view.triggered_gc_count = provisional_triggered_gc_count;
+        pm_view.off_gc_count = provisional_off_gc_count;
+        pm_view.num_triggered = num_provisional_triggered;
+        pm_view.high_memory_load_th = high_memory_load_th;
+        pm_view.stress_p = pm_stress_on;
+        pm_view.provisional_mode_p = provisional_mode_triggered;
+        if (pm_stress_on)
+        {
+            pm_view.random = gc_rand::get_rand (provisional_mode_triggered ? 10 : 5);
+        }
+        RhpGCHeapUpdateProvisionalMode (&pm_view);
+        provisional_mode_triggered = (pm_view.provisional_mode_p != 0);
+        provisional_triggered_gc_count = pm_view.triggered_gc_count;
+        provisional_off_gc_count = pm_view.off_gc_count;
+        num_provisional_triggered = pm_view.num_triggered;
+#else // RELOCATE_COMPACT_IN_CSHARP
         if (pm_stress_on)
         {
             size_t full_compacting_gc_count = full_gc_counts[gc_type_compacting];
@@ -1861,6 +2017,7 @@ void gc_heap::do_post_gc()
                 num_provisional_triggered++;
             }
         }
+#endif // RELOCATE_COMPACT_IN_CSHARP
     }
 
     if (!settings.concurrent)

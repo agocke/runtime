@@ -770,6 +770,9 @@ class recursive_gc_sync;
 #if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
     defined(USE_REGIONS) && !defined(FEATURE_STRUCTALIGN) && defined(SHORT_PLUGS)
 #define RELOCATE_COMPACT_IN_CSHARP
+#if !defined(STRESS_HEAP) && !defined(STRESS_DYNAMIC_HEAP_COUNT)
+#define JOINED_CONDEMN_IN_CSHARP
+#endif // !STRESS_HEAP && !STRESS_DYNAMIC_HEAP_COUNT
 #endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS && USE_REGIONS && !FEATURE_STRUCTALIGN && SHORT_PLUGS
 
 #ifdef FEATURE_CARD_MARKING_STEALING
@@ -6114,6 +6117,8 @@ public:
 #endif //BACKGROUND_GC
     PER_HEAP_METHOD size_t get_desired_new_allocation (int gen_number, size_t survived, int pass);
     PER_HEAP_METHOD void trim_youngest_desired_allocation();
+    PER_HEAP_ISOLATED_METHOD size_t get_total_generation_space (int gen_number, int kind);
+    PER_HEAP_ISOLATED_METHOD int servo_tune_condemned_generation (int n, BOOL* blocking_collection_p, uint32_t* reason_conditions);
     PER_HEAP_METHOD heap_segment* plan_get_new_region (int gen_number);
     PER_HEAP_METHOD heap_segment* plan_get_free_region (int gen_number);
     PER_HEAP_METHOD void plan_return_free_region (heap_segment* region);

@@ -276,6 +276,15 @@ namespace System.Runtime
         internal static extern unsafe nuint RhpGCHeapGetDesiredNewAllocation(
             byte* heap, int generation, nuint survived, int pass);
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapGetTotalGenerationSpace")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern nuint RhpGCHeapGetTotalGenerationSpace(int generation, int kind);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapServoTuneCondemnedGeneration")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe int RhpGCHeapServoTuneCondemnedGeneration(
+            int generation, int* blockingCollection, uint* reasonConditions);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapTrimYoungestDesired")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapTrimYoungestDesired(byte* heap);

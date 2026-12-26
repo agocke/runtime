@@ -1175,6 +1175,10 @@ void gc_heap::shutdown_gc()
     GCToOSInterface::Shutdown();
 }
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+extern "C" void F_CALL_CONV RhpGCHeapRecordSizesBeforeGC(generation_accounting_view* view, int32_t gen_count);
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 void gc_heap::init_records()
 {
     // An option is to move this to be after we figure out which gen to condemn so we don't
@@ -1190,6 +1194,13 @@ void gc_heap::init_records()
 #endif //GC_CONFIG_DRIVEN
     memset (&fgm_result, 0, sizeof (fgm_result));
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    generation_accounting_view accounting_view{};
+    init_generation_accounting_view (&accounting_view);
+    // The settings are still those of the previous GC, which could be a background GC.
+    accounting_view.records = gc_data_per_heap.gen_data;
+    RhpGCHeapRecordSizesBeforeGC (&accounting_view, total_generation_count);
+#else // RELOCATE_COMPACT_IN_CSHARP
     for (int i = 0; i < total_generation_count; i++)
     {
         gc_data_per_heap.gen_data[i].size_before = generation_size (i);
@@ -1197,6 +1208,7 @@ void gc_heap::init_records()
         gc_data_per_heap.gen_data[i].free_list_space_before = generation_free_list_space (gen);
         gc_data_per_heap.gen_data[i].free_obj_space_before = generation_free_obj_space (gen);
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 #ifdef USE_REGIONS
     end_gen0_region_space = uninitialized_end_gen0_region_space;

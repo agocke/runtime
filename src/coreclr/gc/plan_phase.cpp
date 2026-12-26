@@ -781,6 +781,123 @@ void verify_qsort_array (uint8_t* *low, uint8_t* *high)
     }
 }
 
+#ifdef JOINED_CONDEMN_IN_CSHARP
+struct joined_condemn_view
+{
+    gc_mechanisms* settings;
+    uint8_t** heaps;
+    size_t offset_last_gc_before_oom;
+    size_t total_committed;
+    size_t heap_hard_limit;
+    int32_t heap_count;
+    int32_t last_gc_before_oom;
+    int32_t provisional_mode_p;
+    int32_t conserve_mem_setting;
+    int32_t background_running_p;
+    int32_t bgc_for_rethreading_p;
+    int32_t initial_gen2_p;
+    int32_t blocking_collection_p;
+    uint32_t reason_conditions;
+};
+
+// Has to match TotalSpace... in GCHeap.GarbageCollect.cs.
+enum total_generation_space
+{
+    total_space_size = 0,
+    total_space_fragmentation = 1,
+    total_space_estimated_reclaim = 2
+};
+
+static_assert(offsetof(joined_condemn_view, heap_count) == sizeof(size_t) * 5);
+static_assert(offsetof(joined_condemn_view, reason_conditions) == sizeof(size_t) * 5 + sizeof(int32_t) * 8);
+static_assert(gen_max_high_frag_p == 7);
+static_assert(gen_joined_avoid_unproductive == 17);
+static_assert(gen_joined_pm_induced_fullgc_p == 18);
+static_assert(gen_joined_pm_alloc_loh == 19);
+static_assert(gen_joined_gen1_in_pm == 20);
+static_assert(gen_joined_limit_before_oom == 21);
+static_assert(gen_joined_limit_loh_frag == 22);
+static_assert(gen_joined_limit_loh_reclaim == 23);
+static_assert(gen_joined_aggressive == 30);
+
+extern "C" int32_t F_CALL_CONV RhpGCHeapJoinedGenerationToCondemn(
+    joined_condemn_view* view, int32_t should_evaluate_elevation, int32_t initial_gen, int32_t current_gen);
+
+size_t gc_heap::get_total_generation_space (int gen_number, int kind)
+{
+    switch (kind)
+    {
+    case total_space_size:
+        return get_total_gen_size (gen_number);
+    case total_space_fragmentation:
+        return get_total_gen_fragmentation (gen_number);
+    default:
+        assert (kind == total_space_estimated_reclaim);
+        return get_total_gen_estimated_reclaim (gen_number);
+    }
+}
+
+int gc_heap::servo_tune_condemned_generation (int n, BOOL* blocking_collection_p, uint32_t* reason_conditions)
+{
+#ifdef BGC_SERVO_TUNING
+    gen_to_condemn_tuning reasons;
+    reasons.init();
+
+    if (bgc_tuning::should_trigger_ngc2())
+    {
+        reasons.set_condition(gen_joined_servo_ngc);
+        n = max_generation;
+        *blocking_collection_p = TRUE;
+    }
+
+    if ((n < max_generation) && !gc_heap::background_running_p() &&
+        bgc_tuning::stepping_trigger (settings.entry_memory_load, get_current_gc_index (max_generation)))
+    {
+        reasons.set_condition(gen_joined_servo_initial);
+        n = max_generation;
+        saved_bgc_tuning_reason = reason_bgc_stepping;
+    }
+
+    if ((n < max_generation) && bgc_tuning::should_trigger_bgc())
+    {
+        reasons.set_condition(gen_joined_servo_bgc);
+        n = max_generation;
+    }
+
+    if (n == (max_generation - 1))
+    {
+        if (bgc_tuning::should_delay_alloc (max_generation))
+        {
+            reasons.set_condition(gen_joined_servo_postpone);
+            n -= 1;
+        }
+    }
+
+    *reason_conditions |= reasons.get_reasons1();
+#endif //BGC_SERVO_TUNING
+    return n;
+}
+
+#ifdef MULTIPLE_HEAPS
+#define RH_GC_CONDEMN_EXPORT(name) name##Server
+#else //MULTIPLE_HEAPS
+#define RH_GC_CONDEMN_EXPORT(name) name##Workstation
+#endif //MULTIPLE_HEAPS
+
+extern "C" size_t F_CALL_CONV RH_GC_CONDEMN_EXPORT(RhpGCHeapGetTotalGenerationSpace)(int32_t gen_number, int32_t kind)
+{
+    return gc_heap::get_total_generation_space (gen_number, kind);
+}
+
+extern "C" int32_t F_CALL_CONV RH_GC_CONDEMN_EXPORT(RhpGCHeapServoTuneCondemnedGeneration)(
+    int32_t gen_number, int32_t* blocking_collection_p, uint32_t* reason_conditions)
+{
+    return gc_heap::servo_tune_condemned_generation (gen_number, blocking_collection_p, reason_conditions);
+}
+
+#undef RH_GC_CONDEMN_EXPORT
+#endif // JOINED_CONDEMN_IN_CSHARP
+
 int gc_heap::joined_generation_to_condemn (BOOL should_evaluate_elevation,
                                            int initial_gen,
                                            int current_gen,
@@ -800,6 +917,35 @@ int gc_heap::joined_generation_to_condemn (BOOL should_evaluate_elevation,
     }
 #endif //BGC_SERVO_TUNING
 
+#ifdef JOINED_CONDEMN_IN_CSHARP
+    joined_condemn_view view{};
+    view.settings = &settings;
+#ifdef MULTIPLE_HEAPS
+    view.heaps = reinterpret_cast<uint8_t**>(g_heaps);
+    view.offset_last_gc_before_oom = offsetof(gc_heap, last_gc_before_oom);
+    view.heap_count = n_heaps;
+#else //MULTIPLE_HEAPS
+    view.last_gc_before_oom = last_gc_before_oom;
+#endif //MULTIPLE_HEAPS
+    view.total_committed = current_total_committed;
+    view.heap_hard_limit = heap_hard_limit;
+    view.provisional_mode_p = provisional_mode_triggered;
+    view.conserve_mem_setting = conserve_mem_setting;
+    view.background_running_p = background_running_p();
+#ifdef DYNAMIC_HEAP_COUNT
+    view.bgc_for_rethreading_p = trigger_bgc_for_rethreading_p;
+    view.initial_gen2_p = trigger_initial_gen2_p;
+#endif //DYNAMIC_HEAP_COUNT
+    view.blocking_collection_p = *blocking_collection_p;
+
+    int n = RhpGCHeapJoinedGenerationToCondemn (&view, should_evaluate_elevation, initial_gen, current_gen);
+
+    *blocking_collection_p = view.blocking_collection_p;
+    gc_data_global.gen_to_condemn_reasons.set_raw (0, view.reason_conditions);
+#ifdef DYNAMIC_HEAP_COUNT
+    trigger_initial_gen2_p = false;
+#endif //DYNAMIC_HEAP_COUNT
+#else // JOINED_CONDEMN_IN_CSHARP
     int n = current_gen;
 #ifdef MULTIPLE_HEAPS
     BOOL joined_last_gc_before_oom = FALSE;
@@ -1119,6 +1265,8 @@ int gc_heap::joined_generation_to_condemn (BOOL should_evaluate_elevation,
         trigger_initial_gen2_p = false;
     }
 #endif //DYNAMIC_HEAP_COUNT
+
+#endif // JOINED_CONDEMN_IN_CSHARP
 
     return n;
 }

@@ -93,6 +93,8 @@ extern "C" void F_CALL_CONV RhpGCHeapPlanGrowMarkStackWorkstation(void* heap);
 extern "C" void F_CALL_CONV RhpGCHeapAllowForegroundGCWorkstation(void* heap);
 extern "C" size_t F_CALL_CONV RhpGCHeapGetDesiredNewAllocationWorkstation(void* heap, int32_t gen_number, size_t survived, int32_t pass);
 extern "C" void F_CALL_CONV RhpGCHeapTrimYoungestDesiredWorkstation(void* heap);
+extern "C" size_t F_CALL_CONV RhpGCHeapGetTotalGenerationSpaceWorkstation(int32_t gen_number, int32_t kind);
+extern "C" int32_t F_CALL_CONV RhpGCHeapServoTuneCondemnedGenerationWorkstation(int32_t gen_number, int32_t* blocking_collection_p, uint32_t* reason_conditions);
 extern "C" void F_CALL_CONV RhpGCHeapBackgroundEndRegionWorkstation(void* heap, int32_t gen_number, void* region, void* prev_region, void* next_region, int32_t action);
 extern "C" size_t F_CALL_CONV RhpGCHeapBackgroundGetWrittenPagesWorkstation(void* heap, uint8_t* address, size_t size, int32_t concurrent_p);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowSegmentWorkstation(void* heap, void* segment, uint8_t* high_address);
@@ -182,6 +184,8 @@ extern "C" void F_CALL_CONV RhpGCHeapPlanGrowMarkStackServer(void* heap);
 extern "C" void F_CALL_CONV RhpGCHeapAllowForegroundGCServer(void* heap);
 extern "C" size_t F_CALL_CONV RhpGCHeapGetDesiredNewAllocationServer(void* heap, int32_t gen_number, size_t survived, int32_t pass);
 extern "C" void F_CALL_CONV RhpGCHeapTrimYoungestDesiredServer(void* heap);
+extern "C" size_t F_CALL_CONV RhpGCHeapGetTotalGenerationSpaceServer(int32_t gen_number, int32_t kind);
+extern "C" int32_t F_CALL_CONV RhpGCHeapServoTuneCondemnedGenerationServer(int32_t gen_number, int32_t* blocking_collection_p, uint32_t* reason_conditions);
 extern "C" void F_CALL_CONV RhpGCHeapBackgroundEndRegionServer(void* heap, int32_t gen_number, void* region, void* prev_region, void* next_region, int32_t action);
 extern "C" size_t F_CALL_CONV RhpGCHeapBackgroundGetWrittenPagesServer(void* heap, uint8_t* address, size_t size, int32_t concurrent_p);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowSegmentServer(void* heap, void* segment, uint8_t* high_address);
@@ -1408,6 +1412,28 @@ extern "C" size_t F_CALL_CONV RhpGCHeapGetDesiredNewAllocation(void* heap, int32
     }
 #endif // FEATURE_SVR_GC
     return RhpGCHeapGetDesiredNewAllocationWorkstation(heap, gen_number, survived, pass);
+}
+
+extern "C" size_t F_CALL_CONV RhpGCHeapGetTotalGenerationSpace(int32_t gen_number, int32_t kind)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapGetTotalGenerationSpaceServer(gen_number, kind);
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapGetTotalGenerationSpaceWorkstation(gen_number, kind);
+}
+
+extern "C" int32_t F_CALL_CONV RhpGCHeapServoTuneCondemnedGeneration(int32_t gen_number, int32_t* blocking_collection_p, uint32_t* reason_conditions)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapServoTuneCondemnedGenerationServer(gen_number, blocking_collection_p, reason_conditions);
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapServoTuneCondemnedGenerationWorkstation(gen_number, blocking_collection_p, reason_conditions);
 }
 
 extern "C" void F_CALL_CONV RhpGCHeapTrimYoungestDesired(void* heap)
