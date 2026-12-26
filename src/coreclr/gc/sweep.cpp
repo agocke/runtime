@@ -876,6 +876,7 @@ void gc_heap::make_unused_array (uint8_t* x, size_t size, BOOL clearp, BOOL rese
         reset_memory(x, size);
     }
 
+    managed_call_scope call_scope;
     RhpGCHeapMakeUnusedArray(
         x,
         size,
@@ -963,6 +964,7 @@ void gc_heap::clear_unused_array_native (uint8_t* x, size_t size)
 void gc_heap::clear_unused_array (uint8_t* x, size_t size)
 {
 #ifdef FEATURE_NATIVEAOT
+    managed_call_scope call_scope;
     RhpGCHeapClearUnusedArray(
         x,
         size,
@@ -991,14 +993,20 @@ void gc_heap::reset_memory (uint8_t* o, size_t sizeo)
     {
         size_t page_start;
         size_t size;
-        if (RhpGCHeapGetResetMemoryRange(
+        bool reset_range_p;
+        {
+            managed_call_scope call_scope;
+            reset_range_p = RhpGCHeapGetResetMemoryRange(
                 o,
                 sizeo,
                 min_free_list,
                 plug_skew,
                 OS_PAGE_SIZE,
                 &page_start,
-                &size) != 0)
+                &size) != 0;
+        }
+
+        if (reset_range_p)
         {
 #ifdef MULTIPLE_HEAPS
             bool unlock_p = true;
@@ -1040,6 +1048,7 @@ void gc_heap::reset_memory (uint8_t* o, size_t sizeo)
 BOOL gc_heap::uoh_object_marked (uint8_t* o, BOOL clearp)
 {
 #ifdef FEATURE_NATIVEAOT
+    managed_call_scope call_scope;
     return RhpGCHeapUohObjectMarked(
         o,
         clearp ? 1U : 0U,

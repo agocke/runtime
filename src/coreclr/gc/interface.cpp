@@ -1074,6 +1074,7 @@ size_t GCHeap::GetPromotedBytes(int heap_index)
 void GCHeap::SetYieldProcessorScalingFactor (float scalingFactor)
 {
 #ifdef FEATURE_NATIVEAOT
+    managed_call_scope call_scope;
     RhpGCHeapSetYieldProcessorScalingFactor(
         &yp_spin_count_unit,
         &original_spin_count_unit,
@@ -1113,6 +1114,7 @@ unsigned int GCHeap::WhichGeneration (Object* object)
 #endif
 #ifdef USE_REGIONS
     gc_heap::heap_of (o);
+    managed_call_scope call_scope;
     int generation = static_cast<int>(RhpGCHeapWhichGeneration(
         o,
         1U,
@@ -1130,6 +1132,7 @@ unsigned int GCHeap::WhichGeneration (Object* object)
     return static_cast<unsigned int>(generation);
 #else
     gc_heap* hp = gc_heap::heap_of (o);
+    managed_call_scope call_scope;
     unsigned int g = RhpGCHeapWhichGeneration(
         o,
         0U,
@@ -1175,6 +1178,7 @@ unsigned int GCHeap::GetGenerationWithRange (Object* object, uint8_t** ppStart, 
     heap_segment * hs = gc_heap::find_segment ((uint8_t*)object, FALSE);
 #ifdef FEATURE_NATIVEAOT
 #ifdef USE_REGIONS
+    managed_call_scope call_scope;
     return RhpGCHeapGetGenerationWithRange(
         reinterpret_cast<uint8_t*>(object),
         hs,
@@ -1196,6 +1200,7 @@ unsigned int GCHeap::GetGenerationWithRange (Object* object, uint8_t** ppStart, 
 #else //MULTIPLE_HEAPS
     gc_heap* hp = __this;
 #endif //MULTIPLE_HEAPS
+    managed_call_scope call_scope;
     return RhpGCHeapGetGenerationWithRange(
         reinterpret_cast<uint8_t*>(object),
         hs,
@@ -1294,6 +1299,7 @@ bool GCHeap::IsEphemeral (Object* object)
 #ifdef FEATURE_NATIVEAOT
 #ifdef USE_REGIONS
     gc_heap* hp = gc_heap::heap_of (o);
+    managed_call_scope call_scope;
     bool is_ephemeral = RhpGCHeapIsEphemeral(
         o,
         1U,
@@ -1307,6 +1313,7 @@ bool GCHeap::IsEphemeral (Object* object)
     return is_ephemeral;
 #else
     gc_heap* hp = gc_heap::heap_of (o);
+    managed_call_scope call_scope;
     return RhpGCHeapIsEphemeral(
         o,
         0U,
@@ -2545,6 +2552,7 @@ size_t GCHeap::ApproxTotalBytesInUse(BOOL small_heap_only)
 #endif //USE_REGIONS
 
     generation* generation_data = pGenGCHeap->generation_of (0);
+    managed_call_scope call_scope;
     return RhpGCHeapApproxTotalBytesInUse(
         small_heap_only != FALSE ? 1U : 0U,
         &pGenGCHeap->alloc_allocated,
@@ -2718,6 +2726,7 @@ void GCHeap::GetMemoryInfo(uint64_t* highMemLoadThresholdBytes,
                            int kind)
 {
 #ifdef FEATURE_NATIVEAOT
+    managed_call_scope call_scope;
     RhpGCHeapGetMemoryInfo(
         highMemLoadThresholdBytes,
         totalAvailableMemoryBytes,
@@ -2842,6 +2851,7 @@ void GCHeap::GetMemoryInfo(uint64_t* highMemLoadThresholdBytes,
 int64_t GCHeap::GetTotalPauseDuration()
 {
 #ifdef FEATURE_NATIVEAOT
+    managed_call_scope call_scope;
     return RhpGCHeapGetTotalPauseDuration(gc_heap::total_suspended_time);
 #else
     return (int64_t)(gc_heap::total_suspended_time * 10);
@@ -2856,6 +2866,7 @@ void GCHeap::EnumerateConfigurationValues(void* context, ConfigurationValueFunc 
 uint32_t GCHeap::GetMemoryLoad()
 {
 #ifdef FEATURE_NATIVEAOT
+    managed_call_scope call_scope;
     return RhpGCHeapGetMemoryLoad(&gc_heap::settings.exit_memory_load, &gc_heap::settings.entry_memory_load);
 #else
     uint32_t memory_load = 0;
@@ -2871,6 +2882,7 @@ uint32_t GCHeap::GetMemoryLoad()
 int GCHeap::GetGcLatencyMode()
 {
 #ifdef FEATURE_NATIVEAOT
+    managed_call_scope call_scope;
     return RhpGCHeapGetGcLatencyMode((int32_t)(pGenGCHeap->settings.pause_mode));
 #else
     return (int)(pGenGCHeap->settings.pause_mode);
@@ -2880,6 +2892,7 @@ int GCHeap::GetGcLatencyMode()
 int GCHeap::SetGcLatencyMode (int newLatencyMode)
 {
 #ifdef FEATURE_NATIVEAOT
+    managed_call_scope call_scope;
     return RhpGCHeapSetGcLatencyMode(
         &gc_heap::settings.pause_mode,
         &pGenGCHeap->settings.pause_mode,
@@ -2946,6 +2959,7 @@ int GCHeap::GetLOHCompactionMode()
 {
 #ifdef FEATURE_NATIVEAOT
 #ifdef FEATURE_LOH_COMPACTION
+    managed_call_scope call_scope;
     return RhpGCHeapGetLohCompactionMode(&pGenGCHeap->loh_compaction_mode);
 #else
     return loh_compaction_default;
@@ -2963,6 +2977,7 @@ void GCHeap::SetLOHCompactionMode (int newLOHCompactionMode)
 {
 #ifdef FEATURE_NATIVEAOT
 #ifdef FEATURE_LOH_COMPACTION
+    managed_call_scope call_scope;
     RhpGCHeapSetLohCompactionMode(&pGenGCHeap->loh_compaction_mode, newLOHCompactionMode);
 #endif // FEATURE_LOH_COMPACTION
 #else
@@ -3076,6 +3091,7 @@ size_t GCHeap::GetValidSegmentSize(bool large_seg)
 #endif //USE_REGIONS
 
 #ifdef FEATURE_NATIVEAOT
+    managed_call_scope call_scope;
     return RhpGCHeapGetValidSegmentSize(large_seg ? 1 : 0, large_segment_size, small_segment_size);
 #else
     return large_seg ? large_segment_size : small_segment_size;

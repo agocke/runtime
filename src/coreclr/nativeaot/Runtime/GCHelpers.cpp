@@ -1808,6 +1808,22 @@ extern "C" void F_CALL_CONV RhpGCHeapLeaveAllocationCritical()
     ThreadStore::GetCurrentThread()->LeaveGCAllocationCritical();
 }
 
+// Native GC code calls this before it calls into managed code on a thread that can be suspended, see managed_call_scope.
+// Returns 0 when the thread is protected already, or doesn't need it because nothing suspends it.
+extern "C" uint32_t F_CALL_CONV RhpGCHeapTryEnterManagedCall()
+{
+    Thread* pThread = ThreadStore::GetCurrentThreadIfAvailable();
+    if ((pThread == nullptr) || pThread->IsGCSpecial() || (pThread == ThreadStore::GetSuspendingThread()) ||
+        !pThread->IsCurrentThreadInCooperativeMode() || pThread->IsDoNotTriggerGcSet() ||
+        pThread->IsGCAllocationCriticalSet())
+    {
+        return 0;
+    }
+
+    pThread->EnterGCAllocationCritical();
+    return 1;
+}
+
 // Called without a transition while a GC allocation critical section holds an allocation lock, as native spin_and_switch does.
 extern "C" void F_CALL_CONV RhpGCHeapYieldProcessor()
 {

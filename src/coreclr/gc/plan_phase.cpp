@@ -1316,6 +1316,7 @@ size_t gc_heap::get_total_survived_size()
     }
 #endif // BACKGROUND_GC
 
+    managed_call_scope call_scope;
     return RhpGCHeapGetTotalSurvivedSize(
         reinterpret_cast<uint8_t**>(gc_heap::g_heaps),
         gc_heap::n_heaps,
@@ -1329,6 +1330,7 @@ size_t gc_heap::get_total_survived_size()
         total_generation_count);
 #else
     uint8_t* heap_source[] = { reinterpret_cast<uint8_t*>(pGenGCHeap) };
+    managed_call_scope call_scope;
     return RhpGCHeapGetTotalSurvivedSize(
         heap_source,
         1,
@@ -1365,6 +1367,7 @@ void gc_heap::get_total_allocated_since_last_gc (size_t* oh_allocated)
 #ifdef MULTIPLE_HEAPS
     static_assert(offsetof(gc_heap, allocated_since_last_gc) % alignof(size_t) == 0);
     static_assert(offsetof(gc_heap, allocated_since_last_gc) + sizeof(size_t) * total_oh_count <= sizeof(gc_heap));
+    managed_call_scope call_scope;
     RhpGCHeapGetTotalAllocatedSinceLastGC(
         reinterpret_cast<uint8_t**>(gc_heap::g_heaps),
         gc_heap::n_heaps,
@@ -1374,6 +1377,7 @@ void gc_heap::get_total_allocated_since_last_gc (size_t* oh_allocated)
         oh_allocated);
 #else
     uint8_t* heap_source[] = { reinterpret_cast<uint8_t*>(pGenGCHeap) };
+    managed_call_scope call_scope;
     RhpGCHeapGetTotalAllocatedSinceLastGC(
         heap_source,
         1,
@@ -1411,6 +1415,7 @@ size_t gc_heap::get_current_allocated()
     static_assert(offsetof(gc_heap, dynamic_data_table) % alignof(dynamic_data) == 0);
     static_assert(offsetof(gc_heap, dynamic_data_table) + sizeof(dynamic_data) * total_generation_count <= sizeof(gc_heap));
     uint8_t* heap_source[] = { reinterpret_cast<uint8_t*>(this) };
+    managed_call_scope call_scope;
     return RhpGCHeapGetTotalAllocated(
         heap_source,
         1,
@@ -1423,6 +1428,7 @@ size_t gc_heap::get_current_allocated()
         total_generation_count);
 #else
     uint8_t* heap_source[] = { reinterpret_cast<uint8_t*>(pGenGCHeap) };
+    managed_call_scope call_scope;
     return RhpGCHeapGetTotalAllocated(
         heap_source,
         1,
@@ -1452,6 +1458,7 @@ size_t gc_heap::get_total_allocated()
 #ifdef MULTIPLE_HEAPS
     static_assert(offsetof(gc_heap, dynamic_data_table) % alignof(dynamic_data) == 0);
     static_assert(offsetof(gc_heap, dynamic_data_table) + sizeof(dynamic_data) * total_generation_count <= sizeof(gc_heap));
+    managed_call_scope call_scope;
     return RhpGCHeapGetTotalAllocated(
         reinterpret_cast<uint8_t**>(gc_heap::g_heaps),
         gc_heap::n_heaps,
@@ -1464,6 +1471,7 @@ size_t gc_heap::get_total_allocated()
         total_generation_count);
 #else
     uint8_t* heap_source[] = { reinterpret_cast<uint8_t*>(pGenGCHeap) };
+    managed_call_scope call_scope;
     return RhpGCHeapGetTotalAllocated(
         heap_source,
         1,
@@ -1497,6 +1505,7 @@ size_t gc_heap::get_total_promoted()
 #ifdef MULTIPLE_HEAPS
     static_assert(offsetof(gc_heap, dynamic_data_table) % alignof(dynamic_data) == 0);
     static_assert(offsetof(gc_heap, dynamic_data_table) + sizeof(dynamic_data) * total_generation_count <= sizeof(gc_heap));
+    managed_call_scope call_scope;
     return RhpGCHeapGetTotalPromoted(
         reinterpret_cast<uint8_t**>(gc_heap::g_heaps),
         gc_heap::n_heaps,
@@ -1509,6 +1518,7 @@ size_t gc_heap::get_total_promoted()
         total_generation_count);
 #else
     uint8_t* heap_source[] = { reinterpret_cast<uint8_t*>(pGenGCHeap) };
+    managed_call_scope call_scope;
     return RhpGCHeapGetTotalPromoted(
         heap_source,
         1,
@@ -1665,6 +1675,7 @@ size_t gc_heap::get_current_gc_index (int gen_number)
 size_t gc_heap::current_generation_size (int gen_number)
 {
 #ifdef FEATURE_NATIVEAOT
+    managed_call_scope call_scope;
     return RhpGCHeapGetCurrentGenerationSize(
         reinterpret_cast<uint8_t*>(dynamic_data_of(gen_number)),
         offsetof(dynamic_data, current_size),
@@ -2187,6 +2198,7 @@ int gc_heap::generation_to_condemn (int n_initial,
     input.fragmentation_offset = offsetof(dynamic_data, fragmentation);
 
     gc_generation_to_condemn_output output = {};
+    managed_call_scope call_scope;
     RhpGCHeapGenerationToCondemn(&input, &output);
 
     *blocking_collection_p = output.blocking_collection ? TRUE : FALSE;
@@ -9349,6 +9361,7 @@ size_t gc_heap::generation_plan_size (int gen_number)
     const size_t generation_plan_allocation_start_offset = offsetof(generation, plan_allocation_start);
 #endif // USE_REGIONS
 
+    managed_call_scope call_scope;
     return RhpGCHeapGetGenerationSize(
         reinterpret_cast<uint8_t*>(generation_table),
         sizeof(generation),
@@ -9432,6 +9445,7 @@ size_t gc_heap::generation_size (int gen_number)
     const size_t generation_plan_allocation_start_offset = offsetof(generation, plan_allocation_start);
 #endif // USE_REGIONS
 
+    managed_call_scope call_scope;
     return RhpGCHeapGetGenerationSize(
         reinterpret_cast<uint8_t*>(generation_table),
         sizeof(generation),
@@ -9510,6 +9524,7 @@ size_t  gc_heap::compute_in (int gen_number)
     const uint32_t ephemeral_promotion_value = (ephemeral_promotion ? 1u : 0u);
 #endif // USE_REGIONS
 
+    managed_call_scope call_scope;
     return RhpGCHeapComputeIn(
         reinterpret_cast<uint8_t*>(generation_table),
         sizeof(generation),
@@ -9575,6 +9590,7 @@ size_t gc_heap::generation_fragmentation (generation* gen,
     heap_segment* generation_start_segment_value = heap_segment_rw(generation_start_segment(gen));
 #endif // USE_REGIONS
 
+    managed_call_scope call_scope;
     return RhpGCHeapGetGenerationFragmentation(
         reinterpret_cast<uint8_t*>(generation_table),
         sizeof(generation),
@@ -9684,6 +9700,7 @@ size_t gc_heap::generation_sizes (generation* gen, bool use_saved_p)
     uint8_t* generation_allocation_start_value = generation_allocation_start(gen);
 #endif // USE_REGIONS
 
+    managed_call_scope call_scope;
     return RhpGCHeapGetGenerationSizes(
         reinterpret_cast<uint8_t*>(generation_table),
         sizeof(generation),
@@ -9780,6 +9797,7 @@ bool gc_heap::decide_on_compaction_space()
 size_t gc_heap::estimated_reclaim (int gen_number)
 {
 #ifdef FEATURE_NATIVEAOT
+    managed_call_scope call_scope;
     return RhpGCHeapGetEstimatedReclaim(
         reinterpret_cast<uint8_t*>(dynamic_data_of(gen_number)),
         offsetof(dynamic_data, desired_allocation),
@@ -9812,6 +9830,7 @@ bool gc_heap::is_full_compacting_gc_productive()
 #ifdef USE_REGIONS
     heap_segment* gen1_start_region = generation_start_segment (generation_of (max_generation - 1));
     heap_segment* gen2_tail_region = generation_tail_region (generation_of (max_generation));
+    managed_call_scope call_scope;
     return RhpGCHeapIsFullCompactingGcProductive(
         1U,
         max_generation,
@@ -9824,6 +9843,7 @@ bool gc_heap::is_full_compacting_gc_productive()
         offsetof(heap_segment, allocated)) != 0;
 #else //USE_REGIONS
     generation* gen1 = generation_of (max_generation - 1);
+    managed_call_scope call_scope;
     return RhpGCHeapIsFullCompactingGcProductive(
         0U,
         max_generation,
@@ -10168,6 +10188,7 @@ size_t align_lower_good_size_allocation (size_t size)
 size_t gc_heap::approximate_new_allocation()
 {
 #ifdef FEATURE_NATIVEAOT
+    managed_call_scope call_scope;
     return RhpGCHeapGetApproximateNewAllocation(
         reinterpret_cast<uint8_t*>(dynamic_data_of(0)),
         offsetof(dynamic_data, min_size),
@@ -10181,6 +10202,7 @@ size_t gc_heap::approximate_new_allocation()
 bool gc_heap::check_against_hard_limit (size_t space_required)
 {
 #ifdef FEATURE_NATIVEAOT
+    managed_call_scope call_scope;
     bool can_fit = RhpGCHeapCheckAgainstHardLimit(
         space_required,
         heap_hard_limit,
@@ -10231,6 +10253,7 @@ bool gc_heap::sufficient_space_regions_for_allocation (size_t end_space, size_t 
     size_t total_alloc_space = end_space + free_regions_space;
     dprintf (REGIONS_LOG, ("h%d required %zd, end %zd + free %zd=%zd",
         heap_number, end_space_required, end_space, free_regions_space, total_alloc_space));
+    managed_call_scope call_scope;
     return RhpGCHeapSufficientSpaceRegionsForAllocation(
         end_space,
         end_space_required,
@@ -10273,6 +10296,7 @@ bool gc_heap::sufficient_space_regions (size_t end_space, size_t end_space_requi
     size_t total_alloc_space = end_space + free_regions_space;
     dprintf (REGIONS_LOG, ("h%d required %zd, end %zd + free %zd=%zd",
         heap_number, end_space_required, end_space, free_regions_space, total_alloc_space));
+    managed_call_scope call_scope;
     return RhpGCHeapSufficientSpaceRegions(
         end_space,
         end_space_required,
@@ -10303,6 +10327,7 @@ bool gc_heap::sufficient_space_regions (size_t end_space, size_t end_space_requi
 BOOL gc_heap::sufficient_space_end_seg (uint8_t* start, uint8_t* committed, uint8_t* reserved, size_t end_space_required)
 {
 #ifdef FEATURE_NATIVEAOT
+    managed_call_scope call_scope;
     return RhpGCHeapSufficientSpaceEndSeg(
         start,
         committed,
@@ -10336,6 +10361,7 @@ BOOL gc_heap::sufficient_space_end_seg (uint8_t* start, uint8_t* committed, uint
 size_t gc_heap::end_space_after_gc()
 {
 #ifdef FEATURE_NATIVEAOT
+    managed_call_scope call_scope;
     return RhpGCHeapGetEndSpaceAfterGC(
         reinterpret_cast<uint8_t*>(dynamic_data_of(0)),
         offsetof(dynamic_data, min_size),
@@ -10379,6 +10405,7 @@ BOOL gc_heap::ephemeral_gen_fit_p (gc_tuning_point tp)
     const size_t total_commit_space = 0;
 #endif //USE_REGIONS
 
+    managed_call_scope call_scope;
     return RhpGCHeapEphemeralGenFit(
         (int32_t)tp,
         use_regions,

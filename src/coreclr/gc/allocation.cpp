@@ -5521,6 +5521,7 @@ void gc_heap::balance_heaps (alloc_context* acontext)
                 view.home_hp_num = new_home_hp_num;
                 heap_select::get_heap_range_for_heap (new_home_hp_num, &view.start, &view.end);
                 view.alloc_count = acontext->get_alloc_count();
+                managed_call_scope call_scope;
                 max_hp = g_heaps[RhpGCHeapSelectAllocHeap (&view)];
 #else // BALANCE_HEAPS_IN_CSHARP
                 int start, end, finish;
@@ -5747,6 +5748,7 @@ gc_heap* gc_heap::balance_heaps_uoh (alloc_context* acontext, size_t alloc_size,
     view.heap_count = n_heaps;
     view.home_hp_num = heap_select::select_heap (acontext);
     heap_select::get_heap_range_for_heap (view.home_hp_num, &view.start, &view.end);
+    managed_call_scope call_scope;
     return g_heaps[RhpGCHeapSelectUohAllocHeap (&view)];
 #else // BALANCE_HEAPS_IN_CSHARP
     const int home_hp_num = heap_select::select_heap(acontext);

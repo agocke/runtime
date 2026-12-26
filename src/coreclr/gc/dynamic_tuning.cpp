@@ -722,6 +722,7 @@ size_t gc_heap::get_total_heap_size()
     static_assert(offsetof(gc_heap, generation_table) + sizeof(generation) * total_generation_count <= sizeof(gc_heap));
     static_assert(offsetof(gc_heap, ephemeral_heap_segment) % alignof(void*) == 0);
     static_assert(offsetof(gc_heap, ephemeral_heap_segment) + sizeof(void*) <= sizeof(gc_heap));
+    managed_call_scope call_scope;
     return RhpGCHeapGetTotalHeapSize(
         reinterpret_cast<uint8_t**>(gc_heap::g_heaps),
         gc_heap::n_heaps,
@@ -746,6 +747,7 @@ size_t gc_heap::get_total_heap_size()
 #endif // USE_REGIONS
 #else
     uint8_t* heap_source[] = { reinterpret_cast<uint8_t*>(pGenGCHeap) };
+    managed_call_scope call_scope;
     return RhpGCHeapGetTotalHeapSize(
         heap_source,
         1,
@@ -802,6 +804,7 @@ size_t gc_heap::get_total_fragmentation()
 #ifdef MULTIPLE_HEAPS
     static_assert(offsetof(gc_heap, generation_table) % alignof(generation) == 0);
     static_assert(offsetof(gc_heap, generation_table) + sizeof(generation) * total_generation_count <= sizeof(gc_heap));
+    managed_call_scope call_scope;
     return RhpGCHeapGetTotalFragmentation(
         reinterpret_cast<uint8_t**>(gc_heap::g_heaps),
         gc_heap::n_heaps,
@@ -813,6 +816,7 @@ size_t gc_heap::get_total_fragmentation()
         total_generation_count);
 #else
     uint8_t* heap_source[] = { reinterpret_cast<uint8_t*>(pGenGCHeap) };
+    managed_call_scope call_scope;
     return RhpGCHeapGetTotalFragmentation(
         heap_source,
         1,
@@ -851,6 +855,7 @@ size_t gc_heap::get_total_gen_fragmentation (int gen_number)
 #ifdef MULTIPLE_HEAPS
     static_assert(offsetof(gc_heap, generation_table) % alignof(generation) == 0);
     static_assert(offsetof(gc_heap, generation_table) + sizeof(generation) * total_generation_count <= sizeof(gc_heap));
+    managed_call_scope call_scope;
     return RhpGCHeapGetTotalGenerationFragmentation(
         reinterpret_cast<uint8_t**>(gc_heap::g_heaps),
         gc_heap::n_heaps,
@@ -862,6 +867,7 @@ size_t gc_heap::get_total_gen_fragmentation (int gen_number)
         gen_number);
 #else
     uint8_t* heap_source[] = { reinterpret_cast<uint8_t*>(pGenGCHeap) };
+    managed_call_scope call_scope;
     return RhpGCHeapGetTotalGenerationFragmentation(
         heap_source,
         1,
@@ -954,6 +960,7 @@ size_t gc_heap::get_total_gen_estimated_reclaim (int gen_number)
 #ifdef MULTIPLE_HEAPS
     static_assert(offsetof(gc_heap, dynamic_data_table) % alignof(dynamic_data) == 0);
     static_assert(offsetof(gc_heap, dynamic_data_table) + sizeof(dynamic_data) * total_generation_count <= sizeof(gc_heap));
+    managed_call_scope call_scope;
     return RhpGCHeapGetTotalGenerationEstimatedReclaim(
         reinterpret_cast<uint8_t**>(gc_heap::g_heaps),
         gc_heap::n_heaps,
@@ -968,6 +975,7 @@ size_t gc_heap::get_total_gen_estimated_reclaim (int gen_number)
         gen_number);
 #else
     uint8_t* heap_source[] = { reinterpret_cast<uint8_t*>(pGenGCHeap) };
+    managed_call_scope call_scope;
     return RhpGCHeapGetTotalGenerationEstimatedReclaim(
         heap_source,
         1,
@@ -1007,6 +1015,7 @@ size_t gc_heap::get_total_gen_size (int gen_number)
     static_assert(offsetof(gc_heap, generation_table) + sizeof(generation) * total_generation_count <= sizeof(gc_heap));
     static_assert(offsetof(gc_heap, ephemeral_heap_segment) % alignof(void*) == 0);
     static_assert(offsetof(gc_heap, ephemeral_heap_segment) + sizeof(void*) <= sizeof(gc_heap));
+    managed_call_scope call_scope;
     return RhpGCHeapGetTotalGenerationSize(
         reinterpret_cast<uint8_t**>(gc_heap::g_heaps),
         gc_heap::n_heaps,
@@ -1031,6 +1040,7 @@ size_t gc_heap::get_total_gen_size (int gen_number)
 #endif // USE_REGIONS
 #else
     uint8_t* heap_source[] = { reinterpret_cast<uint8_t*>(pGenGCHeap) };
+    managed_call_scope call_scope;
     return RhpGCHeapGetTotalGenerationSize(
         heap_source,
         1,
@@ -1102,6 +1112,7 @@ size_t gc_heap::committed_size()
     size_t free_regions_offset = 0;
 #endif // MULTIPLE_HEAPS
 
+    managed_call_scope call_scope;
     size_t total_committed = RhpGCHeapGetCommittedSize(
         heap_source,
         generation_source,
@@ -3824,6 +3835,7 @@ size_t gc_heap::compute_committed_bytes_per_heap(int oh, size_t& committed_bookk
 #endif // BACKGROUND_GC
     mark_array_committed_bytes += mark_array_bytes(freeable_segment, freeable_oh);
 
+    managed_call_scope call_scope;
     return RhpGCHeapComputeCommittedBytesPerHeap(
         heap_source,
         generation_source,
@@ -4053,6 +4065,7 @@ void gc_heap::compute_committed_bytes(size_t& total_committed, size_t& committed
     }
 #endif // USE_REGIONS
 
+    managed_call_scope call_scope;
     RhpGCHeapComputeCommittedBytes(
         heap_source,
 #ifdef MULTIPLE_HEAPS

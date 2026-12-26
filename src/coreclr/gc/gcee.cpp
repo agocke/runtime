@@ -377,6 +377,7 @@ void GCHeap::UpdatePostGCCounters()
 int GCHeap::GetLastGCPercentTimeInGC()
 {
 #ifdef FEATURE_NATIVEAOT
+    managed_call_scope call_scope;
     return RhpGCHeapGetLastGCPercentTimeInGC(g_percentTimeInGCSinceLastGC);
 #else
     return (int)(g_percentTimeInGCSinceLastGC);
@@ -386,6 +387,7 @@ int GCHeap::GetLastGCPercentTimeInGC()
 size_t GCHeap::GetLastGCGenerationSize(int gen)
 {
 #ifdef FEATURE_NATIVEAOT
+    managed_call_scope call_scope;
     return RhpGCHeapGetLastGCGenerationSize(g_GenerationSizes, gen);
 #else
     return g_GenerationSizes[gen];
@@ -395,6 +397,7 @@ size_t GCHeap::GetLastGCGenerationSize(int gen)
 size_t GCHeap::GetCurrentObjSize()
 {
 #ifdef FEATURE_NATIVEAOT
+    managed_call_scope call_scope;
     return RhpGCHeapGetCurrentObjSize(totalSurvivedSize, gc_heap::get_total_allocated());
 #else
     return (totalSurvivedSize + gc_heap::get_total_allocated());
@@ -410,6 +413,7 @@ size_t GCHeap::GetLastGCStartTime(int generation)
     gc_heap* hp = pGenGCHeap;
 #endif //MULTIPLE_HEAPS
 
+    managed_call_scope call_scope;
     return RhpGCHeapGetLastGCStartTime(dd_time_clock(hp->dynamic_data_of(generation)));
 #else
 #ifdef MULTIPLE_HEAPS
@@ -431,6 +435,7 @@ size_t GCHeap::GetLastGCDuration(int generation)
     gc_heap* hp = pGenGCHeap;
 #endif //MULTIPLE_HEAPS
 
+    managed_call_scope call_scope;
     return RhpGCHeapGetLastGCDuration(dd_gc_elapsed_time(hp->dynamic_data_of(generation)));
 #else
 #ifdef MULTIPLE_HEAPS
@@ -446,6 +451,7 @@ size_t GCHeap::GetLastGCDuration(int generation)
 size_t GCHeap::GetNow()
 {
 #ifdef FEATURE_NATIVEAOT
+    managed_call_scope call_scope;
     return RhpGCHeapGetNow(GetHighPrecisionTimeStamp());
 #else
     return (size_t)(GetHighPrecisionTimeStamp() / 1000);
@@ -711,6 +717,7 @@ bool GCHeap::RuntimeStructuresValid()
 void GCHeap::SetSuspensionPending(bool fSuspensionPending)
 {
 #ifdef FEATURE_NATIVEAOT
+    managed_call_scope call_scope;
     RhpGCHeapSetSuspensionPending(&g_fSuspensionPending, fSuspensionPending ? 1 : 0);
 #else
     if (fSuspensionPending)
@@ -741,6 +748,7 @@ uint64_t GCHeap::GetGenerationBudget(int generation)
     static_assert(offsetof(gc_heap, dynamic_data_table) % alignof(dynamic_data) == 0);
     static_assert(offsetof(gc_heap, dynamic_data_table) + sizeof(dynamic_data) * total_generation_count <= sizeof(gc_heap));
 
+    managed_call_scope call_scope;
     return RhpGCHeapGetGenerationBudget(
         reinterpret_cast<uint8_t**>(gc_heap::g_heaps),
         gc_heap::n_heaps,
@@ -750,6 +758,7 @@ uint64_t GCHeap::GetGenerationBudget(int generation)
         generation);
 #else
     uint8_t* dynamic_data_source = reinterpret_cast<uint8_t*>(pGenGCHeap->dynamic_data_of(0));
+    managed_call_scope call_scope;
     return RhpGCHeapGetGenerationBudget(
         &dynamic_data_source,
         1,
