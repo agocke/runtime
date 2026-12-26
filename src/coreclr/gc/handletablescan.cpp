@@ -357,6 +357,7 @@ BOOL TypesRequireUserDataScanning(HandleTable *pTable, const uint32_t *types, ui
     return FALSE;
 }
 
+#ifndef HANDLE_SCAN_IN_CSHARP
 /*
  * BuildAgeMask
  *
@@ -381,6 +382,7 @@ uint32_t BuildAgeMask(uint32_t uGen, uint32_t uMaxGen)
     // pack up a word with age bytes and fill bytes pre-folded as well
     return PREFOLD_FILL_INTO_AGEMASK(uGen | (uGen << 8) | (uGen << 16) | (uGen << 24));
 }
+#endif // !HANDLE_SCAN_IN_CSHARP
 
 /*--------------------------------------------------------------------------*/
 
@@ -392,6 +394,7 @@ uint32_t BuildAgeMask(uint32_t uGen, uint32_t uMaxGen)
  *
  ****************************************************************************/
 
+#ifndef HANDLE_SCAN_IN_CSHARP
 /*
  * ARRAYSCANPROC
  *
@@ -746,8 +749,32 @@ void CALLBACK BlockScanBlocksEphemeral(PTR_TableSegment pSegment, uint32_t uBloc
     pInfo->DEBUG_BlocksScanned += uCount;
 #endif
 }
+#endif // !HANDLE_SCAN_IN_CSHARP
 
 #ifndef DACCESS_COMPILE
+#ifdef HANDLE_SCAN_IN_CSHARP
+#ifdef HOST_64BIT
+static_assert(offsetof(ScanCallbackInfo, dwAgeMask) == 40);
+static_assert(offsetof(ScanCallbackInfo, DEBUG_HandlesActuallyScanned) == 56);
+#endif // HOST_64BIT
+static_assert(offsetof(TableSegment, rgGeneration) == 0);
+static_assert(offsetof(TableSegment, rgBlockType) == HANDLE_BLOCKS_PER_SEGMENT * (HANDLE_CLUMPS_PER_BLOCK + 1 + HANDLE_HANDLES_PER_BLOCK / BITS_PER_BYTE));
+static_assert(offsetof(TableSegment, rgUserData) == offsetof(TableSegment, rgBlockType) + HANDLE_BLOCKS_PER_SEGMENT);
+static_assert(offsetof(TableSegment, rgValue) == HANDLE_HEADER_SIZE);
+static_assert((HANDLE_HEADER_SIZE == 0x1000) && (HANDLE_SEGMENT_SIZE == 0x10000) && (HANDLE_HANDLES_PER_CLUMP == 16));
+static_assert((HNDTYPE_DEPENDENT == 6) && (HNDGCF_AGE == 1) && (BLOCK_INVALID == 0xff));
+static_assert(NEXT_CLUMP_IN_MASK(0x100) == 1);
+
+extern "C" void F_CALL_CONV RhpGCHeapScanHandle(HANDLESCANPROC scan_proc, _UNCHECKED_OBJECTREF* handle, uintptr_t* user_data, uintptr_t param1, uintptr_t param2)
+{
+    scan_proc (handle, user_data, param1, param2);
+}
+
+extern "C" int32_t F_CALL_CONV RhpGCHeapGetHandleAge(Object* obj)
+{
+    return GetConvertedGeneration (obj);
+}
+#else // HANDLE_SCAN_IN_CSHARP
 /*
  * BlockAgeBlocksEphemeral
  *
@@ -909,6 +936,7 @@ void CALLBACK BlockResetAgeMapForBlocks(TableSegment *pSegment, uint32_t uBlock,
     } while (pdwGen < pdwGenLast);
 #endif
 }
+#endif // HANDLE_SCAN_IN_CSHARP
 
 static void VerifyObject(_UNCHECKED_OBJECTREF from, _UNCHECKED_OBJECTREF obj)
 {

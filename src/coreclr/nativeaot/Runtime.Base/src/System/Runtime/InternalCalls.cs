@@ -285,6 +285,17 @@ namespace System.Runtime
         internal static extern unsafe int RhpGCHeapServoTuneCondemnedGeneration(
             int generation, int* blockingCollection, uint* reasonConditions);
 
+        // Calls a HANDLESCANPROC.
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapScanHandle")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapScanHandle(
+            void* scanProcedure, nuint* handle, nuint* userData, nuint parameter1, nuint parameter2);
+
+        // The generation of an object that a handle refers to. Objects outside of the GC heap are in the max generation.
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapGetHandleAge")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe int RhpGCHeapGetHandleAge(byte* obj);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapIsPromoted")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe uint RhpGCHeapIsPromoted(byte* obj);
