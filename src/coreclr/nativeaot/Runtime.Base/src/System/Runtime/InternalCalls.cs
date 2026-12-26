@@ -285,6 +285,15 @@ namespace System.Runtime
         internal static extern unsafe int RhpGCHeapServoTuneCondemnedGeneration(
             int generation, int* blockingCollection, uint* reasonConditions);
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapIsPromoted")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe uint RhpGCHeapIsPromoted(byte* obj);
+
+        // Finalizes an object right away if its type wants this. Returns whether it did.
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapEagerFinalized")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe uint RhpGCHeapEagerFinalized(byte* obj);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapTrimYoungestDesired")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapTrimYoungestDesired(byte* heap);

@@ -1436,6 +1436,16 @@ extern "C" int32_t F_CALL_CONV RhpGCHeapServoTuneCondemnedGeneration(int32_t gen
     return RhpGCHeapServoTuneCondemnedGenerationWorkstation(gen_number, blocking_collection_p, reason_conditions);
 }
 
+extern "C" uint32_t F_CALL_CONV RhpGCHeapIsPromoted(Object* obj)
+{
+    return GCHeapUtilities::GetGCHeap()->IsPromoted(obj) ? 1 : 0;
+}
+
+extern "C" uint32_t F_CALL_CONV RhpGCHeapEagerFinalized(Object* obj)
+{
+    return GCToEEInterface::EagerFinalized(obj) ? 1 : 0;
+}
+
 extern "C" void F_CALL_CONV RhpGCHeapTrimYoungestDesired(void* heap)
 {
 #ifdef FEATURE_SVR_GC

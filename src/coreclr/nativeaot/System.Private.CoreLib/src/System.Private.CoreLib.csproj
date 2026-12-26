@@ -542,6 +542,9 @@
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.RegionLists.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.RegionLists.cs</Link>
     </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.Finalization.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.Finalization.cs</Link>
+    </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.Gc.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.Gc.cs</Link>
     </Compile>

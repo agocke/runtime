@@ -6311,6 +6311,7 @@ private:
 
     static const int MaxSeg = FreeListSeg;
 
+    // The fields up to m_PromotedCount have to match FinalizeQueue in GCHeap.Finalization.cs.
     PTR_PTR_Object m_FillPointers[total_generation_count + ExtraSegCount];
     PTR_PTR_Object m_Array;
     PTR_PTR_Object m_EndArray;
@@ -6322,9 +6323,11 @@ private:
 #endif // _DEBUG
 
     BOOL GrowArray();
+#ifndef RELOCATE_COMPACT_IN_CSHARP
     void MoveItem (Object** fromIndex,
                    unsigned int fromSeg,
                    unsigned int toSeg);
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
     inline PTR_PTR_Object& SegQueue (unsigned int Seg)
     {

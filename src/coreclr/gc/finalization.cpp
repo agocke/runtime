@@ -3,6 +3,29 @@
 
 #include "gcinternal.h"
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+// Has to match FinalizeGenerationView in GCHeap.Finalization.cs.
+struct finalize_generation_view
+{
+    uint8_t* lowest_address;
+    uint8_t* highest_address;
+    uint8_t* region_map;
+    uint32_t region_shr;
+    uint32_t region_generation_mask;
+};
+
+static_assert(offsetof(finalize_generation_view, region_generation_mask) == sizeof(size_t) * 3 + sizeof(uint32_t));
+
+extern "C" void F_CALL_CONV RhpGCHeapAddFinalizeItem(void* queue, int32_t gen_number, Object* obj);
+extern "C" Object* F_CALL_CONV RhpGCHeapTakeFinalizeItem(void* queue, int32_t only_non_critical);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapScanForFinalization(void* queue, int32_t gen_number);
+extern "C" void F_CALL_CONV RhpGCHeapUpdateFinalizeGenerations(
+    void* queue, finalize_generation_view* view, int32_t gen_number, int32_t max_gen_number, uint32_t gen_0_empty_p);
+extern "C" void F_CALL_CONV RhpGCHeapGrowFinalizeQueue(void* queue, Object** new_array, size_t new_size);
+extern "C" void F_CALL_CONV RhpGCHeapMergeFinalizeQueues(void* queue, void* other, Object** new_array, size_t new_size);
+extern "C" void F_CALL_CONV RhpGCHeapSplitFinalizeQueue(void* queue, void* other);
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 #ifdef SERVER_GC
 namespace SVR {
 #else // SERVER_GC
@@ -39,6 +62,14 @@ bool CFinalize::Initialize()
         NOTHROW;
         GC_NOTRIGGER;
     } CONTRACTL_END;
+
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    static_assert(total_generation_count == 5);
+    static_assert(offsetof(CFinalize, m_Array) == sizeof(size_t) * 7);
+    static_assert(offsetof(CFinalize, m_EndArray) == sizeof(size_t) * 8);
+    static_assert(offsetof(CFinalize, m_PromotedCount) == sizeof(size_t) * 9);
+    static_assert(BIT_SBLK_FINALIZER_RUN == 0x40000000);
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
     const int INITIAL_FINALIZER_ARRAY_SIZE = 100;
     m_Array = new (nothrow)(Object*[INITIAL_FINALIZER_ARRAY_SIZE]);
@@ -178,8 +209,10 @@ CFinalize::RegisterForFinalization (int gen, Object* obj, size_t size)
 
     EnterFinalizeLock();
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
     // Adjust gen
     unsigned int dest = gen_segment (gen);
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
     // Adjust boundary for segments so that GC will keep objects alive.
     Object*** s_i = &SegQueue (FreeListSeg);
@@ -203,6 +236,12 @@ CFinalize::RegisterForFinalization (int gen, Object* obj, size_t size)
             return false;
         }
     }
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    {
+        managed_call_scope call_scope;
+        RhpGCHeapAddFinalizeItem (this, gen, obj);
+    }
+#else // RELOCATE_COMPACT_IN_CSHARP
     Object*** end_si = &SegQueueLimit (dest);
     do
     {
@@ -223,6 +262,7 @@ CFinalize::RegisterForFinalization (int gen, Object* obj, size_t size)
     **s_i = obj;
     // increment the fill pointer
     (*s_i)++;
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
     LeaveFinalizeLock();
 
@@ -235,6 +275,12 @@ CFinalize::GetNextFinalizableObject (BOOL only_non_critical)
     Object* obj = 0;
     EnterFinalizeLock();
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    {
+        managed_call_scope call_scope;
+        obj = RhpGCHeapTakeFinalizeItem (this, only_non_critical);
+    }
+#else // RELOCATE_COMPACT_IN_CSHARP
     if (!IsSegEmpty(FinalizerListSeg))
     {
         obj =  *(--SegQueueLimit (FinalizerListSeg));
@@ -246,6 +292,7 @@ CFinalize::GetNextFinalizableObject (BOOL only_non_critical)
         obj =  *(--SegQueueLimit (CriticalFinalizerListSeg));
         --SegQueueLimit (FinalizerListSeg);
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
     if (obj)
     {
         dprintf (3, ("running finalizer for %p (mt: %p)", obj, method_table (obj)));
@@ -260,6 +307,7 @@ CFinalize::GetNumberFinalizableObjects()
     return SegQueueLimit(FinalizerMaxSeg) - SegQueue(FinalizerStartSeg);
 }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 void
 CFinalize::MoveItem (Object** fromIndex,
                      unsigned int fromSeg,
@@ -293,6 +341,7 @@ CFinalize::MoveItem (Object** fromIndex,
         srcIndex = destIndex;
     }
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 void
 CFinalize::GcScanRoots (promote_func* fn, int hn, ScanContext *pSC)
@@ -351,6 +400,12 @@ CFinalize::ScanForFinalization (promote_func* pfn, int gen, gc_heap* hp)
 
     BOOL finalizedFound = FALSE;
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    {
+        managed_call_scope call_scope;
+        finalizedFound = (RhpGCHeapScanForFinalization (this, gen) != 0);
+    }
+#else // RELOCATE_COMPACT_IN_CSHARP
     //start with gen and explore all the younger generations.
     unsigned int startSeg = gen_segment (gen);
     {
@@ -413,6 +468,7 @@ CFinalize::ScanForFinalization (promote_func* pfn, int gen, gc_heap* hp)
     }
     finalizedFound = !IsSegEmpty(FinalizerListSeg) ||
                      !IsSegEmpty(CriticalFinalizerListSeg);
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
     if (finalizedFound)
     {
@@ -471,6 +527,18 @@ CFinalize::RelocateFinalizationData (int gen, gc_heap* hp)
 void
 CFinalize::UpdatePromotedGenerations (int gen, BOOL gen_0_empty_p)
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    dprintf(3, ("UpdatePromotedGenerations gen=%d, gen_0_empty_p=%d", gen, gen_0_empty_p));
+
+    finalize_generation_view view;
+    view.lowest_address = g_gc_lowest_address;
+    view.highest_address = g_gc_highest_address;
+    view.region_map = (uint8_t*)gc_heap::map_region_to_generation_skewed;
+    view.region_shr = (uint32_t)gc_heap::min_segment_size_shr;
+    view.region_generation_mask = gc_heap::RI_GEN_MASK;
+    managed_call_scope call_scope;
+    RhpGCHeapUpdateFinalizeGenerations (this, &view, gen, max_generation, gen_0_empty_p);
+#else // RELOCATE_COMPACT_IN_CSHARP
     dprintf(3, ("UpdatePromotedGenerations gen=%d, gen_0_empty_p=%d", gen, gen_0_empty_p));
 
     // update the generation fill pointers.
@@ -518,6 +586,7 @@ CFinalize::UpdatePromotedGenerations (int gen, BOOL gen_0_empty_p)
             }
         }
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 BOOL
@@ -531,6 +600,15 @@ CFinalize::GrowArray()
     {
         return FALSE;
     }
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    Object** oldArray = m_Array;
+    dprintf (3, ("Grow finalizer array [%p,%p[ -> [%p,%p[", m_Array, m_EndArray, newArray, &newArray[newArraySize]));
+    {
+        managed_call_scope call_scope;
+        RhpGCHeapGrowFinalizeQueue (this, newArray, newArraySize);
+    }
+    delete[] oldArray;
+#else // RELOCATE_COMPACT_IN_CSHARP
     memcpy (newArray, m_Array, oldArraySize*sizeof(Object*));
 
     dprintf (3, ("Grow finalizer array [%p,%p[ -> [%p,%p[", m_Array, m_EndArray, newArray, &m_Array[newArraySize]));
@@ -543,6 +621,7 @@ CFinalize::GrowArray()
     delete[] m_Array;
     m_Array = newArray;
     m_EndArray = &m_Array [newArraySize];
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
     return TRUE;
 }
@@ -578,6 +657,17 @@ bool CFinalize::MergeFinalizationData (CFinalize* other_fq)
         }
     }
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    Object** oldArray = m_Array;
+    {
+        managed_call_scope call_scope;
+        RhpGCHeapMergeFinalizeQueues (this, other_fq, newArray, neededArraySize);
+    }
+    if (oldArray != newArray)
+    {
+        delete[] oldArray;
+    }
+#else // RELOCATE_COMPACT_IN_CSHARP
     // Since the target might be the original array (with the original data),
     // the order of copying must not overwrite any data until it has been
     // copied.
@@ -613,6 +703,7 @@ bool CFinalize::MergeFinalizationData (CFinalize* other_fq)
         m_Array = newArray;
         m_EndArray = &m_Array [neededArraySize];
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
     return true;
 }
 
@@ -649,6 +740,10 @@ bool CFinalize::SplitFinalizationData (CFinalize* other_fq)
         other_fq->m_EndArray = &other_fq->m_Array[otherNeededArraySize];
     }
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    managed_call_scope call_scope;
+    RhpGCHeapSplitFinalizeQueue (this, other_fq);
+#else // RELOCATE_COMPACT_IN_CSHARP
     // move half of the items in each section over to the other queue
     PTR_PTR_Object newFillPointers[MaxSeg];
     PTR_PTR_Object segQueue = m_Array;
@@ -678,6 +773,7 @@ bool CFinalize::SplitFinalizationData (CFinalize* other_fq)
     {
         m_FillPointers[i] = newFillPointers[i];
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
     return true;
 }
