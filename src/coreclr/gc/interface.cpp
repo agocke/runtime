@@ -2261,6 +2261,16 @@ retry:
 
     if (CollectionCountAtEntry == CurrentCollectionCount)
     {
+#ifdef BACKGROUND_GC
+        // While a background GC runs we only do ephemeral GCs, so the gen2 count cannot change until
+        // it is done. Retrying without waiting would do ephemeral GCs back to back, which can keep the
+        // background GC from ever finishing.
+        if ((generation == max_generation) && gc_heap::background_running_p())
+        {
+            pGenGCHeap->background_gc_wait();
+        }
+#endif //BACKGROUND_GC
+
         goto retry;
     }
 
