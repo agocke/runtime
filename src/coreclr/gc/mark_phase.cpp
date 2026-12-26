@@ -106,26 +106,6 @@ struct survived_bytes_view
     int segment_shift;
 };
 
-struct equalize_regions_view
-{
-    void** heaps;
-    void** generations;
-    size_t** committed_by_oh;
-    size_t* survived_per_heap;
-    int* next_heap_in_size_class;
-    uint8_t* seg_mapping_table;
-    size_t seg_mapping_entry_size;
-    size_t offset_start_segment;
-    size_t offset_tail_region;
-    size_t offset_tail_ro_region;
-    size_t offset_heap;
-    size_t offset_survived;
-    size_t region_header_size;
-    int heap_count;
-    int segment_shift;
-};
-
-static_assert(offsetof(equalize_regions_view, segment_shift) == sizeof(void*) * 13 + sizeof(int));
 static_assert(offsetof(mark_list_pieces_view, segment_shift) == sizeof(void*) * 8);
 static_assert(offsetof(survived_bytes_view, segment_shift) == sizeof(void*) * 5 + sizeof(int));
 
@@ -137,7 +117,6 @@ extern "C" uint8_t** F_CALL_CONV RhpGCHeapEqualizeMarkLists(
     int heap_count,
     int this_heap_number);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapSplitMarkList(mark_list_pieces_view* view);
-extern "C" void F_CALL_CONV RhpGCHeapEqualizePromotedBytes(equalize_regions_view* view);
 extern "C" void F_CALL_CONV RhpGCHeapSyncPromotedBytes(survived_bytes_view* view, void* first_region);
 #endif // RELOCATE_COMPACT_IN_CSHARP
 
@@ -1513,6 +1492,105 @@ void gc_heap::sync_promoted_bytes()
     }
 }
 
+#if defined(RELOCATE_COMPACT_IN_CSHARP) && defined(MULTIPLE_HEAPS)
+struct equalize_regions_view
+{
+    void** heaps;
+    void** generations;
+    size_t** committed_by_oh;
+    size_t* survived_per_heap;
+    int* next_heap_in_size_class;
+    uint8_t* seg_mapping_table;
+    size_t seg_mapping_entry_size;
+    size_t offset_start_segment;
+    size_t offset_tail_region;
+    size_t offset_tail_ro_region;
+    size_t offset_heap;
+    size_t offset_survived;
+    size_t region_header_size;
+    int heap_count;
+    int segment_shift;
+};
+
+static_assert(offsetof(equalize_regions_view, segment_shift) == sizeof(void*) * 13 + sizeof(int));
+
+extern "C" void F_CALL_CONV RhpGCHeapEqualizePromotedBytes(equalize_regions_view* view);
+extern "C" void F_CALL_CONV RhpGCHeapSetAllocatedAsSurvived(equalize_regions_view* view);
+extern "C" void F_CALL_CONV RhpGCHeapMoveRegionsFromRetiredHeaps(equalize_regions_view* view, int new_heap_count);
+
+struct equalize_regions_heaps
+{
+    void* heaps[MAX_SUPPORTED_HEAPS];
+    void* generations[MAX_SUPPORTED_HEAPS];
+#ifdef _DEBUG
+    size_t* committed_by_oh[MAX_SUPPORTED_HEAPS];
+#endif // _DEBUG
+};
+
+void gc_heap::init_equalize_regions_view (equalize_regions_view* view, equalize_regions_heaps* heaps, int heap_count)
+{
+    static_assert((heap_segment_flags_loh == 8) && (heap_segment_flags_poh == 512));
+    static_assert(((int)gc_oh_num::soh == 0) && ((int)gc_oh_num::loh == 1) && ((int)gc_oh_num::poh == 2));
+
+    view->heaps = heaps->heaps;
+    view->generations = heaps->generations;
+    view->seg_mapping_table = reinterpret_cast<uint8_t*>(seg_mapping_table);
+    view->seg_mapping_entry_size = sizeof(seg_mapping);
+    view->offset_start_segment = offsetof(generation, start_segment);
+    view->offset_tail_region = offsetof(generation, tail_region);
+    view->offset_tail_ro_region = offsetof(generation, tail_ro_region);
+    view->offset_heap = offsetof(heap_segment, heap);
+    view->offset_survived = offsetof(heap_segment, survived);
+    view->region_header_size = sizeof(aligned_plug_and_gap);
+    view->heap_count = heap_count;
+    view->segment_shift = min_segment_size_shr;
+    for (int i = 0; i < heap_count; i++)
+    {
+        heaps->heaps[i] = g_heaps[i];
+#ifdef _DEBUG
+        heaps->committed_by_oh[i] = g_heaps[i]->committed_by_oh_per_heap;
+#endif // _DEBUG
+    }
+#ifdef _DEBUG
+    view->committed_by_oh = heaps->committed_by_oh;
+#endif // _DEBUG
+}
+
+void gc_heap::set_equalize_regions_generation (equalize_regions_view* view, int gen_idx)
+{
+    for (int i = 0; i < view->heap_count; i++)
+    {
+        view->generations[i] = g_heaps[i]->generation_of (gen_idx);
+    }
+}
+
+#ifdef DYNAMIC_HEAP_COUNT
+void gc_heap::set_allocated_as_survived (int heap_count)
+{
+    equalize_regions_heaps heaps;
+    equalize_regions_view view{};
+    init_equalize_regions_view (&view, &heaps, heap_count);
+    for (int gen_idx = 0; gen_idx < total_generation_count; gen_idx++)
+    {
+        set_equalize_regions_generation (&view, gen_idx);
+        RhpGCHeapSetAllocatedAsSurvived (&view);
+    }
+}
+
+void gc_heap::move_regions_from_retired_heaps (int old_n_heaps, int new_n_heaps)
+{
+    equalize_regions_heaps heaps;
+    equalize_regions_view view{};
+    init_equalize_regions_view (&view, &heaps, old_n_heaps);
+    for (int gen_idx = 0; gen_idx < total_generation_count; gen_idx++)
+    {
+        set_equalize_regions_generation (&view, gen_idx);
+        RhpGCHeapMoveRegionsFromRetiredHeaps (&view, new_n_heaps);
+    }
+}
+#endif //DYNAMIC_HEAP_COUNT
+#endif // RELOCATE_COMPACT_IN_CSHARP && MULTIPLE_HEAPS
+
 void gc_heap::equalize_promoted_bytes(int condemned_gen_number)
 {
 #ifdef MULTIPLE_HEAPS
@@ -1525,44 +1603,18 @@ void gc_heap::equalize_promoted_bytes(int condemned_gen_number)
     int stop_gen_idx = get_stop_generation_index (condemned_gen_number);
 
 #ifdef RELOCATE_COMPACT_IN_CSHARP
-    void* heaps[MAX_SUPPORTED_HEAPS];
-    void* generations[MAX_SUPPORTED_HEAPS];
+    equalize_regions_heaps heaps;
     size_t survived_per_heap[MAX_SUPPORTED_HEAPS];
     int next_heap_in_class[MAX_SUPPORTED_HEAPS];
 
     equalize_regions_view view{};
-    view.heaps = heaps;
-    view.generations = generations;
+    init_equalize_regions_view (&view, &heaps, n_heaps);
     view.survived_per_heap = survived_per_heap;
     view.next_heap_in_size_class = next_heap_in_class;
-    view.seg_mapping_table = reinterpret_cast<uint8_t*>(seg_mapping_table);
-    view.seg_mapping_entry_size = sizeof(seg_mapping);
-    view.offset_start_segment = offsetof(generation, start_segment);
-    view.offset_tail_region = offsetof(generation, tail_region);
-    view.offset_tail_ro_region = offsetof(generation, tail_ro_region);
-    view.offset_heap = offsetof(heap_segment, heap);
-    view.offset_survived = offsetof(heap_segment, survived);
-    view.region_header_size = sizeof(aligned_plug_and_gap);
-    view.heap_count = n_heaps;
-    view.segment_shift = min_segment_size_shr;
-    static_assert((heap_segment_flags_loh == 8) && (heap_segment_flags_poh == 512));
-    static_assert(((int)gc_oh_num::soh == 0) && ((int)gc_oh_num::loh == 1) && ((int)gc_oh_num::poh == 2));
-#ifdef _DEBUG
-    size_t* committed_by_oh[MAX_SUPPORTED_HEAPS];
-    view.committed_by_oh = committed_by_oh;
-#endif // _DEBUG
 
     for (int gen_idx = highest_gen_number; gen_idx >= stop_gen_idx; gen_idx--)
     {
-        for (int i = 0; i < n_heaps; i++)
-        {
-            heaps[i] = g_heaps[i];
-            generations[i] = g_heaps[i]->generation_of (gen_idx);
-#ifdef _DEBUG
-            committed_by_oh[i] = g_heaps[i]->committed_by_oh_per_heap;
-#endif // _DEBUG
-        }
-
+        set_equalize_regions_generation (&view, gen_idx);
         RhpGCHeapEqualizePromotedBytes (&view);
 
         // check we didn't screw up the data structures

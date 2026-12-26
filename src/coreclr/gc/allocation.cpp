@@ -313,6 +313,7 @@ void allocator::count_items (gc_heap* this_hp, size_t* fl_items_count, size_t* f
     *fl_items_for_oh_count = num_fl_items_for_oh;
 }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 #ifdef DOUBLY_LINKED_FL
 void min_fl_list_info::thread_item (uint8_t* item)
 {
@@ -479,6 +480,7 @@ void allocator::merge_items (gc_heap* current_heap, int to_num_heaps, int from_n
         }
     }
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 #endif //DYNAMIC_HEAP_COUNT
 
 void allocator::clear()

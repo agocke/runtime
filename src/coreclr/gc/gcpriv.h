@@ -1215,11 +1215,13 @@ struct min_fl_list_info
     uint8_t* head;
     uint8_t* tail;
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 #ifdef DOUBLY_LINKED_FL
     void thread_item (uint8_t* item);
 #endif //DOUBLY_LINKED_FL
 
     void thread_item_no_prev (uint8_t* item);
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 };
 #endif //DYNAMIC_HEAP_COUNT
 
@@ -1377,6 +1379,7 @@ public:
 
 #ifdef DYNAMIC_HEAP_COUNT
     void count_items (gc_heap* this_hp, size_t* fl_items_count, size_t* fl_items_for_oh_count);
+#ifndef RELOCATE_COMPACT_IN_CSHARP
     void rethread_items (size_t* num_total_fl_items,
                          size_t* num_total_fl_items_rethread,
                          gc_heap* current_heap,
@@ -1384,6 +1387,7 @@ public:
                          size_t* free_list_space_per_heap,
                          int num_heap);
     void merge_items (gc_heap* current_heap, int to_num_heaps, int from_num_heaps);
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 #endif //DYNAMIC_HEAP_COUNT
 
     void copy_to_alloc_list (alloc_list* toalist);
@@ -2697,6 +2701,12 @@ private:
     PER_HEAP_ISOLATED_METHOD void assign_new_budget (int gen_number, size_t desired_per_heap);
     PER_HEAP_METHOD bool prepare_rethread_fl_items();
     PER_HEAP_METHOD void rethread_fl_items(int gen_idx);
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    PER_HEAP_METHOD void init_move_free_items_view (struct move_free_items_view* view, int gen_idx);
+    PER_HEAP_ISOLATED_METHOD void set_allocated_as_survived (int heap_count);
+    PER_HEAP_ISOLATED_METHOD void move_regions_from_retired_heaps (int old_n_heaps, int new_n_heaps);
+    PER_HEAP_ISOLATED_METHOD void redistribute_budgets (int old_n_heaps, int new_n_heaps);
+#endif // RELOCATE_COMPACT_IN_CSHARP
     PER_HEAP_ISOLATED_METHOD void merge_fl_from_other_heaps (int gen_idx, int to_n_heaps, int from_n_heaps);
 #endif //DYNAMIC_HEAP_COUNT
 
@@ -3157,6 +3167,10 @@ private:
     PER_HEAP_METHOD void thread_rw_region_front (int gen_idx, heap_segment* region);
 
     PER_HEAP_ISOLATED_METHOD void equalize_promoted_bytes (int condemned_gen_number);
+#if defined(RELOCATE_COMPACT_IN_CSHARP) && defined(MULTIPLE_HEAPS)
+    PER_HEAP_ISOLATED_METHOD void init_equalize_regions_view (struct equalize_regions_view* view, struct equalize_regions_heaps* heaps, int heap_count);
+    PER_HEAP_ISOLATED_METHOD void set_equalize_regions_generation (struct equalize_regions_view* view, int gen_idx);
+#endif // RELOCATE_COMPACT_IN_CSHARP && MULTIPLE_HEAPS
 
 #ifdef DYNAMIC_HEAP_COUNT
     // check that the fields of a decommissioned heap have their expected values,

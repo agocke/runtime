@@ -2907,12 +2907,62 @@ bool gc_heap::prepare_rethread_fl_items()
     return true;
 }
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+// Has to match MoveFreeItemsView in GCHeap.HeapCountChange.cs.
+struct move_free_items_view
+{
+    thread_gap_view free_lists;
+    void* heaps;
+    void* heap;
+    size_t* fragmentation;
+    uint8_t* seg_mapping_table;
+    size_t seg_mapping_entry_size;
+    size_t offset_region_heap;
+    size_t offset_heap_number;
+    size_t offset_min_fl_list;
+    size_t offset_free_list_space_per_heap;
+    int32_t heap_number;
+    int32_t segment_shift;
+};
+
+static_assert(offsetof(move_free_items_view, segment_shift) == sizeof(thread_gap_view) + sizeof(void*) * 9 + sizeof(int32_t));
+static_assert(sizeof(min_fl_list_info) == sizeof(void*) * 2);
+static_assert((offsetof(min_fl_list_info, head) == 0) && (offsetof(min_fl_list_info, tail) == sizeof(void*)));
+
+extern "C" size_t F_CALL_CONV RhpGCHeapCollectFreeItemsForHeaps (move_free_items_view* view, int heap_count);
+extern "C" void F_CALL_CONV RhpGCHeapMergeFreeItemsFromHeaps (move_free_items_view* view, int new_heap_count, int old_heap_count);
+
+void gc_heap::init_move_free_items_view (move_free_items_view* view, int gen_idx)
+{
+    init_thread_gap_view (&view->free_lists, generation_of (gen_idx));
+    view->free_lists.alignment_constant = get_alignment_constant (gen_idx == max_generation);
+    view->heaps = g_heaps;
+    view->heap = this;
+    // TODO - I'm seeing for gen2 this is free_list_space_decrease can be a bit larger than frag.
+    // Need to fix this later.
+    view->fragmentation = (gen_idx != max_generation) ? &dd_fragmentation (dynamic_data_of (gen_idx)) : nullptr;
+    view->seg_mapping_table = reinterpret_cast<uint8_t*>(seg_mapping_table);
+    view->seg_mapping_entry_size = sizeof(seg_mapping);
+    view->offset_region_heap = offsetof(heap_segment, heap);
+    view->offset_heap_number = offsetof(gc_heap, heap_number);
+    view->offset_min_fl_list = offsetof(gc_heap, min_fl_list);
+    view->offset_free_list_space_per_heap = offsetof(gc_heap, free_list_space_per_heap);
+    view->heap_number = heap_number;
+    view->segment_shift = (int32_t)min_segment_size_shr;
+}
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 void gc_heap::rethread_fl_items(int gen_idx)
 {
     uint32_t min_fl_list_size = sizeof (min_fl_list_info) * (MAX_BUCKET_COUNT * n_max_heaps);
     memset (min_fl_list, 0, min_fl_list_size);
     memset (free_list_space_per_heap, 0, sizeof(free_list_space_per_heap[0])*n_max_heaps);
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    move_free_items_view view{};
+    init_move_free_items_view (&view, gen_idx);
+    num_fl_items_rethreaded_stage2 = RhpGCHeapCollectFreeItemsForHeaps (&view, n_heaps);
+#else // RELOCATE_COMPACT_IN_CSHARP
     size_t num_fl_items = 0;
     size_t num_fl_items_rethreaded = 0;
 
@@ -2920,6 +2970,7 @@ void gc_heap::rethread_fl_items(int gen_idx)
     gen_allocator->rethread_items (&num_fl_items, &num_fl_items_rethreaded, this, min_fl_list, free_list_space_per_heap, n_heaps);
 
     num_fl_items_rethreaded_stage2 = num_fl_items_rethreaded;
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 void gc_heap::merge_fl_from_other_heaps (int gen_idx, int to_n_heaps, int from_n_heaps)
@@ -2968,6 +3019,11 @@ void gc_heap::merge_fl_from_other_heaps (int gen_idx, int to_n_heaps, int from_n
     for (int hn = 0; hn < to_n_heaps; hn++)
     {
         gc_heap* hp = g_heaps[hn];
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+        move_free_items_view view{};
+        hp->init_move_free_items_view (&view, gen_idx);
+        RhpGCHeapMergeFreeItemsFromHeaps (&view, to_n_heaps, from_n_heaps);
+#else // RELOCATE_COMPACT_IN_CSHARP
         generation* gen = hp->generation_of (gen_idx);
         dynamic_data* dd = hp->dynamic_data_of (gen_idx);
         allocator* gen_allocator = generation_allocator (gen);
@@ -3009,6 +3065,7 @@ void gc_heap::merge_fl_from_other_heaps (int gen_idx, int to_n_heaps, int from_n
         }
         dprintf (8888, ("heap %d gen %d %zd free list space moved from other heaps", hn, gen_idx, free_list_space_increase));
         generation_free_list_space (gen) += free_list_space_increase;
+#endif // RELOCATE_COMPACT_IN_CSHARP
     }
 
 #ifdef _DEBUG

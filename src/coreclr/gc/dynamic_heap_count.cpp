@@ -18,6 +18,47 @@ namespace WKS
 
 #ifdef USE_REGIONS
 #ifdef DYNAMIC_HEAP_COUNT
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+// Has to match HeapCountBudgetView in GCHeap.HeapCountChange.cs.
+struct heap_count_budget_view
+{
+    void* heaps;
+    size_t offset_dynamic_data;
+    size_t offset_generations;
+    size_t generation_size;
+    size_t offset_start_segment;
+    size_t offset_free_list_space;
+    size_t alignment_constant;
+    size_t alignment_constant_large;
+    int32_t old_heap_count;
+    int32_t new_heap_count;
+    int32_t max_generation;
+    int32_t total_generation_count;
+};
+
+static_assert(offsetof(heap_count_budget_view, total_generation_count) == sizeof(void*) * 8 + sizeof(int32_t) * 3);
+
+extern "C" void F_CALL_CONV RhpGCHeapRedistributeBudgets (heap_count_budget_view* view);
+
+void gc_heap::redistribute_budgets (int old_n_heaps, int new_n_heaps)
+{
+    heap_count_budget_view view;
+    view.heaps = g_heaps;
+    view.offset_dynamic_data = offsetof(gc_heap, dynamic_data_table);
+    view.offset_generations = offsetof(gc_heap, generation_table);
+    view.generation_size = sizeof(generation);
+    view.offset_start_segment = offsetof(generation, start_segment);
+    view.offset_free_list_space = offsetof(generation, free_list_space);
+    view.alignment_constant = get_alignment_constant (TRUE);
+    view.alignment_constant_large = get_alignment_constant (FALSE);
+    view.old_heap_count = old_n_heaps;
+    view.new_heap_count = new_n_heaps;
+    view.max_generation = max_generation;
+    view.total_generation_count = total_generation_count;
+    RhpGCHeapRedistributeBudgets (&view);
+}
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 void gc_heap::check_decommissioned_heap()
 {
 //  keep the mark stack for the time being
@@ -1207,6 +1248,7 @@ bool gc_heap::change_heap_count (int new_n_heaps)
                 unified_gen0_bricks_cleared = FALSE;
             }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
             for (int gen_idx = 0; gen_idx < total_generation_count; gen_idx++)
             {
                 generation* gen = hp->generation_of (gen_idx);
@@ -1218,7 +1260,13 @@ bool gc_heap::change_heap_count (int new_n_heaps)
                     heap_segment_survived (region) = heap_segment_allocated (region) - heap_segment_mem (region);
                 }
             }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
         }
+
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+        // prepare the regions by pretending all their allocated space survives
+        set_allocated_as_survived (old_n_heaps);
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
         // inititalize the new heaps
         if (old_n_heaps < new_n_heaps)
@@ -1239,6 +1287,9 @@ bool gc_heap::change_heap_count (int new_n_heaps)
             // move all regions from the heaps about to be retired to another heap < new_n_heaps
             assert (new_n_heaps > 0);
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+            move_regions_from_retired_heaps (old_n_heaps, new_n_heaps);
+#else // RELOCATE_COMPACT_IN_CSHARP
             for (int gen_idx = 0; gen_idx < total_generation_count; gen_idx++)
             {
                 for (int i = new_n_heaps; i < old_n_heaps; i++)
@@ -1306,6 +1357,7 @@ bool gc_heap::change_heap_count (int new_n_heaps)
                     generation_tail_region (gen) = nullptr;
                 }
             }
+#endif // RELOCATE_COMPACT_IN_CSHARP
         }
 
         // transfer the free regions from the heaps going idle
@@ -1418,6 +1470,9 @@ bool gc_heap::change_heap_count (int new_n_heaps)
 
     if (heap_number == 0)
     {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+        redistribute_budgets (old_n_heaps, new_n_heaps);
+#else // RELOCATE_COMPACT_IN_CSHARP
         // compute the total budget per generation over the old heaps
         // and figure out what the new budget per heap is
         ptrdiff_t new_alloc_per_heap[total_generation_count];
@@ -1486,6 +1541,7 @@ bool gc_heap::change_heap_count (int new_n_heaps)
                     dd_current_size (dd)));
             }
         }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
         // put heaps that going idle now into the decommissioned state
         for (int i = n_heaps; i < old_n_heaps; i++)

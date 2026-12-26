@@ -545,6 +545,9 @@
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.HeapCount.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.HeapCount.cs</Link>
     </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.HeapCountChange.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.HeapCountChange.cs</Link>
+    </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.Bookkeeping.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.Bookkeeping.cs</Link>
     </Compile>
