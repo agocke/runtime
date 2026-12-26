@@ -3814,6 +3814,7 @@ float log_with_base (float x, float base)
     return (float)(log(x) / log(base));
 }
 
+#ifndef HEAP_COUNT_TUNING_IN_CSHARP
 float mean (float* arr, int size)
 {
     float sum = 0.0;
@@ -3869,6 +3870,7 @@ float gc_heap::dynamic_heap_count_data_t::slope (float* y, int n, float* avg)
 
     return (numerator / denominator);
 }
+#endif // !HEAP_COUNT_TUNING_IN_CSHARP
 
 #endif //DYNAMIC_HEAP_COUNT
 #endif //USE_REGIONS

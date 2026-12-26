@@ -302,6 +302,14 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapDecommitBookkeepingElement(byte* address, nuint size);
 
+        [RuntimeImport(RuntimeLibrary, "sqrt")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern double sqrt(double x);
+
+        [RuntimeImport(RuntimeLibrary, "pow")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern double pow(double x, double y);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapTrimYoungestDesired")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapTrimYoungestDesired(byte* heap);

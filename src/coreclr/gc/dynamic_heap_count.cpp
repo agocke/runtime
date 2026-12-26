@@ -3,6 +3,11 @@
 
 #include "gcinternal.h"
 
+#ifdef HEAP_COUNT_TUNING_IN_CSHARP
+extern "C" void F_CALL_CONV RhpGCHeapCalculateNewHeapCount (void* view, void* decision);
+extern "C" size_t F_CALL_CONV RhpGCHeapComputeGen0BudgetForHeapCount (void* view, float tcp, size_t survival_budget);
+#endif // HEAP_COUNT_TUNING_IN_CSHARP
+
 #ifdef SERVER_GC
 namespace SVR
 {
@@ -438,6 +443,88 @@ void gc_heap::recommission_heap()
 #endif //RECORD_LOH_STATE
 }
 
+#ifdef HEAP_COUNT_TUNING_IN_CSHARP
+// Has to match HeapCountView in GCHeap.HeapCount.cs.
+struct heap_count_view
+{
+    void* data;
+    bool* trigger_initial_gen2_p;
+    uint64_t change_heap_count_time;
+    size_t current_gc_index;
+    size_t last_bgc_index;
+    size_t total_soh_stable_size;
+    size_t alignment_mask;
+    int32_t n_heaps;
+    int32_t n_max_heaps;
+    int32_t conserve_mem_setting;
+    uint32_t bgc_in_progress;
+};
+
+// Has to match HeapCountDecision in GCHeap.HeapCount.cs.
+struct heap_count_decision
+{
+    size_t total_soh_stable_size;
+    size_t num_gcs_since_last_change;
+    size_t num_gen2s_since_last_change;
+    uint32_t processed_samples;
+    uint32_t processed_gen2_samples;
+    int32_t new_n_heaps;
+    int32_t max_heap_count_datas;
+    int32_t min_heap_count_datas;
+    float median_tcp;
+    float tcp_to_consider;
+    float around_target_accumulation;
+    int32_t recorded_tcp_count;
+    float recorded_tcp_slope;
+    int32_t agg_factor;
+    int32_t change_decision;
+    int32_t adj_reason;
+    int32_t hc_change_freq_factor;
+    int32_t hc_freq_reason;
+    int32_t adj_metric;
+    float median_gen2_tcp;
+};
+
+void gc_heap::init_heap_count_view (heap_count_view* view)
+{
+    typedef dynamic_heap_count_data_t data_t;
+#ifdef HOST_64BIT
+    static_assert(sizeof(data_t::sample) == 48);
+    static_assert(sizeof(data_t::adjustment) == 40);
+    static_assert(sizeof(data_t::gen2_sample) == 24);
+    static_assert(offsetof(data_t, samples) == 24);
+    static_assert(offsetof(data_t, adjustment_history) == 200);
+    static_assert(offsetof(data_t, current_samples_count) == 368);
+    static_assert(offsetof(data_t, recorded_tcp_rearranged) == 384);
+    static_assert(offsetof(data_t, recorded_tcp_index) == 896);
+    static_assert(offsetof(data_t, max_gen0_new_allocation) == 920);
+    static_assert(offsetof(data_t, gen2_samples) == 944);
+    static_assert(offsetof(data_t, current_gen2_samples_count) == 1016);
+    static_assert(offsetof(data_t, new_n_heaps) == 1040);
+    static_assert(offsetof(data_t, init_only_p) == 1056);
+    static_assert(offsetof(data_t, heap_count_to_change_to) == 1060);
+    static_assert(offsetof(heap_count_view, n_heaps) == 56);
+    static_assert(offsetof(heap_count_decision, median_gen2_tcp) == 88);
+#endif //HOST_64BIT
+
+    view->data = &dynamic_heap_count_data;
+    view->trigger_initial_gen2_p = &trigger_initial_gen2_p;
+    view->change_heap_count_time = change_heap_count_time;
+    view->current_gc_index = VolatileLoadWithoutBarrier (&settings.gc_index);
+    view->total_soh_stable_size = get_total_soh_stable_size();
+    view->alignment_mask = get_alignment_constant (TRUE);
+    view->n_heaps = n_heaps;
+    view->n_max_heaps = n_max_heaps;
+    view->conserve_mem_setting = conserve_mem_setting;
+#ifdef BACKGROUND_GC
+    view->last_bgc_index = VolatileLoadWithoutBarrier (&saved_bgc_settings.gc_index);
+    view->bgc_in_progress = is_bgc_in_progress() ? 1 : 0;
+#else
+    view->last_bgc_index = 0;
+    view->bgc_in_progress = 0;
+#endif //BACKGROUND_GC
+}
+#else // HEAP_COUNT_TUNING_IN_CSHARP
 float median_of_3 (float a, float b, float c)
 {
 #define compare_and_swap(i, j)          \
@@ -455,11 +542,63 @@ float median_of_3 (float a, float b, float c)
 #undef compare_and_swap
     return b;
 }
+#endif // HEAP_COUNT_TUNING_IN_CSHARP
 
 void gc_heap::calculate_new_heap_count ()
 {
     assert (dynamic_adaptation_mode == dynamic_adaptation_to_application_sizes);
 
+#ifdef HEAP_COUNT_TUNING_IN_CSHARP
+    heap_count_view view;
+    init_heap_count_view (&view);
+    heap_count_decision decision;
+    RhpGCHeapCalculateNewHeapCount (&view, &decision);
+
+#ifdef FEATURE_EVENT_TRACE
+    if (decision.processed_samples)
+    {
+        GCEventFireSizeAdaptationTuning_V1 (
+            (uint16_t)decision.new_n_heaps,
+            (uint16_t)decision.max_heap_count_datas,
+            (uint16_t)decision.min_heap_count_datas,
+            (uint64_t)view.current_gc_index,
+            (uint64_t)decision.total_soh_stable_size,
+            decision.median_tcp,
+            decision.tcp_to_consider,
+            decision.around_target_accumulation,
+            (uint16_t)decision.recorded_tcp_count,
+            decision.recorded_tcp_slope,
+            (uint32_t)decision.num_gcs_since_last_change,
+            (uint8_t)decision.agg_factor,
+            (uint16_t)decision.change_decision,
+            (uint16_t)decision.adj_reason,
+            (uint16_t)decision.hc_change_freq_factor,
+            (uint16_t)decision.hc_freq_reason,
+            (uint8_t)decision.adj_metric);
+    }
+
+    if (decision.processed_gen2_samples)
+    {
+        dynamic_heap_count_data_t::gen2_sample* gen2_samples = dynamic_heap_count_data.gen2_samples;
+        GCEventFireSizeAdaptationFullGCTuning_V1 (
+            (uint16_t)dynamic_heap_count_data.new_n_heaps,
+            (uint64_t)view.current_gc_index,
+            decision.median_gen2_tcp,
+            (uint32_t)decision.num_gen2s_since_last_change,
+            (uint32_t)(view.current_gc_index - gen2_samples[0].gc_index),
+            (float)gen2_samples[0].gc_percent,
+            (uint32_t)(view.current_gc_index - gen2_samples[1].gc_index),
+            (float)gen2_samples[1].gc_percent,
+            (uint32_t)(view.current_gc_index - gen2_samples[2].gc_index),
+            (float)gen2_samples[2].gc_percent);
+    }
+#endif //FEATURE_EVENT_TRACE
+
+    if (dynamic_heap_count_data.should_change_heap_count)
+    {
+        dprintf (6666, ("GC#%zd should change! %d->%d", view.current_gc_index, n_heaps, dynamic_heap_count_data.heap_count_to_change_to));
+    }
+#else // HEAP_COUNT_TUNING_IN_CSHARP
     dprintf (6666, ("current num of samples %zd (g2: %zd) prev processed %zd (g2: %zd), last full GC happened at index %zd",
         dynamic_heap_count_data.current_samples_count, dynamic_heap_count_data.current_gen2_samples_count,
         dynamic_heap_count_data.processed_samples_count, dynamic_heap_count_data.processed_gen2_samples_count, gc_index_full_gc_end));
@@ -772,6 +911,7 @@ void gc_heap::calculate_new_heap_count ()
         dynamic_heap_count_data.heap_count_to_change_to = new_n_heaps;
         dynamic_heap_count_data.should_change_heap_count = true;
     }
+#endif // HEAP_COUNT_TUNING_IN_CSHARP
 }
 
 void gc_heap::check_heap_count ()
@@ -1436,7 +1576,13 @@ void gc_heap::process_datas_sample()
         float tcp = (sample.elapsed_between_gcs ?
             (((float)sample.msl_wait_time / n_heaps + sample.gc_pause_time) * 100.0f / (float)sample.elapsed_between_gcs) : 0.0f);
         size_t total_soh_stable_size = get_total_soh_stable_size();
+#ifdef HEAP_COUNT_TUNING_IN_CSHARP
+        heap_count_view view;
+        init_heap_count_view (&view);
+        desired_per_heap_datas = RhpGCHeapComputeGen0BudgetForHeapCount (&view, tcp, desired_per_heap);
+#else // HEAP_COUNT_TUNING_IN_CSHARP
         desired_per_heap_datas = dynamic_heap_count_data.compute_gen0_budget_per_heap (total_soh_stable_size, tcp, desired_per_heap);
+#endif // HEAP_COUNT_TUNING_IN_CSHARP
         dprintf (6666, ("gen0 new_alloc %zd (%.3fmb), from datas: %zd (%.3fmb)",
             desired_per_heap, mb (desired_per_heap), desired_per_heap_datas, mb (desired_per_heap_datas)));
         dprintf (6666, ("budget DATAS %zd, previous %zd", desired_per_heap_datas, desired_per_heap));

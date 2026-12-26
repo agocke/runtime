@@ -797,6 +797,9 @@ class recursive_gc_sync;
 #if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
     defined(USE_REGIONS) && !defined(FEATURE_STRUCTALIGN) && defined(SHORT_PLUGS)
 #define RELOCATE_COMPACT_IN_CSHARP
+#if defined(DYNAMIC_HEAP_COUNT) && !defined(STRESS_DYNAMIC_HEAP_COUNT)
+#define HEAP_COUNT_TUNING_IN_CSHARP
+#endif // DYNAMIC_HEAP_COUNT && !STRESS_DYNAMIC_HEAP_COUNT
 #ifndef HEAP_BALANCE_INSTRUMENTATION
 #define BALANCE_HEAPS_IN_CSHARP
 #endif // !HEAP_BALANCE_INSTRUMENTATION
@@ -1974,7 +1977,9 @@ public:
 #endif //FEATURE_NATIVEAOT && MARK_PHASE_PREFETCH
 };
 
+#ifndef HEAP_COUNT_TUNING_IN_CSHARP
 float median_of_3 (float a, float b, float c);
+#endif // !HEAP_COUNT_TUNING_IN_CSHARP
 
 //class definition of the internal class
 class gc_heap
@@ -2685,6 +2690,9 @@ private:
 
 #ifdef DYNAMIC_HEAP_COUNT
     PER_HEAP_ISOLATED_METHOD size_t get_total_soh_stable_size();
+#ifdef HEAP_COUNT_TUNING_IN_CSHARP
+    PER_HEAP_ISOLATED_METHOD void init_heap_count_view (struct heap_count_view* view);
+#endif // HEAP_COUNT_TUNING_IN_CSHARP
     PER_HEAP_ISOLATED_METHOD void update_total_soh_stable_size();
     PER_HEAP_ISOLATED_METHOD void assign_new_budget (int gen_number, size_t desired_per_heap);
     PER_HEAP_METHOD bool prepare_rethread_fl_items();
@@ -4892,6 +4900,7 @@ private:
     //
     // For all gen2 GCs we also keep a separate array currently just for the GC cost. This serves as a backstop
     // to smooth out the situation when we rarely pick the gen2 GCs in the first array.
+    // The data has to match HeapCountData in GCHeap.HeapCount.cs.
     struct dynamic_heap_count_data_t
     {
         float target_tcp = 2.0;
@@ -4926,12 +4935,14 @@ private:
         uint32_t        sample_index;
         sample          samples[sample_size];
 
+#ifndef HEAP_COUNT_TUNING_IN_CSHARP
         sample& get_last_sample()
         {
             int last_sample_index = (sample_index + sample_size - 1) % sample_size;
             sample& s = samples[last_sample_index];
             return s;
         }
+#endif // !HEAP_COUNT_TUNING_IN_CSHARP
 
         enum adjust_metric
         {
@@ -4972,6 +4983,7 @@ private:
         size_t          current_samples_count;
         size_t          processed_samples_count;
 
+#ifndef HEAP_COUNT_TUNING_IN_CSHARP
         adjustment* get_last_nth_adjustment (int distance_to_current)
         {
             int adjustment_idx = (current_adjustment_index + recorded_adjustment_size + distance_to_current) % recorded_adjustment_size;
@@ -5039,6 +5051,7 @@ private:
                 dprintf (6666, ("reset last budget adj at %d, set current adj to %d", saved_current_adjustment_index, current_adjustment_index));
             }
         }
+#endif // !HEAP_COUNT_TUNING_IN_CSHARP
 
         //
         // We need to observe the history of tcp's so record them in a small buffer.
@@ -5050,6 +5063,7 @@ private:
         int             tcp_count_in_rearrange;
         float           tcp_slope_in_rearrange;
 
+#ifndef HEAP_COUNT_TUNING_IN_CSHARP
         float get_avg_tcp_in_rearrange (int start_idx, int end_idx)
         {
             float total_tcp = 0.0;
@@ -5164,10 +5178,12 @@ private:
         }
 
         int get_recorded_tcp_count () { return total_recorded_tcp; }
+#endif // !HEAP_COUNT_TUNING_IN_CSHARP
 
         float           around_target_accumulation;
         float           around_target_threshold;
 
+#ifndef HEAP_COUNT_TUNING_IN_CSHARP
         bool is_tcp_in_range (float diff_pct, float slope)
         {
             return ((diff_pct <= 0.2) && (diff_pct >= -0.2) && (slope <= 0.1) && (slope >= -0.1));
@@ -5577,6 +5593,7 @@ private:
             }
             return adj_metric;
         }
+#endif // !HEAP_COUNT_TUNING_IN_CSHARP
 
         //
         // Budget computation. Now we have 2 budgets -
@@ -5593,6 +5610,7 @@ private:
         size_t max_gen0_new_allocation = 64 * 1024 * 1024;
         size_t min_gen0_new_allocation = 0;
 
+#ifndef HEAP_COUNT_TUNING_IN_CSHARP
         size_t compute_total_gen0_budget (size_t total_soh_stable_size)
         {
             assert (total_soh_stable_size > 0);
@@ -5689,6 +5707,7 @@ private:
             dprintf (6666, ("taking min of the two: %zd, %zd", bcs_per_heap, budget_old_gen_per_heap));
             return min (bcs_per_heap, budget_old_gen_per_heap);
         }
+#endif // !HEAP_COUNT_TUNING_IN_CSHARP
 
         //
         // gen2 GCs are handled separately only as a backstop.
@@ -5739,10 +5758,12 @@ private:
         int             lowest_heap_with_msl_uoh;
 #endif //STRESS_DYNAMIC_HEAP_COUNT
 
+#ifndef HEAP_COUNT_TUNING_IN_CSHARP
         float get_median_gen2_gc_percent()
         {
             return median_of_3 (gen2_samples[0].gc_percent, gen2_samples[1].gc_percent, gen2_samples[2].gc_percent);
         }
+#endif // !HEAP_COUNT_TUNING_IN_CSHARP
     };
     PER_HEAP_ISOLATED_FIELD_MAINTAINED dynamic_heap_count_data_t dynamic_heap_count_data;
     PER_HEAP_ISOLATED_FIELD_MAINTAINED size_t current_total_soh_stable_size;

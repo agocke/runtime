@@ -78,6 +78,9 @@
     <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.RegionLists.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.RegionLists.cs</Link>
     </Compile>
+    <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.HeapCount.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.HeapCount.cs</Link>
+    </Compile>
     <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.Bookkeeping.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.Bookkeeping.cs</Link>
     </Compile>
