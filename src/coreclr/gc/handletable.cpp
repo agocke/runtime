@@ -21,11 +21,6 @@
 #include "objecthandle.h"
 #include "handletablepriv.h"
 
-#ifdef HANDLE_SCAN_IN_CSHARP
-extern "C" uint32_t F_CALL_CONV RhpGCHeapTryEnterManagedCall();
-extern "C" void F_CALL_CONV RhpGCHeapLeaveAllocationCritical();
-#endif // HANDLE_SCAN_IN_CSHARP
-
 #if defined(ENABLE_PERF_COUNTERS) || defined(FEATURE_EVENT_TRACE)
 DWORD g_dwHandles = 0;
 #endif // ENABLE_PERF_COUNTERS || FEATURE_EVENT_TRACE
@@ -663,12 +658,12 @@ void HndEnumHandles(HHANDLETABLE hTable, const uint32_t *puType, uint32_t uTypeC
     info.param1          = lParam1;
     info.param2          = lParam2;
 
-#ifdef HANDLE_SCAN_IN_CSHARP
+#ifdef HANDLE_TABLE_IN_CSHARP
     info.DEBUG_BlocksScanned                = 0;
     info.DEBUG_BlocksScannedNonTrivially    = 0;
     info.DEBUG_HandleSlotsScanned           = 0;
     info.DEBUG_HandlesActuallyScanned       = 0;
-#endif // HANDLE_SCAN_IN_CSHARP
+#endif // HANDLE_TABLE_IN_CSHARP
 
     // choose a scanning method based on the async flag
     TABLESCANPROC pfnScanTable = TableScanHandles;
@@ -679,22 +674,15 @@ void HndEnumHandles(HHANDLETABLE hTable, const uint32_t *puType, uint32_t uTypeC
         // acquire the handle manager lock
         CrstHolderWithState ch(&pTable->Lock);
 
-#ifdef HANDLE_SCAN_IN_CSHARP
+#ifdef HANDLE_TABLE_IN_CSHARP
         // This isn't necessarily called during a GC, so don't let this thread be suspended in the managed code,
         // see managed_call_scope.
         assert (!fAsync);
-        const bool entered = RhpGCHeapTryEnterManagedCall() != 0;
-#endif // HANDLE_SCAN_IN_CSHARP
+        managed_call_scope managed_call;
+#endif // HANDLE_TABLE_IN_CSHARP
 
         // scan the table
         pfnScanTable(pTable, puType, uTypeCount, FullSegmentIterator, pfnBlock, &info, &ch);
-
-#ifdef HANDLE_SCAN_IN_CSHARP
-        if (entered)
-        {
-            RhpGCHeapLeaveAllocationCritical();
-        }
-#endif // HANDLE_SCAN_IN_CSHARP
     }
 }
 
@@ -793,7 +781,7 @@ void HndScanHandlesForGC(HHANDLETABLE hTable, HANDLESCANPROC scanProc, uintptr_t
     info.param1          = param1;
     info.param2          = param2;
 
-#if (defined(_DEBUG) || defined(HANDLE_SCAN_IN_CSHARP)) && !defined(DACCESS_COMPILE)
+#if (defined(_DEBUG) || defined(HANDLE_TABLE_IN_CSHARP)) && !defined(DACCESS_COMPILE)
     info.DEBUG_BlocksScanned                = 0;
     info.DEBUG_BlocksScannedNonTrivially    = 0;
     info.DEBUG_HandleSlotsScanned           = 0;

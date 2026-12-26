@@ -23,6 +23,7 @@
  *
  ****************************************************************************/
 
+#ifndef HANDLE_TABLE_IN_CSHARP
 const uint8_t c_rgLowBitIndex[256] =
 {
     0xff, 0x00, 0x01, 0x00, 0x02, 0x00, 0x01, 0x00,
@@ -58,6 +59,7 @@ const uint8_t c_rgLowBitIndex[256] =
     0x04, 0x00, 0x01, 0x00, 0x02, 0x00, 0x01, 0x00,
     0x03, 0x00, 0x01, 0x00, 0x02, 0x00, 0x01, 0x00,
 };
+#endif // !HANDLE_TABLE_IN_CSHARP
 
 #ifndef DACCESS_COMPILE
 
@@ -638,6 +640,41 @@ BOOL TableContainHandle(HandleTable *pTable, OBJECTHANDLE handle)
     return FALSE;
 }
 
+#ifdef HANDLE_TABLE_IN_CSHARP
+#ifdef HOST_64BIT
+static_assert(offsetof(TableSegment, pHandleTable) == offsetof(TableSegment, rgFreeCount) + HANDLE_MAX_INTERNAL_TYPES * sizeof(uint32_t) + sizeof(void*));
+static_assert(HANDLE_BLOCKS_PER_SEGMENT == 120);
+#endif // HOST_64BIT
+static_assert(offsetof(TableSegment, rgAllocation) == HANDLE_BLOCKS_PER_SEGMENT * HANDLE_CLUMPS_PER_BLOCK);
+static_assert(offsetof(TableSegment, rgFreeMask) == offsetof(TableSegment, rgAllocation) + HANDLE_BLOCKS_PER_SEGMENT);
+static_assert(offsetof(TableSegment, rgFreeMask) % sizeof(uint64_t) == 0);
+static_assert(offsetof(TableSegment, rgLocks) == offsetof(TableSegment, rgUserData) + HANDLE_BLOCKS_PER_SEGMENT);
+static_assert(offsetof(TableSegment, rgTail) == offsetof(TableSegment, rgLocks) + HANDLE_BLOCKS_PER_SEGMENT);
+static_assert(offsetof(TableSegment, rgHint) == offsetof(TableSegment, rgTail) + HANDLE_MAX_INTERNAL_TYPES);
+static_assert(offsetof(TableSegment, rgFreeCount) == offsetof(TableSegment, rgHint) + HANDLE_MAX_INTERNAL_TYPES);
+// The flags are in the byte after the pointer to the handle table.
+static_assert(offsetof(TableSegment, bFreeList) == offsetof(TableSegment, pHandleTable) + sizeof(void*) + 1);
+static_assert(offsetof(TableSegment, bEmptyLine) == offsetof(TableSegment, bFreeList) + 1);
+static_assert(offsetof(TableSegment, bCommitLine) == offsetof(TableSegment, bEmptyLine) + 1);
+static_assert(offsetof(TableSegment, bDecommitLine) == offsetof(TableSegment, bCommitLine) + 1);
+static_assert(offsetof(HandleTable, rgTypeFlags) == 0);
+static_assert((HANDLE_MAX_INTERNAL_TYPES == 13) && (HNDF_EXTRAINFO == 1) && (TYPE_INVALID == 0xff));
+
+extern "C" void F_CALL_CONV RhpGCHeapResortHandleChains(TableSegment* segment);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapAllocateHandlesInSegment(TableSegment* segment, uint32_t type, OBJECTHANDLE* handles, uint32_t count);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapFreeHandlesInSegment(TableSegment* segment, uint32_t type, OBJECTHANDLE* handles, uint32_t count);
+
+extern "C" size_t F_CALL_CONV RhpGCHeapCommitHandlePage(uint8_t* address)
+{
+    return GCToOSInterface::VirtualCommit(address, OS_PAGE_SIZE) ? OS_PAGE_SIZE : 0;
+}
+
+void SegmentResortChains(TableSegment *pSegment)
+{
+    managed_call_scope managed_call;
+    RhpGCHeapResortHandleChains(pSegment);
+}
+#else // HANDLE_TABLE_IN_CSHARP
 /*
  * SegmentRemoveFreeBlocks
  *
@@ -1208,6 +1245,8 @@ void SegmentResortChains(TableSegment *pSegment)
     // store the updated empty line
     pSegment->bEmptyLine = (uint8_t)uEmptyLine;
 }
+#endif // HANDLE_TABLE_IN_CSHARP
+
 
 /*
  * DoesSegmentNeedsToTrimExcessPages
@@ -1311,6 +1350,13 @@ void SegmentTrimExcessPages(TableSegment *pSegment)
 }
 
 
+#ifdef HANDLE_TABLE_IN_CSHARP
+uint32_t SegmentAllocHandles(TableSegment *pSegment, uint32_t uType, OBJECTHANDLE *pHandleBase, uint32_t uCount)
+{
+    managed_call_scope managed_call;
+    return RhpGCHeapAllocateHandlesInSegment(pSegment, uType, pHandleBase, uCount);
+}
+#else // HANDLE_TABLE_IN_CSHARP
 /*
  * BlockAllocHandlesInMask
  *
@@ -1708,6 +1754,7 @@ uint32_t SegmentAllocHandles(TableSegment *pSegment, uint32_t uType, OBJECTHANDL
     // return the number of handles we got
     return uSatisfied;
 }
+#endif // HANDLE_TABLE_IN_CSHARP
 
 
 /*
@@ -1824,6 +1871,13 @@ uint32_t TableAllocBulkHandles(HandleTable *pTable, uint32_t uType, OBJECTHANDLE
 }
 
 
+#ifdef HANDLE_TABLE_IN_CSHARP
+uint32_t SegmentFreeHandles(TableSegment *pSegment, uint32_t uType, OBJECTHANDLE *pHandleBase, uint32_t uCount)
+{
+    managed_call_scope managed_call;
+    return RhpGCHeapFreeHandlesInSegment(pSegment, uType, pHandleBase, uCount);
+}
+#else // HANDLE_TABLE_IN_CSHARP
 /*
  * BlockFreeHandlesInMask
  *
@@ -2083,6 +2137,7 @@ uint32_t SegmentFreeHandles(TableSegment *pSegment, uint32_t uType, OBJECTHANDLE
     // return the total number of handles we freed
     return uFreed;
 }
+#endif // HANDLE_TABLE_IN_CSHARP
 
 
 /*

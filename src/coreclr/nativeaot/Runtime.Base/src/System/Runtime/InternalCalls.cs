@@ -285,6 +285,11 @@ namespace System.Runtime
         internal static extern unsafe int RhpGCHeapServoTuneCondemnedGeneration(
             int generation, int* blockingCollection, uint* reasonConditions);
 
+        // Commits a page in a segment of the handle table. Returns its size, or 0 if that failed.
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapCommitHandlePage")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe nuint RhpGCHeapCommitHandlePage(byte* address);
+
         // Calls a HANDLESCANPROC.
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapScanHandle")]
         [MethodImpl(MethodImplOptions.InternalCall)]

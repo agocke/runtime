@@ -542,6 +542,9 @@
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.RegionLists.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.RegionLists.cs</Link>
     </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.HandleAllocate.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.HandleAllocate.cs</Link>
+    </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.HandleScan.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.HandleScan.cs</Link>
     </Compile>

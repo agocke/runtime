@@ -17,7 +17,8 @@
 #include "handletableconstants.h"
 
 #if defined(FEATURE_NATIVEAOT) && !defined(DACCESS_COMPILE)
-#define HANDLE_SCAN_IN_CSHARP
+#define HANDLE_TABLE_IN_CSHARP
+#include "managedcallscope.h"
 #endif // FEATURE_NATIVEAOT && !DACCESS_COMPILE
 
 
@@ -268,7 +269,7 @@ struct ScanCallbackInfo
     uintptr_t        param2;            // callback param 2
     uint32_t         dwAgeMask;         // generation mask for ephemeral GCs
 
-#if defined(_DEBUG) || defined(HANDLE_SCAN_IN_CSHARP)
+#if defined(_DEBUG) || defined(HANDLE_TABLE_IN_CSHARP)
     uint32_t DEBUG_BlocksScanned;
     uint32_t DEBUG_BlocksScannedNonTrivially;
     uint32_t DEBUG_HandleSlotsScanned;
@@ -828,7 +829,7 @@ void CALLBACK xxxTableScanHandlesAsync(PTR_HandleTable pTable,
 BOOL TypesRequireUserDataScanning(HandleTable *pTable, const uint32_t *types, uint32_t typeCount);
 
 
-#ifndef HANDLE_SCAN_IN_CSHARP
+#ifndef HANDLE_TABLE_IN_CSHARP
 /*
  * BuildAgeMask
  *
@@ -836,7 +837,7 @@ BOOL TypesRequireUserDataScanning(HandleTable *pTable, const uint32_t *types, ui
  *
  */
 uint32_t BuildAgeMask(uint32_t uGen, uint32_t uMaxGen);
-#endif // !HANDLE_SCAN_IN_CSHARP
+#endif // !HANDLE_TABLE_IN_CSHARP
 
 
 /*
@@ -873,7 +874,7 @@ PTR_TableSegment CALLBACK StandardSegmentIterator(PTR_HandleTable pTable, PTR_Ta
 PTR_TableSegment CALLBACK FullSegmentIterator(PTR_HandleTable pTable, PTR_TableSegment pPrevSegment, CrstHolderWithState *pCrstHolder = 0);
 
 
-#ifdef HANDLE_SCAN_IN_CSHARP
+#ifdef HANDLE_TABLE_IN_CSHARP
 // These are BLOCKSCANPROCs, see GCHeap.HandleScan.cs.
 extern "C" void F_CALL_CONV RhpGCHeapScanHandleBlocks(TableSegment* segment, uint32_t block, uint32_t count, ScanCallbackInfo* info);
 extern "C" void F_CALL_CONV RhpGCHeapScanHandleBlocksEphemeral(TableSegment* segment, uint32_t block, uint32_t count, ScanCallbackInfo* info);
@@ -889,7 +890,7 @@ extern "C" uint32_t F_CALL_CONV RhpGCHeapBuildHandleAgeMask(uint32_t generation,
 #define BlockAgeBlocksEphemeral RhpGCHeapAgeHandleBlocksEphemeral
 #define BlockResetAgeMapForBlocks RhpGCHeapResetHandleBlockAges
 #define BuildAgeMask RhpGCHeapBuildHandleAgeMask
-#else // HANDLE_SCAN_IN_CSHARP
+#else // HANDLE_TABLE_IN_CSHARP
 /*
  * BlockScanBlocksWithoutUserData
  *
@@ -945,7 +946,7 @@ void CALLBACK BlockAgeBlocksEphemeral(PTR_TableSegment pSegment, uint32_t uBlock
  *
  */
 void CALLBACK BlockResetAgeMapForBlocks(PTR_TableSegment pSegment, uint32_t uBlock, uint32_t uCount, ScanCallbackInfo *pInfo);
-#endif // HANDLE_SCAN_IN_CSHARP
+#endif // HANDLE_TABLE_IN_CSHARP
 
 
 /*
