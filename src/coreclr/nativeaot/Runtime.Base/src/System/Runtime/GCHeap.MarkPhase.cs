@@ -105,6 +105,19 @@ namespace System.Runtime
             DrainMarkQueue(view, &view->Heaps[view->CurrentHeapNumber]);
         }
 
+        // Marks an object that a root refers to, and the objects that are reachable from it. The object has to be in a condemned
+        // generation. With a mark queue this puts the object in the queue, and marks the one that was in its slot instead.
+        [RuntimeExport("RhpGCHeapMarkRoot")]
+        internal static unsafe void RhpGCHeapMarkRoot(MarkPhaseView* view, byte* objectAddress)
+        {
+            MarkPhaseHeapView* heap = &view->Heaps[view->CurrentHeapNumber];
+            byte* newlyMarked = QueueMarkInCondemnedGeneration(view, heap, objectAddress);
+            if (newlyMarked is not null)
+            {
+                MarkThroughNewlyMarked(view, heap, newlyMarked, view->CondemnedGeneration != view->MaxGeneration);
+            }
+        }
+
         // Marks through the marked objects between minAddress and maxAddress in a list of regions. Some of
         // them did not have their references marked because the mark stack was full.
         [RuntimeExport("RhpGCHeapMarkThroughOverflow")]
@@ -744,6 +757,11 @@ namespace System.Runtime
                 }
             }
 
+            return QueueMarkInCondemnedGeneration(view, heap, objectAddress);
+        }
+
+        private static unsafe byte* QueueMarkInCondemnedGeneration(MarkPhaseView* view, MarkPhaseHeapView* heap, byte* objectAddress)
+        {
             if (view->MarkQueueSlotCount > 0)
             {
                 nuint slotIndex = *heap->MarkQueueCurrentSlotIndex;
@@ -995,15 +1013,24 @@ namespace System.Runtime
             byte* objectAddress;
             while ((objectAddress = GetNextMarked(view, heap)) is not null)
             {
-                UpdateMarkList(view, heap, objectAddress);
-                UpdateMarkBoundaries(heap, objectAddress);
-                nuint objectSize = GetObjectSize(objectAddress);
-                AddToPromotedBytes(view, heap, objectAddress, objectSize);
+                MarkThroughNewlyMarked(view, heap, objectAddress, updateMarkList);
+            }
+        }
 
-                if (ContainsGCPointers(objectAddress))
-                {
-                    MarkThroughObject(view, heap, objectAddress, objectSize, updateMarkList);
-                }
+        private static unsafe void MarkThroughNewlyMarked(
+            MarkPhaseView* view,
+            MarkPhaseHeapView* heap,
+            byte* objectAddress,
+            bool updateMarkList)
+        {
+            UpdateMarkList(view, heap, objectAddress);
+            UpdateMarkBoundaries(heap, objectAddress);
+            nuint objectSize = GetObjectSize(objectAddress);
+            AddToPromotedBytes(view, heap, objectAddress, objectSize);
+
+            if (ContainsGCPointers(objectAddress))
+            {
+                MarkThroughObject(view, heap, objectAddress, objectSize, updateMarkList);
             }
         }
 

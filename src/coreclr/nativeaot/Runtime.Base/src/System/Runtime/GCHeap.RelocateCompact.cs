@@ -519,6 +519,11 @@ namespace System.Runtime
             internal bool IsShortened;
         }
 
+        // Updates a root, which can also be an interior pointer, to the new address of its object.
+        [RuntimeExport("RhpGCHeapRelocateRoot")]
+        internal static unsafe void RhpGCHeapRelocateRoot(RelocateSurvivorsView* view, byte** root) =>
+            *root = RelocateSurvivorAddress(view, *root);
+
         [RuntimeExport("RhpGCHeapRelocateSurvivorsInRegion")]
         internal static unsafe void RhpGCHeapRelocateSurvivorsInRegion(
             RelocateSurvivorsView* view,

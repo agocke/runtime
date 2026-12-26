@@ -75,6 +75,7 @@ extern "C" void F_CALL_CONV RhpGCHeapMarkPhase(mark_phase_view* view);
 
 #ifdef RELOCATE_COMPACT_IN_CSHARP
 extern "C" void F_CALL_CONV RhpGCHeapDrainMarkQueue(mark_phase_view* view);
+extern "C" void F_CALL_CONV RhpGCHeapMarkRoot(mark_phase_view* view, uint8_t* object);
 // Returns the number of marked objects between min_address and max_address, after marking through them.
 extern "C" size_t F_CALL_CONV RhpGCHeapMarkThroughOverflow(
     mark_phase_view* view,
@@ -173,6 +174,10 @@ namespace WKS
 #endif // SERVER_GC
 
 #ifdef RELOCATE_COMPACT_IN_CSHARP
+// The views for marking roots are initialized at the start of each mark phase, so that this isn't done for every root.
+static mark_phase_heap_view mark_root_heap_views[MAX_SUPPORTED_HEAPS];
+static mark_phase_view mark_root_views[MAX_SUPPORTED_HEAPS];
+
 // Describes this heap as the only heap of a mark operation, which is all that regions need to mark objects.
 void gc_heap::init_mark_view (void* mark_view, void* mark_heap_view)
 {
@@ -2311,6 +2316,7 @@ void mark_queue_t::verify_empty()
 #endif //MARK_PHASE_PREFETCH
 }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::mark_object_simple1 (uint8_t* oo, uint8_t* start THREAD_NUMBER_DCL)
 {
     SERVER_SC_MARK_VOLATILE(uint8_t*)* mark_stack_tos = (SERVER_SC_MARK_VOLATILE(uint8_t*)*)mark_stack_array;
@@ -2758,6 +2764,8 @@ BOOL gc_heap::check_next_mark_stack (gc_heap* next_heap)
 }
 
 #endif //MH_SC_MARK
+#endif // !RELOCATE_COMPACT_IN_CSHARP
+
 #ifdef SNOOP_STATS
 void gc_heap::print_snoop_stat()
 {
@@ -2878,6 +2886,16 @@ gc_heap::ha_mark_object_simple (uint8_t** po THREAD_NUMBER_DCL)
 void
 gc_heap::mark_object_simple (uint8_t** po THREAD_NUMBER_DCL)
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+#ifdef MULTIPLE_HEAPS
+    assert (thread == heap_number);
+    mark_phase_view* view = &mark_root_views[thread];
+#else // MULTIPLE_HEAPS
+    mark_phase_view* view = &mark_root_views[0];
+#endif // MULTIPLE_HEAPS
+    assert (view->condemned_generation == settings.condemned_generation);
+    RhpGCHeapMarkRoot (view, *po);
+#else // RELOCATE_COMPACT_IN_CSHARP
     int condemned_gen =
 #ifdef USE_REGIONS
         settings.condemned_generation;
@@ -2916,6 +2934,7 @@ gc_heap::mark_object_simple (uint8_t** po THREAD_NUMBER_DCL)
             }
         }
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 inline
@@ -3431,6 +3450,15 @@ void gc_heap::mark_phase (int condemned_gen_number)
         mark_stack_busy() = 1;
     }
 #endif //MH_SC_MARK
+
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+#ifdef MULTIPLE_HEAPS
+    int view_index = heap_number;
+#else // MULTIPLE_HEAPS
+    int view_index = 0;
+#endif // MULTIPLE_HEAPS
+    init_mark_view (&mark_root_views[view_index], &mark_root_heap_views[view_index]);
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
     static uint32_t num_sizedrefs = 0;
 

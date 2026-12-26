@@ -96,6 +96,7 @@ static_assert(CARD_MARKING_STEALING_GRANULARITY == 2 * 1024 * 1024);
 #error The managed card walk consults the card bundles
 #endif // !CARD_BUNDLE
 
+extern "C" void F_CALL_CONV RhpGCHeapRelocateRoot(relocate_survivors_view* view, uint8_t** root);
 extern "C" void F_CALL_CONV RhpGCHeapWalkThroughCards(card_walk_view* view);
 
 static_assert(sizeof(BOOL) == sizeof(int));
@@ -784,8 +785,20 @@ void gc_heap::pin_by_gc (uint8_t* object)
 #endif //STRESS_REGIONS
 #endif //USE_REGIONS
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+// For relocating roots, which doesn't depend on the heap. This is initialized at the start of each relocate phase.
+static relocate_survivors_view relocate_root_view;
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 void gc_heap::relocate_address (uint8_t** pold_address THREAD_NUMBER_DCL)
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+#ifdef MULTIPLE_HEAPS
+    UNREFERENCED_PARAMETER(thread);
+#endif // MULTIPLE_HEAPS
+    assert (relocate_root_view.condemned_generation == settings.condemned_generation);
+    RhpGCHeapRelocateRoot (&relocate_root_view, pold_address);
+#else // RELOCATE_COMPACT_IN_CSHARP
     uint8_t* old_address = *pold_address;
 #ifdef USE_REGIONS
     if (!is_in_gc_range (old_address) || !should_check_brick_for_reloc (old_address))
@@ -880,6 +893,7 @@ void gc_heap::relocate_address (uint8_t** pold_address THREAD_NUMBER_DCL)
         }
     }
 #endif //FEATURE_LOH_COMPACTION
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 inline void
@@ -1868,6 +1882,10 @@ void gc_heap::relocate_phase (int condemned_gen_number,
     if (gc_t_join.joined())
     {
 #endif //MULTIPLE_HEAPS
+
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+        init_relocation_view (&relocate_root_view);
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 #ifdef FEATURE_EVENT_TRACE
         if (informational_event_enabled_p)
