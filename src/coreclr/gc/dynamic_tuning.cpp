@@ -541,6 +541,7 @@ bool gc_heap::near_heap_hard_limit_p()
     return false;
 }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 bool gc_heap::distribute_surplus_p(ptrdiff_t balance, int kind, bool aggressive_decommit_large_p)
 {
     if (balance < 0)
@@ -561,6 +562,7 @@ bool gc_heap::distribute_surplus_p(ptrdiff_t balance, int kind, bool aggressive_
 
     return !aggressive_decommit_large_p;
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 void gc_heap::decide_on_decommit_strategy(bool joined_last_gc_before_oom)
 {

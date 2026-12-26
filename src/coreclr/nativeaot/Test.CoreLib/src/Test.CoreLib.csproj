@@ -66,6 +66,9 @@
     <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.EndOfGC.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.EndOfGC.cs</Link>
     </Compile>
+    <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.FreeRegions.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.FreeRegions.cs</Link>
+    </Compile>
     <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.GarbageCollect.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.GarbageCollect.cs</Link>
     </Compile>

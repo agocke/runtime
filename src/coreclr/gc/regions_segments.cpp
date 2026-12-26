@@ -1566,6 +1566,37 @@ void gc_heap::rearrange_heap_segments(BOOL compacting)
 
 #endif //!USE_REGIONS
 #if defined(USE_REGIONS)
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+struct distribute_regions_view
+{
+    region_layout* layout;
+    region_allocator* allocator;
+    region_free_list* regions_to_decommit;
+    region_free_list* free_huge_regions;
+    region_free_list** free_regions;
+    // these arrays have an element for each heap, and for each generation or kind
+    ptrdiff_t* estimated_growth;
+    size_t* budgets;
+    size_t* min_budgets;
+    size_t page_size;
+    int32_t heap_count;
+    int32_t max_generation;
+    uint32_t server_p;
+    uint32_t last_gc_before_oom_p;
+    uint32_t aggressive_decommit_large_p;
+    uint32_t foreground_gc_during_bgc_p;
+};
+
+#ifdef HOST_64BIT
+static_assert(offsetof(distribute_regions_view, page_size) == 64);
+static_assert(offsetof(distribute_regions_view, foreground_gc_during_bgc_p) == 92);
+#endif // HOST_64BIT
+static_assert((AGE_IN_FREE_TO_DECOMMIT_BASIC == 20) && (AGE_IN_FREE_TO_DECOMMIT_LARGE == 5) && (AGE_IN_FREE_TO_DECOMMIT_HUGE == 2));
+static_assert((LARGE_REGION_FACTOR == 8) && (MAX_AGE_IN_FREE == 99));
+static_assert((count_free_region_kinds == 3) && (count_distributed_free_region_kinds == 2));
+
+extern "C" void F_CALL_CONV RhpGCHeapDistributeFreeRegions(distribute_regions_view* view);
+#else // RELOCATE_COMPACT_IN_CSHARP
 // trim down the list of regions pointed at by src down to target_count, moving the extra ones to dest
 static void trim_region_list (region_free_list* dest, region_free_list* src, size_t target_count)
 {
@@ -1592,6 +1623,7 @@ static int64_t grow_region_list (region_free_list* dest, region_free_list* src, 
     }
     return added_count;
 }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 void gc_heap::age_free_regions (const char* msg)
 {
@@ -1761,6 +1793,67 @@ void gc_heap::distribute_free_regions()
         return;
     }
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+#ifndef MULTIPLE_HEAPS
+    const int n_heaps = 1;
+#endif //!MULTIPLE_HEAPS
+
+    region_free_list* heap_free_regions[MAX_SUPPORTED_HEAPS];
+    ptrdiff_t estimated_growth[(max_generation + 1) * MAX_SUPPORTED_HEAPS];
+    size_t budgets[count_distributed_free_region_kinds * MAX_SUPPORTED_HEAPS] = {};
+    size_t min_budgets[count_distributed_free_region_kinds * MAX_SUPPORTED_HEAPS] = {};
+    for (int i = 0; i < n_heaps; i++)
+    {
+#ifdef MULTIPLE_HEAPS
+        gc_heap* hp = g_heaps[i];
+#else //MULTIPLE_HEAPS
+        gc_heap* hp = pGenGCHeap;
+#endif //MULTIPLE_HEAPS
+        heap_free_regions[i] = hp->free_regions;
+        for (int gen = soh_gen0; gen <= max_generation; gen++)
+        {
+            estimated_growth[gen * n_heaps + i] = hp->estimate_gen_growth (gen);
+        }
+    }
+
+    bool aggressive_decommit_large_p = joined_last_gc_before_oom || dt_high_memory_load_p() || near_heap_hard_limit_p();
+
+    region_layout layout;
+    distribute_regions_view view = {};
+    view.layout = &layout;
+    view.allocator = &global_region_allocator;
+    view.regions_to_decommit = global_regions_to_decommit;
+    view.free_huge_regions = &global_free_huge_regions;
+    view.free_regions = heap_free_regions;
+    view.estimated_growth = estimated_growth;
+    view.budgets = budgets;
+    view.min_budgets = min_budgets;
+    view.page_size = GC_PAGE_SIZE;
+    view.heap_count = n_heaps;
+    view.max_generation = max_generation;
+#ifdef MULTIPLE_HEAPS
+    view.server_p = 1;
+#endif //MULTIPLE_HEAPS
+    view.last_gc_before_oom_p = joined_last_gc_before_oom ? 1 : 0;
+    view.aggressive_decommit_large_p = aggressive_decommit_large_p;
+#ifdef BACKGROUND_GC
+    // This is detecting FGCs that run during BGCs. It is not detecting ephemeral GCs that
+    // (possibly) run right before a BGC as background_running_p() is not yet true at that point.
+    view.foreground_gc_during_bgc_p = background_running_p() && (settings.condemned_generation != max_generation);
+#endif //BACKGROUND_GC
+
+    RhpGCHeapDistributeFreeRegions (&view);
+
+    global_free_huge_regions.verify (global_free_huge_regions.get_num_free_regions() == 0);
+    for (int kind = basic_free_region; kind < count_free_region_kinds; kind++)
+    {
+        global_regions_to_decommit[kind].verify (global_regions_to_decommit[kind].get_num_free_regions() == 0);
+        for (int i = 0; i < n_heaps; i++)
+        {
+            heap_free_regions[i][kind].verify (heap_free_regions[i][kind].get_num_free_regions() == 0);
+        }
+    }
+#else // RELOCATE_COMPACT_IN_CSHARP
     // first step: accumulate the number of free regions and the budget over all heaps
     //
     // The initial budget will only be calculated for basic free regions.  For large regions, the initial budget
@@ -1972,10 +2065,12 @@ void gc_heap::distribute_free_regions()
             global_regions_to_decommit[kind].transfer_regions (&surplus_regions[kind]);
         }
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
     decide_on_decommit_strategy(aggressive_decommit_large_p);
 }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::move_all_aged_regions(size_t total_num_free_regions[count_distributed_free_region_kinds], region_free_list aged_regions[count_free_region_kinds], bool joined_last_gc_before_oom)
 {
     move_aged_regions(aged_regions, global_free_huge_regions, huge_free_region, joined_last_gc_before_oom);
@@ -2109,6 +2204,7 @@ size_t gc_heap::compute_basic_region_budgets(
 
     return total_budget_in_region_units;
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 #endif
 #ifdef USE_REGIONS
