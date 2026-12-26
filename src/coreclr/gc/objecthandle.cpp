@@ -147,6 +147,7 @@ void CALLBACK TraceDependentHandle(_UNCHECKED_OBJECTREF *pObjRef, uintptr_t *pEx
     }
 }
 
+#ifndef HANDLE_TABLE_IN_CSHARP
 void CALLBACK UpdateWeakInteriorHandle(_UNCHECKED_OBJECTREF *pObjRef, uintptr_t *pExtraInfo, uintptr_t lp1, uintptr_t lp2)
 {
     LIMITED_METHOD_CONTRACT;
@@ -312,6 +313,7 @@ void CALLBACK PinObject(_UNCHECKED_OBJECTREF *pObjRef, uintptr_t *pExtraInfo, ui
     promote_func* callback = (promote_func*) lp2;
     callback(pRef, (ScanContext *)lp1, GC_CALL_PINNED);
 }
+#endif // !HANDLE_TABLE_IN_CSHARP
 
 #ifdef FEATURE_ASYNC_PINNED_HANDLES
 void CALLBACK AsyncPinObject(_UNCHECKED_OBJECTREF *pObjRef, uintptr_t *pExtraInfo, uintptr_t lp1, uintptr_t lp2)
@@ -332,6 +334,7 @@ void CALLBACK AsyncPinObject(_UNCHECKED_OBJECTREF *pObjRef, uintptr_t *pExtraInf
 }
 #endif // FEATURE_ASYNC_PINNED_HANDLES
 
+#ifndef HANDLE_TABLE_IN_CSHARP
 /*
  * Scan callback for tracing strong handles.
  *
@@ -379,6 +382,7 @@ void CALLBACK CheckPromoted(_UNCHECKED_OBJECTREF *pObjRef, uintptr_t *pExtraInfo
         LOG((LF_GC, LL_INFO1000000, "reachable " LOG_OBJECT_CLASS(*pObjRef)));
     }
 }
+#endif // !HANDLE_TABLE_IN_CSHARP
 
 void CALLBACK CalculateSizedRefSize(_UNCHECKED_OBJECTREF *pObjRef, uintptr_t *pExtraInfo, uintptr_t lp1, uintptr_t lp2)
 {
@@ -399,6 +403,7 @@ void CALLBACK CalculateSizedRefSize(_UNCHECKED_OBJECTREF *pObjRef, uintptr_t *pE
     *pSize = sizeEnd - sizeBegin;
 }
 
+#ifndef HANDLE_TABLE_IN_CSHARP
 /*
  * Scan callback for updating pointers.
  *
@@ -431,7 +436,7 @@ void CALLBACK UpdatePointer(_UNCHECKED_OBJECTREF *pObjRef, uintptr_t *pExtraInfo
              DBG_ADDR(pObjRef), DBG_ADDR(*pObjRef)));
 #endif
 }
-
+#endif // !HANDLE_TABLE_IN_CSHARP
 
 #if defined(GC_PROFILING) || defined(FEATURE_EVENT_TRACE)
 /*
@@ -540,6 +545,7 @@ void CALLBACK ScanPointerForProfilerAndETW(_UNCHECKED_OBJECTREF *pObjRef, uintpt
 }
 #endif // defined(GC_PROFILING) || defined(FEATURE_EVENT_TRACE)
 
+#ifndef HANDLE_TABLE_IN_CSHARP
 /*
  * Scan callback for updating pointers.
  *
@@ -559,6 +565,7 @@ void CALLBACK UpdatePointerPinned(_UNCHECKED_OBJECTREF *pObjRef, uintptr_t *pExt
 
     LOG((LF_GC, LL_INFO100000, LOG_HANDLE_OBJECT("Updating ", pObjRef, "to pinned ", *pObjRef)));
 }
+#endif // !HANDLE_TABLE_IN_CSHARP
 
 
 //----------------------------------------------------------------------------
@@ -1617,7 +1624,7 @@ void Ref_UpdatePointers(uint32_t condemned, uint32_t maxgen, ScanContext* sc, Re
     }
 
     if (bDo)
-        GCToEEInterface::SyncBlockCacheWeakPtrScan(&UpdatePointer, uintptr_t(sc), uintptr_t(fn));
+        GCToEEInterface::SyncBlockCacheWeakPtrScan(UpdatePointer, uintptr_t(sc), uintptr_t(fn));
 
     LOG((LF_GC, LL_INFO10000, "Updating pointers to referents of non-pinning handles in generation %u\n", condemned));
 

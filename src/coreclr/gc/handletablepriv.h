@@ -875,21 +875,35 @@ PTR_TableSegment CALLBACK FullSegmentIterator(PTR_HandleTable pTable, PTR_TableS
 
 
 #ifdef HANDLE_TABLE_IN_CSHARP
-// These are BLOCKSCANPROCs, see GCHeap.HandleScan.cs.
-extern "C" void F_CALL_CONV RhpGCHeapScanHandleBlocks(TableSegment* segment, uint32_t block, uint32_t count, ScanCallbackInfo* info);
-extern "C" void F_CALL_CONV RhpGCHeapScanHandleBlocksEphemeral(TableSegment* segment, uint32_t block, uint32_t count, ScanCallbackInfo* info);
-extern "C" void F_CALL_CONV RhpGCHeapAgeHandleBlocks(TableSegment* segment, uint32_t block, uint32_t count, ScanCallbackInfo* info);
-extern "C" void F_CALL_CONV RhpGCHeapAgeHandleBlocksEphemeral(TableSegment* segment, uint32_t block, uint32_t count, ScanCallbackInfo* info);
-extern "C" void F_CALL_CONV RhpGCHeapResetHandleBlockAges(TableSegment* segment, uint32_t block, uint32_t count, ScanCallbackInfo* info);
+// See GCHeap.HandleScan.cs.
+extern "C" void F_CALL_CONV RhpGCHeapScanHandleSegment(TableSegment* segment, const uint32_t* types, uint32_t type_count, BLOCKSCANPROC operation, ScanCallbackInfo* info, AsyncScanInfo* queue);
+extern "C" void F_CALL_CONV RhpGCHeapProcessHandleScanQueue(AsyncScanInfo* queue, BLOCKSCANPROC operation);
 extern "C" uint32_t F_CALL_CONV RhpGCHeapBuildHandleAgeMask(uint32_t generation, uint32_t max_generation);
 
-#define BlockScanBlocksWithoutUserData RhpGCHeapScanHandleBlocks
-#define BlockScanBlocksWithUserData RhpGCHeapScanHandleBlocks
-#define BlockScanBlocksEphemeral RhpGCHeapScanHandleBlocksEphemeral
-#define BlockAgeBlocks RhpGCHeapAgeHandleBlocks
-#define BlockAgeBlocksEphemeral RhpGCHeapAgeHandleBlocksEphemeral
-#define BlockResetAgeMapForBlocks RhpGCHeapResetHandleBlockAges
 #define BuildAgeMask RhpGCHeapBuildHandleAgeMask
+
+// The block handlers are all managed, so these aren't callable.
+#define BlockScanBlocksWithoutUserData ((BLOCKSCANPROC)1)
+#define BlockScanBlocksWithUserData ((BLOCKSCANPROC)1)
+#define BlockScanBlocksEphemeral ((BLOCKSCANPROC)2)
+#define BlockAgeBlocks ((BLOCKSCANPROC)3)
+#define BlockAgeBlocksEphemeral ((BLOCKSCANPROC)4)
+#define BlockResetAgeMapForBlocks ((BLOCKSCANPROC)5)
+#define BlockVerifyAgeMapForBlocks ((BLOCKSCANPROC)6)
+#define BlockLockBlocks ((BLOCKSCANPROC)7)
+#define BlockUnlockBlocks ((BLOCKSCANPROC)8)
+#define BlockQueueBlocksForAsyncScan ((BLOCKSCANPROC)9)
+
+// The scan callbacks that are managed. The other ones are native, and called by RhpGCHeapScanHandle.
+#define PromoteObject ((HANDLESCANPROC)1)
+#define UpdatePointer ((HANDLESCANPROC)1)
+#define PinObject ((HANDLESCANPROC)2)
+#define UpdatePointerPinned ((HANDLESCANPROC)2)
+#define CheckPromoted ((HANDLESCANPROC)3)
+#define PromoteDependentHandle ((HANDLESCANPROC)4)
+#define ClearDependentHandle ((HANDLESCANPROC)5)
+#define UpdateDependentHandle ((HANDLESCANPROC)6)
+#define UpdateWeakInteriorHandle ((HANDLESCANPROC)7)
 #else // HANDLE_TABLE_IN_CSHARP
 /*
  * BlockScanBlocksWithoutUserData
@@ -946,7 +960,6 @@ void CALLBACK BlockAgeBlocksEphemeral(PTR_TableSegment pSegment, uint32_t uBlock
  *
  */
 void CALLBACK BlockResetAgeMapForBlocks(PTR_TableSegment pSegment, uint32_t uBlock, uint32_t uCount, ScanCallbackInfo *pInfo);
-#endif // HANDLE_TABLE_IN_CSHARP
 
 
 /*
@@ -956,6 +969,7 @@ void CALLBACK BlockResetAgeMapForBlocks(PTR_TableSegment pSegment, uint32_t uBlo
  *
  */
 void CALLBACK BlockVerifyAgeMapForBlocks(PTR_TableSegment pSegment, uint32_t uBlock, uint32_t uCount, ScanCallbackInfo *pInfo);
+#endif // HANDLE_TABLE_IN_CSHARP
 
 
 /*

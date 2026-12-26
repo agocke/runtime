@@ -294,7 +294,30 @@ namespace System.Runtime
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapScanHandle")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapScanHandle(
-            void* scanProcedure, nuint* handle, nuint* userData, nuint parameter1, nuint parameter2);
+            nuint scanProcedure, nuint* handle, nuint* userData, nuint parameter1, nuint parameter2);
+
+        // Calls a promote_func, which marks or relocates the object that a root refers to.
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapCallPromoteFunction")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapCallPromoteFunction(
+            nuint promoteFunction, nuint* root, nuint scanContext, uint flags);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapGetDependentHandleContext")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe RuntimeExports.DependentHandleContext* RhpGCHeapGetDependentHandleContext(nuint scanContext);
+
+        // Returns null if there is no memory.
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapAllocateHandleScanQueueNode")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe RuntimeExports.HandleScanQueueNode* RhpGCHeapAllocateHandleScanQueueNode();
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapVerifyHandleObject")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapVerifyHandleObject(byte* obj);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapHandleTableCorrupted")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern void RhpGCHeapHandleTableCorrupted();
 
         // The generation of an object that a handle refers to. Objects outside of the GC heap are in the max generation.
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapGetHandleAge")]

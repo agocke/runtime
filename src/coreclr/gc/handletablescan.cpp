@@ -15,6 +15,7 @@
 #include "gcenv.h"
 
 #include "gc.h"
+#include "gcscan.h"
 
 #include "objecthandle.h"
 #include "handletablepriv.h"
@@ -272,6 +273,7 @@ struct ScanQNode
 #define INCLUSION_MAP_SIZE (HANDLE_MAX_INTERNAL_TYPES + 1)
 
 
+#ifndef HANDLE_TABLE_IN_CSHARP
 /*
  * BuildInclusionMap
  *
@@ -319,6 +321,7 @@ __inline BOOL IsBlockIncluded(TableSegment *pSegment, uint32_t uBlock, const BOO
     // return the inclusion value for the block's type
     return rgTypeInclusion[uType];
 }
+#endif // !HANDLE_TABLE_IN_CSHARP
 
 
 /*
@@ -764,10 +767,49 @@ static_assert(offsetof(TableSegment, rgValue) == HANDLE_HEADER_SIZE);
 static_assert((HANDLE_HEADER_SIZE == 0x1000) && (HANDLE_SEGMENT_SIZE == 0x10000) && (HANDLE_HANDLES_PER_CLUMP == 16));
 static_assert((HNDTYPE_DEPENDENT == 6) && (HNDGCF_AGE == 1) && (BLOCK_INVALID == 0xff));
 static_assert(NEXT_CLUMP_IN_MASK(0x100) == 1);
+static_assert((HNDTYPE_WEAK_INTERIOR_POINTER == 10) && (GC_CALL_PINNED == 2) && (max_generation == 2));
+static_assert(offsetof(AsyncScanInfo, pfnBlockHandler) == 2 * sizeof(void*));
+static_assert(offsetof(AsyncScanInfo, pQueueTail) == 4 * sizeof(void*));
+static_assert(offsetof(ScanQNode, uEntries) == sizeof(void*));
+static_assert(offsetof(ScanQNode, rgRange) == sizeof(void*) + sizeof(uint32_t));
+static_assert((ARRAY_SIZE(((ScanQNode*)nullptr)->rgRange) == 30) && (sizeof(ScanRange) == 2 * sizeof(uint32_t)) && (offsetof(ScanRange, uCount) == sizeof(uint32_t)));
+static_assert((offsetof(DhContext, m_fUnpromotedPrimaries) == 0) && (offsetof(DhContext, m_fPromoted) == 1));
 
 extern "C" void F_CALL_CONV RhpGCHeapScanHandle(HANDLESCANPROC scan_proc, _UNCHECKED_OBJECTREF* handle, uintptr_t* user_data, uintptr_t param1, uintptr_t param2)
 {
     scan_proc (handle, user_data, param1, param2);
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapCallPromoteFunction(promote_func* fn, Object** root, ScanContext* sc, uint32_t flags)
+{
+    fn (root, sc, flags);
+}
+
+extern "C" DhContext* F_CALL_CONV RhpGCHeapGetDependentHandleContext(ScanContext* sc)
+{
+    return Ref_GetDependentHandleContext (sc);
+}
+
+extern "C" ScanQNode* F_CALL_CONV RhpGCHeapAllocateHandleScanQueueNode()
+{
+    ScanQNode* node = new (nothrow) ScanQNode();
+    if (node)
+    {
+        memset (node, 0, sizeof(ScanQNode));
+    }
+
+    return node;
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapVerifyHandleObject(Object* obj)
+{
+    obj->GetGCSafeMethodTable()->SanityCheck();
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapHandleTableCorrupted()
+{
+    _ASSERTE(!"Fatal Error in HandleTable.");
+    GCToEEInterface::HandleFatalError(COR_E_EXECUTIONENGINE);
 }
 
 extern "C" int32_t F_CALL_CONV RhpGCHeapGetHandleAge(Object* obj)
@@ -936,7 +978,6 @@ void CALLBACK BlockResetAgeMapForBlocks(TableSegment *pSegment, uint32_t uBlock,
     } while (pdwGen < pdwGenLast);
 #endif
 }
-#endif // HANDLE_TABLE_IN_CSHARP
 
 static void VerifyObject(_UNCHECKED_OBJECTREF from, _UNCHECKED_OBJECTREF obj)
 {
@@ -1134,7 +1175,10 @@ void CALLBACK BlockUnlockBlocks(TableSegment *pSegment, uint32_t uBlock, uint32_
     for (uCount += uBlock; uBlock < uCount; uBlock++)
         BlockUnlock(pSegment, uBlock);
 }
+#endif // HANDLE_TABLE_IN_CSHARP
 #endif // !DACCESS_COMPILE
+
+#ifndef HANDLE_TABLE_IN_CSHARP
 
 /*
  * BlockQueueBlocksForAsyncScan
@@ -1237,6 +1281,7 @@ void CALLBACK BlockQueueBlocksForAsyncScan(PTR_TableSegment pSegment, uint32_t u
     // remember the last block we stored into as the new queue tail
     pAsyncInfo->pQueueTail = pQNode;
 }
+#endif // !HANDLE_TABLE_IN_CSHARP
 
 /*--------------------------------------------------------------------------*/
 
@@ -1284,6 +1329,7 @@ void ProcessScanQueue(AsyncScanInfo *pAsyncInfo, QNODESCANPROC pfnNodeHandler, u
 }
 
 
+#ifndef HANDLE_TABLE_IN_CSHARP
 /*
  * ProcessScanQNode
  *
@@ -1334,6 +1380,7 @@ void CALLBACK UnlockAndForgetQueuedBlocks(AsyncScanInfo *pAsyncInfo, ScanQNode *
     pQNode->uEntries = 0;
 }
 #endif
+#endif // !HANDLE_TABLE_IN_CSHARP
 
 /*
  * FreeScanQNode
@@ -1372,7 +1419,9 @@ void xxxTableScanQueuedBlocksAsync(PTR_HandleTable pTable, PTR_TableSegment pSeg
     // make a note that we are now processing this segment
     pCallbackInfo->pCurrentSegment = pSegment;
 
-#ifndef DACCESS_COMPILE
+#ifdef HANDLE_TABLE_IN_CSHARP
+    RhpGCHeapProcessHandleScanQueue(pAsyncInfo, BlockLockBlocks);
+#elif !defined(DACCESS_COMPILE)
     // loop through and lock down all the blocks referenced by the queue
     ProcessScanQueue(pAsyncInfo, ProcessScanQNode, (uintptr_t)BlockLockBlocks, FALSE);
 #endif
@@ -1389,7 +1438,11 @@ void xxxTableScanQueuedBlocksAsync(PTR_HandleTable pTable, PTR_TableSegment pSeg
     _ASSERTE(!pTable->Lock.OwnedByCurrentThread());
 
     // perform the actual scanning of the specified blocks
+#ifdef HANDLE_TABLE_IN_CSHARP
+    RhpGCHeapProcessHandleScanQueue(pAsyncInfo, pAsyncInfo->pfnBlockHandler);
+#else
     ProcessScanQueue(pAsyncInfo, ProcessScanQNode, (uintptr_t)pAsyncInfo->pfnBlockHandler, FALSE);
+#endif // HANDLE_TABLE_IN_CSHARP
 
     // re-enter the table lock
     pCrstHolder->Acquire();
@@ -1399,7 +1452,9 @@ void xxxTableScanQueuedBlocksAsync(PTR_HandleTable pTable, PTR_TableSegment pSeg
     // POST-SCAN CLEANUP
     //
 
-#ifndef DACCESS_COMPILE
+#ifdef HANDLE_TABLE_IN_CSHARP
+    RhpGCHeapProcessHandleScanQueue(pAsyncInfo, BlockUnlockBlocks);
+#elif !defined(DACCESS_COMPILE)
     // loop through, unlock all the blocks we had locked, and reset the queue nodes
     ProcessScanQueue(pAsyncInfo, UnlockAndForgetQueuedBlocks, (uintptr_t)NULL, FALSE);
 #endif
@@ -1638,6 +1693,7 @@ PTR_TableSegment CALLBACK xxxAsyncSegmentIterator(PTR_HandleTable pTable, PTR_Ta
  *
  ****************************************************************************/
 
+#ifndef HANDLE_TABLE_IN_CSHARP
 /*
  * SegmentScanByTypeChain
  *
@@ -1747,6 +1803,7 @@ void SegmentScanByTypeMap(PTR_TableSegment pSegment, const BOOL *rgTypeInclusion
         uBlock++;
     }
 }
+#endif // !HANDLE_TABLE_IN_CSHARP
 
 
 /*
@@ -1768,16 +1825,20 @@ void CALLBACK TableScanHandles(PTR_HandleTable pTable,
     // sanity - caller must ALWAYS provide a valid ScanCallbackInfo
     _ASSERTE(pInfo);
 
+#ifndef HANDLE_TABLE_IN_CSHARP
     // we may need a type inclusion map for multi-type scans
     BOOL rgTypeInclusion[INCLUSION_MAP_SIZE];
+#endif // !HANDLE_TABLE_IN_CSHARP
 
     // we only need to scan types if we have a type array and a callback to call
     if (!pfnBlockHandler || !puType)
         uTypeCount = 0;
 
+#ifndef HANDLE_TABLE_IN_CSHARP
     // if we will be scanning more than one type then initialize the inclusion map
     if (uTypeCount > 1)
         BuildInclusionMap(rgTypeInclusion, puType, uTypeCount);
+#endif // !HANDLE_TABLE_IN_CSHARP
 
     // now, iterate over the segments, scanning blocks of the specified type(s)
     PTR_TableSegment pSegment = NULL;
@@ -1790,6 +1851,9 @@ void CALLBACK TableScanHandles(PTR_HandleTable pTable,
             // make sure the "current segment" pointer in the scan info is up to date
             pInfo->pCurrentSegment = pSegment;
 
+#ifdef HANDLE_TABLE_IN_CSHARP
+            RhpGCHeapScanHandleSegment(pSegment, puType, uTypeCount, pfnBlockHandler, pInfo, pTable->pAsyncScanInfo);
+#else
             // is this a single type or multi-type enumeration?
             if (uTypeCount == 1)
             {
@@ -1801,6 +1865,7 @@ void CALLBACK TableScanHandles(PTR_HandleTable pTable,
                 // multi-type enumeration - walk the type map to find eligible blocks
                 SegmentScanByTypeMap(pSegment, rgTypeInclusion, pfnBlockHandler, pInfo);
             }
+#endif // HANDLE_TABLE_IN_CSHARP
 
             // make sure the "current segment" pointer in the scan info is up to date
             pInfo->pCurrentSegment = NULL;
