@@ -294,6 +294,14 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe uint RhpGCHeapEagerFinalized(byte* obj);
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapCommitBookkeepingElement")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe uint RhpGCHeapCommitBookkeepingElement(byte* address, nuint size, int element);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapDecommitBookkeepingElement")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe void RhpGCHeapDecommitBookkeepingElement(byte* address, nuint size);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapTrimYoungestDesired")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapTrimYoungestDesired(byte* heap);

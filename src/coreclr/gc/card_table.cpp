@@ -3,6 +3,14 @@
 
 #include "gcinternal.h"
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+extern "C" void F_CALL_CONV RhpGCHeapGetBookkeepingLayout (const void* view, uint8_t* start, uint8_t* end, size_t* layout);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapGetBookkeepingCommitLayout (
+    const void* view, uint8_t* from, uint8_t* to, uint8_t** commit_begins, size_t* commit_sizes, size_t* new_sizes);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapCommitBookkeeping (const void* view, uint8_t* from, uint8_t* to);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapGrowBookkeeping (const void* view, uint8_t* new_used, uint32_t minimal_commit);
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 #ifdef SERVER_GC
 namespace SVR
 {
@@ -158,6 +166,128 @@ void gc_heap::destroy_card_table_helper (uint32_t* c_table)
     // If we don't put the mark array committed in the ignored bucket, then this is where to account for the decommit of it
 }
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+// Has to match BookkeepingView in GCHeap.Bookkeeping.cs.
+struct bookkeeping_view
+{
+    uint8_t* lowest_address;
+    uint8_t* highest_address;
+    uint8_t* start;
+    size_t* layout;
+    size_t* sizes;
+    uint8_t** covered_committed;
+    size_t table_info_size;
+    size_t page_size;
+    size_t card_word_span;
+    size_t brick_span;
+    size_t card_bundle_word_span;
+    size_t region_span;
+    size_t mark_word_span;
+    size_t seg_mapping_entry_size;
+    int32_t write_watch_shift;
+    int32_t card_bundle_element;
+    int32_t write_watch_element;
+    int32_t region_to_generation_element;
+    int32_t seg_mapping_element;
+    int32_t mark_array_element;
+    int32_t element_count;
+    uint32_t card_bundles_enabled;
+    uint32_t concurrent_enabled;
+};
+
+static_assert(card_table_element == 0);
+static_assert(brick_table_element == 1);
+static_assert(total_bookkeeping_elements <= 7);
+static_assert(offsetof(bookkeeping_view, write_watch_shift) == sizeof(size_t) * 14);
+static_assert(offsetof(bookkeeping_view, concurrent_enabled) == sizeof(size_t) * 14 + sizeof(int32_t) * 8);
+
+void gc_heap::init_bookkeeping_view (bookkeeping_view* view)
+{
+    view->lowest_address = g_gc_lowest_address;
+    view->highest_address = g_gc_highest_address;
+    view->start = bookkeeping_start;
+    view->layout = card_table_element_layout;
+    view->sizes = bookkeeping_sizes;
+    view->covered_committed = &bookkeeping_covered_committed;
+    view->table_info_size = sizeof (card_table_info);
+    view->page_size = OS_PAGE_SIZE;
+    view->card_word_span = card_size * card_word_width;
+    view->brick_span = brick_size;
+    view->region_span = (size_t)1 << min_segment_size_shr;
+    view->seg_mapping_entry_size = sizeof (seg_mapping);
+    view->region_to_generation_element = region_to_generation_table_element;
+    view->seg_mapping_element = seg_mapping_table_element;
+    view->element_count = total_bookkeeping_elements;
+
+#ifdef CARD_BUNDLE
+    view->card_bundle_word_span = card_size * card_word_width * card_bundle_size * card_bundle_word_width;
+    view->card_bundle_element = card_bundle_table_element;
+    view->card_bundles_enabled = can_use_write_watch_for_card_table() ? 1 : 0;
+#else
+    view->card_bundle_word_span = 0;
+    view->card_bundle_element = -1;
+    view->card_bundles_enabled = 0;
+#endif //CARD_BUNDLE
+
+#ifdef FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
+    view->write_watch_shift = SOFTWARE_WRITE_WATCH_AddressToTableByteIndexShift;
+    view->write_watch_element = software_write_watch_table_element;
+#else
+    view->write_watch_shift = 0;
+    view->write_watch_element = -1;
+#endif //FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
+
+#ifdef BACKGROUND_GC
+    view->mark_word_span = mark_word_size;
+    view->mark_array_element = mark_array_element;
+    view->concurrent_enabled = gc_can_use_concurrent ? 1 : 0;
+#else
+    view->mark_word_span = 0;
+    view->mark_array_element = -1;
+    view->concurrent_enabled = 0;
+#endif //BACKGROUND_GC
+}
+
+bool gc_heap::commit_bookkeeping_element (uint8_t* address, size_t size, int element)
+{
+    if (virtual_commit (address, size, recorded_committed_bookkeeping_bucket))
+    {
+        return true;
+    }
+
+    log_init_error_to_host ("Committing %zd bytes (%.3f mb) for GC bookkeeping element#%d failed", size, mb (size), element);
+    return false;
+}
+
+void gc_heap::decommit_bookkeeping_element (uint8_t* address, size_t size)
+{
+    bool succeed = virtual_decommit (address, size, recorded_committed_bookkeeping_bucket);
+    UNREFERENCED_PARAMETER(succeed);
+    assert (succeed);
+}
+
+#ifdef MULTIPLE_HEAPS
+extern "C" uint32_t F_CALL_CONV RhpGCHeapCommitBookkeepingElementServer (uint8_t* address, size_t size, int32_t element)
+{
+    return gc_heap::commit_bookkeeping_element (address, size, element) ? 1 : 0;
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapDecommitBookkeepingElementServer (uint8_t* address, size_t size)
+{
+    gc_heap::decommit_bookkeeping_element (address, size);
+}
+#else //MULTIPLE_HEAPS
+extern "C" uint32_t F_CALL_CONV RhpGCHeapCommitBookkeepingElementWorkstation (uint8_t* address, size_t size, int32_t element)
+{
+    return gc_heap::commit_bookkeeping_element (address, size, element) ? 1 : 0;
+}
+
+extern "C" void F_CALL_CONV RhpGCHeapDecommitBookkeepingElementWorkstation (uint8_t* address, size_t size)
+{
+    gc_heap::decommit_bookkeeping_element (address, size);
+}
+#endif //MULTIPLE_HEAPS
+#else // RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::get_card_table_element_sizes (uint8_t* start, uint8_t* end, size_t sizes[total_bookkeeping_elements])
 {
     memset (sizes, 0, sizeof(size_t) * total_bookkeeping_elements);
@@ -186,9 +316,16 @@ void gc_heap::get_card_table_element_sizes (uint8_t* start, uint8_t* end, size_t
     }
 #endif //BACKGROUND_GC
 }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 void gc_heap::get_card_table_element_layout (uint8_t* start, uint8_t* end, size_t layout[total_bookkeeping_elements + 1])
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    bookkeeping_view view;
+    init_bookkeeping_view (&view);
+    managed_call_scope call_scope;
+    RhpGCHeapGetBookkeepingLayout (&view, start, end, layout);
+#else // RELOCATE_COMPACT_IN_CSHARP
     size_t sizes[total_bookkeeping_elements];
     get_card_table_element_sizes(start, end, sizes);
 
@@ -226,9 +363,35 @@ void gc_heap::get_card_table_element_layout (uint8_t* start, uint8_t* end, size_
             layout[element] = ALIGN_UP(layout[element], alignment[element]);
         }
     }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 #ifdef USE_REGIONS
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+#ifdef _DEBUG
+// Checks that the recorded layout and sizes are still the ones for the range that is covered.
+void gc_heap::verify_bookkeeping_layout (uint8_t* covered)
+{
+    size_t offsets[total_bookkeeping_elements + 1];
+    get_card_table_element_layout (g_gc_lowest_address, g_gc_highest_address, offsets);
+    for (int i = card_table_element; i <= total_bookkeeping_elements; i++)
+    {
+        assert (offsets[i] == card_table_element_layout[i]);
+    }
+
+    uint8_t* commit_begins[total_bookkeeping_elements];
+    size_t commit_sizes[total_bookkeeping_elements];
+    size_t current_sizes[total_bookkeeping_elements];
+    bool result = get_card_table_commit_layout (g_gc_lowest_address, covered, commit_begins, commit_sizes, current_sizes);
+    assert (result);
+    for (int i = card_table_element; i < total_bookkeeping_elements; i++)
+    {
+        assert (current_sizes[i] == bookkeeping_sizes[i]);
+    }
+}
+#endif //_DEBUG
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 bool gc_heap::on_used_changed (uint8_t* new_used)
 {
 #if defined(WRITE_BARRIER_CHECK) && !defined (SERVER_GC)
@@ -258,6 +421,30 @@ bool gc_heap::on_used_changed (uint8_t* new_used)
 
     if (new_used > bookkeeping_covered_committed)
     {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+        uint32_t minimal_commit = 0;
+#ifdef STRESS_REGIONS
+        if (gc_rand::get_rand(10) > 3)
+        {
+            dprintf (REGIONS_LOG, ("skipping speculative commit under stress regions"));
+            minimal_commit = 1;
+        }
+#endif
+        bookkeeping_view view;
+        init_bookkeeping_view (&view);
+#ifdef _DEBUG
+        verify_bookkeeping_layout (bookkeeping_covered_committed);
+#endif //_DEBUG
+        {
+            managed_call_scope call_scope;
+            if (RhpGCHeapGrowBookkeeping (&view, new_used, minimal_commit) == 0)
+            {
+                dprintf (REGIONS_LOG, ("The minimal commit for the GC bookkeeping data structure failed, giving up"));
+                return false;
+            }
+        }
+        dprintf (REGIONS_LOG, ("bookkeeping_covered_committed = %p", bookkeeping_covered_committed));
+#else // RELOCATE_COMPACT_IN_CSHARP
         bool speculative_commit_tried = false;
 #ifdef STRESS_REGIONS
         if (gc_rand::get_rand(10) > 3)
@@ -307,6 +494,7 @@ bool gc_heap::on_used_changed (uint8_t* new_used)
                 speculative_commit_tried = true;
             }
         }
+#endif // RELOCATE_COMPACT_IN_CSHARP
     }
     return true;
 }
@@ -316,6 +504,12 @@ bool gc_heap::get_card_table_commit_layout (uint8_t* from, uint8_t* to,
                     size_t commit_sizes[total_bookkeeping_elements],
                     size_t new_sizes[total_bookkeeping_elements])
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    bookkeeping_view view;
+    init_bookkeeping_view (&view);
+    managed_call_scope call_scope;
+    return RhpGCHeapGetBookkeepingCommitLayout (&view, from, to, commit_begins, commit_sizes, new_sizes) != 0;
+#else // RELOCATE_COMPACT_IN_CSHARP
     uint8_t* start = g_gc_lowest_address;
     uint8_t* end = g_gc_highest_address;
 
@@ -390,10 +584,19 @@ bool gc_heap::get_card_table_commit_layout (uint8_t* from, uint8_t* to,
     }
     dprintf (REGIONS_LOG, ("---------------------------------------"));
     return true;
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 bool gc_heap::inplace_commit_card_table (uint8_t* from, uint8_t* to)
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    bookkeeping_view view;
+    init_bookkeeping_view (&view);
+
+    dprintf (REGIONS_LOG, ("inplace_commit_card_table(%p, %p), size = %zd", from, to, to - from));
+    managed_call_scope call_scope;
+    return RhpGCHeapCommitBookkeeping (&view, from, to) != 0;
+#else // RELOCATE_COMPACT_IN_CSHARP
     dprintf (REGIONS_LOG, ("inplace_commit_card_table(%p, %p), size = %zd", from, to, to - from));
 
     uint8_t* start = g_gc_lowest_address;
@@ -443,6 +646,7 @@ bool gc_heap::inplace_commit_card_table (uint8_t* from, uint8_t* to)
         return false;
     }
     return true;
+#endif // RELOCATE_COMPACT_IN_CSHARP
 }
 
 #endif //USE_REGIONS

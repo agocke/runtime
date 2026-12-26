@@ -1926,6 +1926,10 @@ public:
 static_assert(sizeof(region_free_list) == sizeof(dac_region_free_list), "The DAC relies on the size of these two types matching for pointer arithmetic.");
 #endif
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+struct bookkeeping_view;
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 enum bookkeeping_element
 {
     card_table_element,
@@ -2579,7 +2583,9 @@ private:
 
     PER_HEAP_ISOLATED_METHOD void get_card_table_element_layout (uint8_t* start, uint8_t* end, size_t layout[total_bookkeeping_elements + 1]);
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
     PER_HEAP_ISOLATED_METHOD void get_card_table_element_sizes (uint8_t* start, uint8_t* end, size_t bookkeeping_sizes[total_bookkeeping_elements]);
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
     PER_HEAP_ISOLATED_METHOD void set_fgm_result (failure_get_memory f, size_t s, BOOL loh_p);
 
@@ -2594,6 +2600,10 @@ private:
                                         size_t new_sizes[total_bookkeeping_elements]);
 
     PER_HEAP_ISOLATED_METHOD bool inplace_commit_card_table (uint8_t* from, uint8_t* to);
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    PER_HEAP_ISOLATED_METHOD void init_bookkeeping_view (bookkeeping_view* view);
+    PER_HEAP_ISOLATED_METHOD void verify_bookkeeping_layout (uint8_t* covered);
+#endif // RELOCATE_COMPACT_IN_CSHARP
 #else //USE_REGIONS
     PER_HEAP_ISOLATED_METHOD int grow_brick_card_tables (uint8_t* start,
                                 uint8_t* end,
@@ -6167,6 +6177,8 @@ public:
 #endif //BACKGROUND_GC
     PER_HEAP_METHOD size_t get_desired_new_allocation (int gen_number, size_t survived, int pass);
     PER_HEAP_METHOD void trim_youngest_desired_allocation();
+    PER_HEAP_ISOLATED_METHOD bool commit_bookkeeping_element (uint8_t* address, size_t size, int element);
+    PER_HEAP_ISOLATED_METHOD void decommit_bookkeeping_element (uint8_t* address, size_t size);
     PER_HEAP_ISOLATED_METHOD size_t get_total_generation_space (int gen_number, int kind);
     PER_HEAP_ISOLATED_METHOD int servo_tune_condemned_generation (int n, BOOL* blocking_collection_p, uint32_t* reason_conditions);
     PER_HEAP_METHOD heap_segment* plan_get_new_region (int gen_number);
