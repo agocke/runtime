@@ -2048,6 +2048,71 @@ enum gc_step
     gc_step_log_generations = 51,
     gc_step_verify_region_lists = 52
 };
+
+// The parts of a background GC that C# calls. Corresponds to BackgroundStep in GCHeap.BackgroundDriver.cs.
+enum bgc_step
+{
+    bgc_step_enable_preemptive = 0,
+    bgc_step_disable_preemptive = 1,
+    bgc_step_wait_for_start = 2,
+    bgc_step_try_to_exit = 3,
+    bgc_step_init_thread_view = 4,
+    bgc_step_wait_while_idle = 5,
+    bgc_step_wait_for_idle_threads = 6,
+    bgc_step_reset_start_event = 7,
+    bgc_step_set_done_event = 8,
+    bgc_step_enter_gc_lock = 9,
+    bgc_step_leave_gc_lock = 10,
+    bgc_step_reset_threads_event = 11,
+    bgc_step_fire_event = 12,
+    bgc_step_record_gen2_sample = 13,
+    bgc_step_get_verification_kind = 14,
+    bgc_step_suspend_runtime_for_verify = 15,
+    bgc_step_restart_runtime_after_verify = 16,
+    bgc_step_fix_allocation_contexts = 17,
+    bgc_step_repair_allocation_contexts = 18,
+    bgc_step_walk_survivors = 19,
+    bgc_step_verify_mark_array_cleared = 20,
+    bgc_step_init_mark = 21,
+    bgc_step_init_mark_view = 22,
+    bgc_step_scan_roots = 23,
+    bgc_step_scan_finalize_queue_roots = 24,
+    bgc_step_scan_handles = 25,
+    bgc_step_distribute_free_regions = 26,
+    bgc_step_reset_software_write_watch = 27,
+    bgc_step_reset_hardware_write_watch = 28,
+    bgc_step_disable_software_write_watch = 29,
+    bgc_step_let_runtime_proceed = 30,
+    bgc_step_drain_mark_list = 31,
+    bgc_step_revisit_written_pages = 32,
+    bgc_step_process_mark_overflow = 33,
+    bgc_step_suspend_runtime = 34,
+    bgc_step_check_allocation_lock = 35,
+    bgc_step_begin_final_mark = 36,
+    bgc_step_dh_initial_scan = 37,
+    bgc_step_drain_mark_queue = 38,
+    bgc_step_scan_for_finalization = 39,
+    bgc_step_restart_runtime = 40,
+    bgc_step_decide_on_heap_walk = 41,
+    bgc_step_init_sweep_views = 42,
+    bgc_step_enter_uoh_lock = 43,
+    bgc_step_leave_uoh_lock = 44,
+    bgc_step_update_stable_size = 45
+};
+
+// The events that bgc_step_fire_event fires. Corresponds to BackgroundEvent.
+enum bgc_event
+{
+    bgc_event_begin = 0,
+    bgc_event_first_non_concurrent_end = 1,
+    bgc_event_first_concurrent_end = 2,
+    bgc_event_second_non_concurrent_begin = 3,
+    bgc_event_second_non_concurrent_end = 4,
+    bgc_event_second_concurrent_begin = 5,
+    bgc_event_first_sweep_end = 6,
+    bgc_event_second_concurrent_end = 7,
+    bgc_event_terminate_thread = 8
+};
 #endif // FEATURE_NATIVEAOT
 
 //class definition of the internal class
@@ -3448,6 +3513,7 @@ public:
     PER_HEAP_METHOD size_t run_mark_step (mark_step step, int condemned_gen_number, ScanContext* sc, gc_heap* hp);
     PER_HEAP_METHOD size_t run_plan_step (plan_step step, int condemned_gen_number, void* pointer, size_t value);
     PER_HEAP_METHOD size_t run_gc_step (gc_step step, int number, void* pointer, size_t value);
+    PER_HEAP_METHOD size_t run_bgc_step (bgc_step step, int number, ScanContext* sc, void* pointer, size_t value);
 private:
 #endif // FEATURE_NATIVEAOT
 

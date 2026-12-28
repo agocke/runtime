@@ -463,6 +463,7 @@ size_t gc_heap::run_gc_step (gc_step step, int number, void* pointer, size_t val
     }
 
     case gc_step_publish_condemned_generation:
+        bgc_alloc_lock->check();
         assert (g_gc_card_table == card_table);
 #ifdef FEATURE_MANUALLY_MANAGED_CARD_BUNDLES
         assert (g_gc_card_bundle_table == card_bundle_table);
@@ -502,7 +503,7 @@ size_t gc_heap::run_gc_step (gc_step step, int number, void* pointer, size_t val
     case gc_step_signal_full_gc_end:
         full_gc_approach_event.Reset();
         // By definition WaitForFullGCComplete only succeeds if it's full, *blocking* GC, otherwise need to return N/A
-        fgn_last_gc_was_concurrent = FALSE;
+        fgn_last_gc_was_concurrent = settings.concurrent ? TRUE : FALSE;
         full_gc_end_event.Set();
         full_gc_approach_event_set = false;
         break;
@@ -520,7 +521,7 @@ size_t gc_heap::run_gc_step (gc_step step, int number, void* pointer, size_t val
 
     case gc_step_equalize_desired_allocation:
 #ifdef MULTIPLE_HEAPS
-        equalize_desired_allocation (number, false);
+        equalize_desired_allocation (number, (value != 0));
 #endif // MULTIPLE_HEAPS
         break;
 
@@ -594,20 +595,20 @@ size_t gc_heap::run_gc_step (gc_step step, int number, void* pointer, size_t val
 }
 #endif // RELOCATE_COMPACT_IN_CSHARP
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+void gc_heap::gc1()
+{
+    // The threads of a background GC don't use this.
+    assert (!settings.concurrent);
+
+    gc_thread_view thread{};
+    init_thread_view (&thread);
+    RhpGCHeapRunBlockingGC (&thread);
+}
+#else // RELOCATE_COMPACT_IN_CSHARP
 //internal part of gc used by the serial and concurrent version
 void gc_heap::gc1()
 {
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-    if (!settings.concurrent)
-    {
-        gc_thread_view thread{};
-        init_thread_view (&thread);
-        RhpGCHeapRunBlockingGC (&thread);
-        return;
-    }
-
-    // Only a background GC gets here.
-#endif // RELOCATE_COMPACT_IN_CSHARP
 #ifdef BACKGROUND_GC
     assert (settings.concurrent == (uint32_t)(bgc_thread_id.IsCurrentThread()));
 #endif //BACKGROUND_GC
@@ -691,11 +692,6 @@ void gc_heap::gc1()
     }
 
     //adjust the allocation size from the pinned quantities.
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-    generation_accounting_view accounting_view{};
-    init_generation_accounting_view (&accounting_view);
-    RhpGCHeapAddPinnedAllocationSizes (&accounting_view, min ((int)max_generation,n+1), settings.compaction);
-#else // RELOCATE_COMPACT_IN_CSHARP
     for (int gen_number = 0; gen_number <= min ((int)max_generation,n+1); gen_number++)
     {
         generation* gn = generation_of (gen_number);
@@ -710,7 +706,6 @@ void gc_heap::gc1()
         generation_pinned_allocation_sweep_size (gn) = 0;
         generation_pinned_allocation_compact_size (gn) = 0;
     }
-#endif // RELOCATE_COMPACT_IN_CSHARP
 
 #ifdef BACKGROUND_GC
     if (settings.concurrent)
@@ -759,9 +754,6 @@ void gc_heap::gc1()
 
         free_list_info (max_generation, "after computing new dynamic data");
 
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-        RhpGCHeapRecordGenerationSizes (&accounting_view, 0, max_generation);
-#else // RELOCATE_COMPACT_IN_CSHARP
         gc_history_per_heap* current_gc_data_per_heap = get_gc_data_per_heap();
 
         for (int gen_number = 0; gen_number < max_generation; gen_number++)
@@ -772,7 +764,6 @@ void gc_heap::gc1()
             current_gc_data_per_heap->gen_data[gen_number].free_list_space_after = generation_free_list_space (generation_of (gen_number));
             current_gc_data_per_heap->gen_data[gen_number].free_obj_space_after = generation_free_obj_space (generation_of (gen_number));
         }
-#endif // RELOCATE_COMPACT_IN_CSHARP
     }
     else
 #endif //BACKGROUND_GC
@@ -785,16 +776,12 @@ void gc_heap::gc1()
 
         if (n != max_generation)
         {
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-            RhpGCHeapRecordGenerationSizes (&accounting_view, (n + 1), total_generation_count);
-#else // RELOCATE_COMPACT_IN_CSHARP
             for (int gen_number = (n + 1); gen_number < total_generation_count; gen_number++)
             {
                 get_gc_data_per_heap()->gen_data[gen_number].size_after = generation_size (gen_number);
                 get_gc_data_per_heap()->gen_data[gen_number].free_list_space_after = generation_free_list_space (generation_of (gen_number));
                 get_gc_data_per_heap()->gen_data[gen_number].free_obj_space_after = generation_free_obj_space (generation_of (gen_number));
             }
-#endif // RELOCATE_COMPACT_IN_CSHARP
         }
 
         get_gc_data_per_heap()->maxgen_size_info.running_free_list_efficiency = (uint32_t)(generation_allocator_efficiency_percent (generation_of (max_generation)));
@@ -804,14 +791,6 @@ void gc_heap::gc1()
 
     if (n < max_generation)
     {
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-#ifdef BACKGROUND_GC
-        bool background_sweeping_p = (current_c_gc_state == c_gc_state_planning);
-#else //BACKGROUND_GC
-        bool background_sweeping_p = false;
-#endif //BACKGROUND_GC
-        RhpGCHeapUpdateOlderGenerations (&accounting_view, n, max_generation, settings.promotion, background_sweeping_p);
-#else // RELOCATE_COMPACT_IN_CSHARP
         int highest_gen_number =
 #ifdef USE_REGIONS
             max_generation;
@@ -841,7 +820,6 @@ void gc_heap::gc1()
                 }
             }
         }
-#endif // RELOCATE_COMPACT_IN_CSHARP
     }
 
 #ifdef BACKGROUND_GC
@@ -1051,9 +1029,6 @@ void gc_heap::gc1()
 
             for (int gen = 0; gen <= limit; gen++)
             {
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-                equalize_desired_allocation (gen, false);
-#else // RELOCATE_COMPACT_IN_CSHARP
                 size_t total_desired = 0;
                 size_t total_already_consumed = 0;
 
@@ -1149,7 +1124,6 @@ void gc_heap::gc1()
                         hp->fgn_last_alloc = desired_per_heap;
                     }
                 }
-#endif // RELOCATE_COMPACT_IN_CSHARP
             }
 
 #ifdef FEATURE_LOH_COMPACTION
@@ -1278,6 +1252,7 @@ void gc_heap::gc1()
     }
 #endif //USE_REGIONS
 }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 //update counters
 void gc_heap::update_collection_counts ()
@@ -1492,15 +1467,6 @@ void gc_heap::garbage_collect (int n)
         BOOL should_do_blocking_collection = FALSE;
 
 #ifdef MULTIPLE_HEAPS
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-        condemn_decisions_view decisions{};
-        decisions.heaps = reinterpret_cast<uint8_t**>(g_heaps);
-        decisions.heap_count = n_heaps;
-        RhpGCHeapMergeCondemnDecisions (&decisions);
-        settings.condemned_generation = decisions.condemned_generation;
-        should_evaluate_elevation = decisions.evaluate_elevation_p;
-        should_do_blocking_collection = decisions.blocking_collection_p;
-#else // RELOCATE_COMPACT_IN_CSHARP
         int gen_max = condemned_generation_num;
         for (int i = 0; i < n_heaps; i++)
         {
@@ -1513,7 +1479,6 @@ void gc_heap::garbage_collect (int n)
         }
 
         settings.condemned_generation = gen_max;
-#endif // RELOCATE_COMPACT_IN_CSHARP
 #else //MULTIPLE_HEAPS
         settings.condemned_generation = generation_to_condemn (n,
                                                             &blocking_collection,

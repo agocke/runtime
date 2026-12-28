@@ -1166,6 +1166,7 @@ void gc_heap::background_drain_mark_list (int thread)
 #ifdef MULTIPLE_HEAPS
 // Since we only scan dependent handles while we are stopped we'll never interfere with FGCs scanning
 // them. So we can use the same static variables.
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::background_scan_dependent_handles (ScanContext *sc)
 {
     // Whenever we call this method there may have been preceding object promotions. So set
@@ -1289,8 +1290,10 @@ void gc_heap::background_scan_dependent_handles (ScanContext *sc)
                 s_fUnscannedPromotions = TRUE;
     }
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 #else //MULTIPLE_HEAPS
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::background_scan_dependent_handles (ScanContext *sc)
 {
     // Whenever we call this method there may have been preceding object promotions. So set
@@ -1319,6 +1322,7 @@ void gc_heap::background_scan_dependent_handles (ScanContext *sc)
     // Perform a last processing of any overflowed mark stack.
     background_process_mark_overflow (sc->concurrent);
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 #endif //MULTIPLE_HEAPS
 
@@ -1808,6 +1812,7 @@ bool gc_heap::should_update_end_mark_size()
     return ((settings.condemned_generation == (max_generation - 1)) && (current_c_gc_state == c_gc_state_planning));
 }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::background_mark_phase ()
 {
     verify_mark_array_cleared();
@@ -2453,6 +2458,7 @@ void gc_heap::background_mark_phase ()
 
     dprintf(2,("---- (GC%zu)End of background mark phase ----", VolatileLoad(&settings.gc_index)));
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 #ifndef RELOCATE_COMPACT_IN_CSHARP
 inline uint8_t* gc_heap::high_page (heap_segment* seg, BOOL concurrent_p)
@@ -2974,6 +2980,7 @@ void gc_heap::background_promote_callback (Object** ppObject, ScanContext* sc,
     STRESS_LOG3(LF_GC|LF_GCROOTS, LL_INFO1000000, "    GCHeap::Background Promote: Promote GC Root *%p = %p MT = %pT", ppObject, o, o ? ((Object*) o)->GetGCSafeMethodTable() : NULL);
 }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::mark_absorb_new_alloc()
 {
     fix_allocation_contexts (FALSE);
@@ -2982,6 +2989,7 @@ void gc_heap::mark_absorb_new_alloc()
 
     clear_gen0_bricks();
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 #ifdef DYNAMIC_HEAP_COUNT
 void gc_heap::add_to_bgc_th_creation_history (size_t gc_index, size_t count_created,
@@ -3249,6 +3257,7 @@ void gc_heap::kill_gc_thread()
     bgc_thread = 0;
 }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::bgc_thread_function()
 {
     assert (background_gc_done_event.IsValid());
@@ -3398,9 +3407,6 @@ void gc_heap::bgc_thread_function()
 #ifdef MULTIPLE_HEAPS
             for (int gen = max_generation; gen < total_generation_count; gen++)
             {
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-                equalize_desired_allocation (gen, true);
-#else // RELOCATE_COMPACT_IN_CSHARP
                 size_t desired_per_heap = 0;
                 size_t total_desired = 0;
                 gc_heap* hp = 0;
@@ -3434,7 +3440,6 @@ void gc_heap::bgc_thread_function()
                     dd_gc_new_allocation (dd) = desired_per_heap;
                     dd_new_allocation (dd) = desired_per_heap;
                 }
-#endif // RELOCATE_COMPACT_IN_CSHARP
             }
 
             fire_pevents();
@@ -3471,6 +3476,7 @@ void gc_heap::bgc_thread_function()
     dprintf (3, ("bgc_thread thread exiting"));
     return;
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 BOOL gc_heap::background_object_marked (uint8_t* o, BOOL clearp)
 {
@@ -3580,14 +3586,6 @@ enum background_region_action
     background_region_trimmed = 1,
     background_region_empty = 2
 };
-
-extern "C" void F_CALL_CONV RhpGCHeapBackgroundSweepEphemeral(
-    background_sweep_view* view,
-    heap_segment* first_region);
-
-extern "C" void F_CALL_CONV RhpGCHeapBackgroundSweepGeneration(
-    background_sweep_view* view,
-    heap_segment* start_region);
 
 // The caller sets mark and free_lists.
 void gc_heap::init_background_sweep_view (background_sweep_view* view, generation* gen)
@@ -3862,18 +3860,14 @@ void gc_heap::should_check_bgc_mark (heap_segment* seg,
     }
 }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 // REGIONS TODO: I'm not releasing any empty ephemeral regions here the gen0 allocator is
 // iterating over these regions. We'd want to do the same as what we do with LOH segs/regions.
 void gc_heap::background_ephemeral_sweep()
 {
     dprintf (3, ("bgc ephemeral sweep"));
 
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-    background_mark_view mark_view{};
-    init_background_mark_view (&mark_view);
-#else
     int align_const = get_alignment_constant (TRUE);
-#endif // RELOCATE_COMPACT_IN_CSHARP
 
 #ifndef USE_REGIONS
     saved_sweep_ephemeral_seg = ephemeral_heap_segment;
@@ -3899,22 +3893,6 @@ void gc_heap::background_ephemeral_sweep()
     for (int i = (max_generation - 1); i >= 0; i--)
     {
         generation* current_gen = generation_of (i);
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-        thread_gap_view free_lists_view{};
-        init_thread_gap_view (&free_lists_view, current_gen);
-        if (i == 0)
-        {
-            youngest_free_list.init_thread_gap_view (&free_lists_view);
-            free_lists_view.free_list_space = &youngest_free_list_space;
-            free_lists_view.free_obj_space = &youngest_free_obj_space;
-        }
-
-        background_sweep_view view{};
-        init_background_sweep_view (&view, current_gen);
-        view.mark = &mark_view;
-        view.free_lists = &free_lists_view;
-        RhpGCHeapBackgroundSweepEphemeral (&view, generation_start_segment (current_gen));
-#else // RELOCATE_COMPACT_IN_CSHARP
 #ifdef USE_REGIONS
         heap_segment* ephemeral_region = heap_segment_rw (generation_start_segment (current_gen));
         while (ephemeral_region)
@@ -4029,7 +4007,6 @@ void gc_heap::background_ephemeral_sweep()
             ephemeral_region = heap_segment_next (ephemeral_region);
 #endif //USE_REGIONS
         }
-#endif // RELOCATE_COMPACT_IN_CSHARP
         dd_fragmentation (dynamic_data_of (i)) =
             generation_free_list_space (current_gen) + generation_free_obj_space (current_gen);
     }
@@ -4040,7 +4017,9 @@ void gc_heap::background_ephemeral_sweep()
     dd_fragmentation (dynamic_data_of (0)) = youngest_free_list_space + youngest_free_obj_space;
     generation_allocator (youngest_gen)->copy_with_no_repair (&youngest_free_list);
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::background_sweep()
 {
     //concurrent_print_time_delta ("finished with mark and start with sweep");
@@ -4183,23 +4162,16 @@ void gc_heap::background_sweep()
 
     const int num_objs   = 256;
     int current_num_objs = 0;
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-    background_mark_view mark_view{};
-    init_background_mark_view (&mark_view);
-#else
     dynamic_data* dd     = dynamic_data_of (max_generation);
-#endif // RELOCATE_COMPACT_IN_CSHARP
 
     for (int i = max_generation; i < total_generation_count; i++)
     {
         generation* gen = generation_of (i);
         heap_segment* gen_start_seg = heap_segment_rw (generation_start_segment(gen));
         heap_segment* start_seg;
-#ifndef RELOCATE_COMPACT_IN_CSHARP
         heap_segment* next_seg = 0;
         heap_segment* prev_seg;
         int align_const = get_alignment_constant (i == max_generation);
-#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 #ifndef DOUBLY_LINKED_FL
         if (i == max_generation)
@@ -4218,9 +4190,7 @@ void gc_heap::background_sweep()
         {
             // If we use doubly linked FL we don't need to go backwards as we are maintaining the free list.
             start_seg = gen_start_seg;
-#ifndef RELOCATE_COMPACT_IN_CSHARP
             prev_seg = NULL;
-#endif // !RELOCATE_COMPACT_IN_CSHARP
 
             if (i > max_generation)
             {
@@ -4247,19 +4217,6 @@ void gc_heap::background_sweep()
         }
 
         _ASSERTE(start_seg != NULL);
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-        thread_gap_view free_lists_view{};
-        init_thread_gap_view (&free_lists_view, gen);
-        background_sweep_view view{};
-        init_background_sweep_view (&view, gen);
-        view.mark = &mark_view;
-        view.free_lists = &free_lists_view;
-        view.rebuild_free_list_p = rebuild_maxgen_fl_p;
-        view.max_num_objs = num_objs;
-        view.current_num_objs = current_num_objs;
-        RhpGCHeapBackgroundSweepGeneration (&view, start_seg);
-        current_num_objs = view.current_num_objs;
-#else // RELOCATE_COMPACT_IN_CSHARP
         heap_segment* seg = start_seg;
         dprintf (2, ("bgs: sweeping gen %d seg %p->%p(%p)", gen->gen_num,
             heap_segment_mem (seg),
@@ -4486,7 +4443,6 @@ void gc_heap::background_sweep()
                 (delete_p ? 1 : 0)));
             seg = next_seg;
         }
-#endif // RELOCATE_COMPACT_IN_CSHARP
 
         generation_allocation_segment (gen) = heap_segment_rw (generation_start_segment (gen));
         _ASSERTE(generation_allocation_segment(gen) != NULL);
@@ -4610,6 +4566,383 @@ void gc_heap::background_sweep()
     //dprintf (GTC_LOG, ("---- (GC%zu)End Background Sweep Phase ----", VolatileLoad(&settings.gc_index)));
     dprintf (GTC_LOG, ("---- (GC%zu)ESw ----", VolatileLoad(&settings.gc_index)));
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
+
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+struct bgc_driver_view
+{
+    gc_thread_view thread;
+    ScanContext* sc;
+};
+
+struct bgc_sweep_views
+{
+    thread_gap_view free_lists;
+    background_sweep_view sweep;
+};
+
+static_assert(sizeof(bgc_driver_view) == sizeof(gc_thread_view) + sizeof(void*));
+static_assert(bgc_mark_stack == 4 && bgc_final_marking == 9 && bgc_sweep_soh == 10 && bgc_sweep_uoh == 11);
+
+extern "C" void F_CALL_CONV RhpGCHeapRunBackgroundGCThread(bgc_driver_view* view);
+
+// The parts of a background GC that are still native. GCHeap.BackgroundDriver.cs has the rest.
+size_t gc_heap::run_bgc_step (bgc_step step, int number, ScanContext* sc, void* pointer, size_t value)
+{
+    bool concurrent_p = (value != 0);
+
+    switch (step)
+    {
+    case bgc_step_enable_preemptive:
+        return enable_preemptive () ? 1 : 0;
+
+    case bgc_step_disable_preemptive:
+        disable_preemptive (true);
+        break;
+
+    case bgc_step_wait_for_start:
+    {
+#ifdef MULTIPLE_HEAPS
+        const uint32_t timeout = INFINITE;
+#elif defined(_DEBUG)
+        const uint32_t timeout = 2000;
+#else
+        const uint32_t timeout = 20000;
+#endif
+        return (bgc_start_event.Wait (timeout, FALSE) == WAIT_TIMEOUT) ? 1 : 0;
+    }
+
+    case bgc_step_try_to_exit:
+    {
+        bool exit_p = false;
+        bgc_threads_timeout_cs.Enter();
+        if (!keep_bgc_threads_p)
+        {
+            bgc_thread_running = FALSE;
+            bgc_thread = 0;
+            bgc_thread_id.Clear();
+            exit_p = true;
+        }
+        bgc_threads_timeout_cs.Leave();
+        return exit_p ? 1 : 0;
+    }
+
+    case bgc_step_init_thread_view:
+    {
+        gc_thread_view* thread = static_cast<gc_thread_view*>(pointer);
+        init_thread_view (thread);
+#ifdef MULTIPLE_HEAPS
+        thread->join = bgc_t_join.get_state();
+#endif // MULTIPLE_HEAPS
+        break;
+    }
+
+    case bgc_step_wait_while_idle:
+#ifdef DYNAMIC_HEAP_COUNT
+        Interlocked::Increment (&dynamic_heap_count_data.idle_bgc_thread_count);
+        add_to_bgc_hc_history (hc_record_bgc_inactive);
+        bgc_idle_thread_event.Wait(INFINITE, FALSE);
+#endif // DYNAMIC_HEAP_COUNT
+        break;
+
+    case bgc_step_wait_for_idle_threads:
+#ifdef DYNAMIC_HEAP_COUNT
+        if (heap_number == 0)
+        {
+            const int spin_count = 1024;
+            int idle_bgc_thread_count = total_bgc_threads - n_heaps;
+            if (idle_bgc_thread_count != dynamic_heap_count_data.idle_bgc_thread_count)
+            {
+                spin_and_wait (spin_count, (idle_bgc_thread_count == dynamic_heap_count_data.idle_bgc_thread_count));
+            }
+        }
+
+        add_to_bgc_hc_history (hc_record_bgc_active);
+#endif // DYNAMIC_HEAP_COUNT
+        break;
+
+    case bgc_step_reset_start_event:
+        bgc_start_event.Reset();
+        break;
+
+    case bgc_step_set_done_event:
+        background_gc_done_event.Set();
+        break;
+
+    case bgc_step_enter_gc_lock:
+        enter_spin_lock (&gc_lock);
+        break;
+
+    case bgc_step_leave_gc_lock:
+        leave_spin_lock (&gc_lock);
+        break;
+
+    case bgc_step_reset_threads_event:
+#ifdef MULTIPLE_HEAPS
+        bgc_threads_sync_event.Reset();
+#endif // MULTIPLE_HEAPS
+        break;
+
+    case bgc_step_fire_event:
+        switch (number)
+        {
+        case bgc_event_begin:
+            FIRE_EVENT(BGCBegin);
+            break;
+        case bgc_event_first_non_concurrent_end:
+            FIRE_EVENT(BGC1stNonConEnd);
+            break;
+        case bgc_event_first_concurrent_end:
+            FIRE_EVENT(BGC1stConEnd);
+            break;
+        case bgc_event_second_non_concurrent_begin:
+            FIRE_EVENT(BGC2ndNonConBegin);
+            break;
+        case bgc_event_second_non_concurrent_end:
+            FIRE_EVENT(BGC2ndNonConEnd);
+            break;
+        case bgc_event_second_concurrent_begin:
+            FIRE_EVENT(BGC2ndConBegin);
+            break;
+        case bgc_event_first_sweep_end:
+            FIRE_EVENT(BGC1stSweepEnd, 0);
+            break;
+        case bgc_event_second_concurrent_end:
+            FIRE_EVENT(BGC2ndConEnd);
+            break;
+        case bgc_event_terminate_thread:
+            FIRE_EVENT(GCTerminateConcurrentThread_V1);
+            break;
+        }
+        break;
+
+    case bgc_step_record_gen2_sample:
+#ifdef DYNAMIC_HEAP_COUNT
+    {
+        size_t elapsed_time = dd_gc_elapsed_time (dynamic_data_of (max_generation));
+        dynamic_heap_count_data_t::gen2_sample& g2_sample = dynamic_heap_count_data.gen2_samples[dynamic_heap_count_data.gen2_sample_index];
+        g2_sample.gc_index = VolatileLoadWithoutBarrier (&(settings.gc_index));
+        g2_sample.gc_duration = elapsed_time;
+        g2_sample.gc_percent = (float)elapsed_time * 100.0f / (float)value;
+        dynamic_heap_count_data.gen2_sample_index = (dynamic_heap_count_data.gen2_sample_index + 1) % dynamic_heap_count_data_t::sample_size;
+        (dynamic_heap_count_data.current_gen2_samples_count)++;
+        gc_index_full_gc_end = dd_gc_clock (dynamic_data_of (0));
+
+        calculate_new_heap_count ();
+    }
+#endif // DYNAMIC_HEAP_COUNT
+        break;
+
+    case bgc_step_get_verification_kind:
+        return
+#ifdef VERIFY_HEAP
+            ((GCConfig::GetHeapVerifyLevel() & GCConfig::HEAPVERIFY_GC) ? 1 : 0) |
+#endif // VERIFY_HEAP
+            (bgc_heap_walk_for_etw_p ? 2 : 0);
+
+    case bgc_step_suspend_runtime_for_verify:
+        enter_gc_lock_for_verify_heap();
+        suspend_EE();
+        break;
+
+    case bgc_step_restart_runtime_after_verify:
+        restart_EE();
+        leave_gc_lock_for_verify_heap();
+        break;
+
+    case bgc_step_fix_allocation_contexts:
+        fix_allocation_contexts (FALSE);
+        break;
+
+    case bgc_step_repair_allocation_contexts:
+        repair_allocation_contexts (value != 0);
+        break;
+
+    case bgc_step_walk_survivors:
+        GCToEEInterface::DiagWalkBGCSurvivors(__this);
+        break;
+
+    case bgc_step_verify_mark_array_cleared:
+        verify_mark_array_cleared();
+        break;
+
+    case bgc_step_init_mark:
+        *sc = ScanContext();
+        bpromoted_bytes (heap_number) = 0;
+        sc->thread_number = heap_number;
+        sc->thread_count = n_heaps;
+        sc->promotion = TRUE;
+        sc->concurrent = FALSE;
+        break;
+
+    case bgc_step_init_mark_view:
+        init_background_mark_view (static_cast<background_mark_view*>(pointer));
+        break;
+
+    case bgc_step_scan_roots:
+        // The callback only records the objects. What they refer to is marked after the runtime was restarted.
+        sc->concurrent = concurrent_p;
+        GCScan::GcScanRoots((concurrent_p ? background_promote_callback : background_promote),
+                            max_generation, max_generation, sc);
+        break;
+
+    case bgc_step_scan_finalize_queue_roots:
+        finalize_queue->GcScanRoots((concurrent_p ? background_promote_callback : background_promote), heap_number, 0);
+        break;
+
+    case bgc_step_scan_handles:
+        sc->concurrent = concurrent_p;
+        GCScan::GcScanHandles(background_promote, max_generation, max_generation, sc);
+        break;
+
+    case bgc_step_distribute_free_regions:
+        distribute_free_regions ();
+        age_free_regions ("BGC");
+        break;
+
+    case bgc_step_reset_software_write_watch:
+#ifdef FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
+#ifdef MULTIPLE_HEAPS
+        for (int i = 0; i < n_heaps; i++)
+        {
+            g_heaps[i]->reset_write_watch (FALSE);
+        }
+#else // MULTIPLE_HEAPS
+        reset_write_watch (FALSE);
+#endif // MULTIPLE_HEAPS
+#endif // FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
+        break;
+
+    case bgc_step_reset_hardware_write_watch:
+#ifndef FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
+        // Revisiting the pages here discards the ones that were written to during the reset.
+#ifdef MULTIPLE_HEAPS
+        for (int i = 0; i < n_heaps; i++)
+        {
+            g_heaps[i]->reset_write_watch (TRUE);
+        }
+        for (int i = 0; i < n_heaps; i++)
+        {
+            g_heaps[i]->revisit_written_pages (TRUE, TRUE);
+        }
+#else // MULTIPLE_HEAPS
+        reset_write_watch (TRUE);
+        revisit_written_pages (TRUE, TRUE);
+#endif // MULTIPLE_HEAPS
+#endif // !FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
+        break;
+
+    case bgc_step_disable_software_write_watch:
+#ifdef FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
+        SoftwareWriteWatch::DisableForGCHeap();
+#endif // FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
+        break;
+
+    case bgc_step_let_runtime_proceed:
+        restart_vm();
+        GCToOSInterface::YieldThread (0);
+        break;
+
+    case bgc_step_drain_mark_list:
+        background_drain_mark_list (heap_number);
+        break;
+
+    case bgc_step_revisit_written_pages:
+        revisit_written_pages (concurrent_p);
+        break;
+
+    case bgc_step_process_mark_overflow:
+        return background_process_mark_overflow (concurrent_p) ? 1 : 0;
+
+    case bgc_step_suspend_runtime:
+        bgc_suspend_EE ();
+        break;
+
+    case bgc_step_check_allocation_lock:
+        bgc_alloc_lock->check();
+        break;
+
+    case bgc_step_begin_final_mark:
+        GCToEEInterface::BeforeGcScanRoots(max_generation, /* is_bgc */ true, /* is_concurrent */ false);
+#ifdef FEATURE_EVENT_TRACE
+        return EVENT_ENABLED (GCMarkWithType) ? 1 : 0;
+#else // FEATURE_EVENT_TRACE
+        return 0;
+#endif // FEATURE_EVENT_TRACE
+
+    case bgc_step_dh_initial_scan:
+        GCScan::GcDhInitialScan(background_promote, max_generation, max_generation, sc);
+        break;
+
+    case bgc_step_drain_mark_queue:
+        drain_mark_queue();
+        break;
+
+    case bgc_step_scan_for_finalization:
+        finalize_queue->ScanForFinalization (background_promote, max_generation, __this);
+        break;
+
+    case bgc_step_restart_runtime:
+    {
+        get_and_reset_uoh_alloc_info();
+        uint64_t suspended_end_ts = GetHighPrecisionTimeStamp();
+        last_bgc_info[last_bgc_info_index].pause_durations[1] = (size_t)(suspended_end_ts - suspended_start_time);
+        total_suspended_time += last_bgc_info[last_bgc_info_index].pause_durations[1];
+        restart_EE ();
+        break;
+    }
+
+    case bgc_step_decide_on_heap_walk:
+#ifdef FEATURE_EVENT_TRACE
+        bgc_heap_walk_for_etw_p = GCEventStatus::IsEnabled(GCEventProvider_Default,
+                                                           GCEventKeyword_GCHeapSurvivalAndMovement,
+                                                           GCEventLevel_Information);
+#endif // FEATURE_EVENT_TRACE
+        break;
+
+    case bgc_step_init_sweep_views:
+    {
+        bgc_sweep_views* views = static_cast<bgc_sweep_views*>(pointer);
+        generation* gen = generation_of (number);
+        init_thread_gap_view (&views->free_lists, gen);
+        init_background_sweep_view (&views->sweep, gen);
+        break;
+    }
+
+    case bgc_step_enter_uoh_lock:
+        enter_spin_lock (&more_space_lock_uoh);
+        add_saved_spinlock_info (true, me_acquire, mt_bgc_uoh_sweep, msl_entered);
+        break;
+
+    case bgc_step_leave_uoh_lock:
+        add_saved_spinlock_info (true, me_release, mt_bgc_uoh_sweep, msl_entered);
+        leave_spin_lock (&more_space_lock_uoh);
+        break;
+
+    case bgc_step_update_stable_size:
+#ifdef DYNAMIC_HEAP_COUNT
+        update_total_soh_stable_size();
+#endif // DYNAMIC_HEAP_COUNT
+        break;
+    }
+
+    return 0;
+}
+
+void gc_heap::bgc_thread_function()
+{
+    assert (background_gc_done_event.IsValid());
+    assert (bgc_start_event.IsValid());
+
+    bgc_thread_id.SetToCurrentThread();
+
+    ScanContext sc;
+    bgc_driver_view view{};
+    init_thread_view (&view.thread);
+    view.sc = &sc;
+    RhpGCHeapRunBackgroundGCThread (&view);
+}
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 #endif //BACKGROUND_GC
 

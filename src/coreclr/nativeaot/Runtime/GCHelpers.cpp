@@ -93,6 +93,7 @@ extern "C" void F_CALL_CONV RhpGCHeapPlanFirePinnedPlugWorkstation(uint8_t* plug
 extern "C" void F_CALL_CONV RhpGCHeapPlanGrowMarkStackWorkstation(void* heap);
 extern "C" size_t F_CALL_CONV RhpGCHeapPlanStepWorkstation(void* heap, int32_t step, int32_t condemned_gen_number, void* pointer, size_t value);
 extern "C" size_t F_CALL_CONV RhpGCHeapGCStepWorkstation(void* heap, int32_t step, int32_t number, void* pointer, size_t value);
+extern "C" size_t F_CALL_CONV RhpGCHeapBackgroundStepWorkstation(void* heap, int32_t step, int32_t number, void* sc, void* pointer, size_t value);
 extern "C" size_t F_CALL_CONV RhpGCHeapMarkStepWorkstation(void* heap, int32_t step, int32_t condemned_gen_number, void* sc, void* other_heap);
 extern "C" void F_CALL_CONV RhpGCHeapAllowForegroundGCWorkstation(void* heap);
 extern "C" size_t F_CALL_CONV RhpGCHeapGetDesiredNewAllocationWorkstation(void* heap, int32_t gen_number, size_t survived, int32_t pass);
@@ -189,6 +190,7 @@ extern "C" void F_CALL_CONV RhpGCHeapPlanFirePinnedPlugServer(uint8_t* plug_star
 extern "C" void F_CALL_CONV RhpGCHeapPlanGrowMarkStackServer(void* heap);
 extern "C" size_t F_CALL_CONV RhpGCHeapPlanStepServer(void* heap, int32_t step, int32_t condemned_gen_number, void* pointer, size_t value);
 extern "C" size_t F_CALL_CONV RhpGCHeapGCStepServer(void* heap, int32_t step, int32_t number, void* pointer, size_t value);
+extern "C" size_t F_CALL_CONV RhpGCHeapBackgroundStepServer(void* heap, int32_t step, int32_t number, void* sc, void* pointer, size_t value);
 extern "C" size_t F_CALL_CONV RhpGCHeapMarkStepServer(void* heap, int32_t step, int32_t condemned_gen_number, void* sc, void* other_heap);
 extern "C" void F_CALL_CONV RhpGCHeapAllowForegroundGCServer(void* heap);
 extern "C" size_t F_CALL_CONV RhpGCHeapGetDesiredNewAllocationServer(void* heap, int32_t gen_number, size_t survived, int32_t pass);
@@ -1582,6 +1584,17 @@ extern "C" size_t F_CALL_CONV RhpGCHeapGCStep(void* heap, int32_t step, int32_t 
     }
 #endif // FEATURE_SVR_GC
     return RhpGCHeapGCStepWorkstation(heap, step, number, pointer, value);
+}
+
+extern "C" size_t F_CALL_CONV RhpGCHeapBackgroundStep(void* heap, int32_t step, int32_t number, void* scanContext, void* pointer, size_t value)
+{
+#ifdef FEATURE_SVR_GC
+    if (GCHeapUtilities::IsServerHeap())
+    {
+        return RhpGCHeapBackgroundStepServer(heap, step, number, scanContext, pointer, value);
+    }
+#endif // FEATURE_SVR_GC
+    return RhpGCHeapBackgroundStepWorkstation(heap, step, number, scanContext, pointer, value);
 }
 
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanGrowSegment(void* heap, void* segment, uint8_t* highAddress)

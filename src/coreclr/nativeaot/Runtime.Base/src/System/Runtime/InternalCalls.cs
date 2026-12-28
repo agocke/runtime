@@ -134,6 +134,16 @@ namespace System.Runtime
             void* pointer,
             nuint value);
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapBackgroundStep")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe nuint RhpGCHeapBackgroundStep(
+            RuntimeExports.HeapState* heap,
+            int step,
+            int number,
+            void* scanContext,
+            void* pointer,
+            nuint value);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapMarkStep")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe nuint RhpGCHeapMarkStep(
