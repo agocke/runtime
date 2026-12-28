@@ -1,6 +1,7 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 using Internal.Runtime;
@@ -848,6 +849,7 @@ namespace System.Runtime
             pinnedPlugEntry->SavedPrePlugInfoRelocationStart = prePlugStart - sizeof(byte*);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe void RelocateObject(RelocateSurvivorsView* view, byte* objectAddress, nuint objectSize)
         {
             if (!ContainsGCPointers(objectAddress))
@@ -885,6 +887,7 @@ namespace System.Runtime
             MarkDemotedReference(view, *addressToRelocate, (byte*)addressToSetCard);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe byte* RelocateSurvivorAddress(RelocateSurvivorsView* view, byte* oldAddress)
         {
             if (oldAddress < view->GcLow || oldAddress >= view->GcHigh)
@@ -944,6 +947,7 @@ namespace System.Runtime
             return oldAddress + *(nint*)(oldAddress - 2 * sizeof(nuint));
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe void MarkDemotedReference(
             RelocateSurvivorsView* view,
             byte* referencedObject,
@@ -967,6 +971,7 @@ namespace System.Runtime
                 view->InterlockedCardBundles != 0, (nuint)parentObject / view->CardSize);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe byte* RelocateAddress(
             byte* oldAddress,
             byte* lowestAddress,

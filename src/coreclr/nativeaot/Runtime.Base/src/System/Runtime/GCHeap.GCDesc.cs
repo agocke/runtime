@@ -2,6 +2,8 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 
+using System.Runtime.CompilerServices;
+
 using Internal.Runtime;
 
 using Debug = System.Runtime.GCDebug;
@@ -29,6 +31,7 @@ namespace System.Runtime
 
         // For repeating value-type arrays, repeatingSeriesEnd is the exclusive bound used by
         // go_through_object (objectAddress + objectSize - plug_skew).
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void Initialize(
             MethodTable* methodTable,
             byte* objectAddress,
@@ -105,6 +108,7 @@ namespace System.Runtime
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal bool MoveNext()
         {
             while (true)
@@ -145,6 +149,7 @@ namespace System.Runtime
             return true;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private bool TryPrepareNextOrdinarySeries()
         {
             while (_ordinarySeriesRemaining > 0)

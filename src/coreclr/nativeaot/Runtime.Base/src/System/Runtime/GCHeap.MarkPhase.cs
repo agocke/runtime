@@ -1,6 +1,7 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -699,12 +700,14 @@ namespace System.Runtime
             return pointerCount;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe MethodTable* GetMethodTable(byte* objectAddress)
         {
             nuint specialHeaderBits = sizeof(nuint) == sizeof(ulong) ? 7u : 3u;
             return (MethodTable*)(*(nuint*)objectAddress & ~specialHeaderBits);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe nuint GetObjectSize(byte* objectAddress)
         {
             MethodTable* methodTable = GetMethodTable(objectAddress);
@@ -718,8 +721,10 @@ namespace System.Runtime
             return size;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe bool ContainsGCPointers(byte* objectAddress) => GetMethodTable(objectAddress)->ContainsGCPointers;
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe byte* QueueMark(MarkPhaseView* view, MarkPhaseHeapView* heap, byte* objectAddress)
         {
             if (objectAddress is null)
@@ -769,6 +774,7 @@ namespace System.Runtime
             return QueueMarkInCondemnedGeneration(view, heap, objectAddress);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe byte* QueueMarkInCondemnedGeneration(MarkPhaseView* view, MarkPhaseHeapView* heap, byte* objectAddress)
         {
             if (view->MarkQueueSlotCount > 0)
@@ -823,6 +829,7 @@ namespace System.Runtime
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe void UpdateMarkBoundaries(MarkPhaseHeapView* heap, byte* objectAddress)
         {
             if (heap->MarkedLow is not null && objectAddress < *heap->MarkedLow)
@@ -984,6 +991,7 @@ namespace System.Runtime
             return -1;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe void AddToPromotedBytes(
             MarkPhaseView* view,
             MarkPhaseHeapView* heap,
