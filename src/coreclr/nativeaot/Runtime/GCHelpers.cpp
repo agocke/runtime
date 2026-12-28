@@ -927,25 +927,41 @@ FCIMPL0(FC_BOOL_RET, RhCancelFullGCNotification)
 }
 FCIMPLEND
 
-FCIMPL1(int32_t, RhWaitForFullGCApproach, int32_t millisecondsTimeout)
+EXTERN_C int32_t QCALLTYPE RhWaitForFullGCApproach(int32_t millisecondsTimeout)
 {
+    // This must be called via p/invoke rather than RuntimeImport to make the stack crawlable while it waits.
     ASSERT(millisecondsTimeout >= -1);
-    ASSERT(ThreadStore::GetCurrentThread()->IsCurrentThreadInCooperativeMode());
 
-    int timeout = millisecondsTimeout == -1 ? INFINITE : millisecondsTimeout;
-    return GCHeapUtilities::GetGCHeap()->WaitForFullGCApproach(millisecondsTimeout);
+    Thread* pCurThread = ThreadStore::GetCurrentThread();
+    ASSERT(!pCurThread->IsCurrentThreadInCooperativeMode());
+
+    pCurThread->DeferTransitionFrame();
+    pCurThread->DisablePreemptiveMode();
+
+    int32_t result = GCHeapUtilities::GetGCHeap()->WaitForFullGCApproach(millisecondsTimeout);
+
+    pCurThread->EnablePreemptiveMode();
+
+    return result;
 }
-FCIMPLEND
 
-FCIMPL1(int32_t, RhWaitForFullGCComplete, int32_t millisecondsTimeout)
+EXTERN_C int32_t QCALLTYPE RhWaitForFullGCComplete(int32_t millisecondsTimeout)
 {
+    // This must be called via p/invoke rather than RuntimeImport to make the stack crawlable while it waits.
     ASSERT(millisecondsTimeout >= -1);
-    ASSERT(ThreadStore::GetCurrentThread()->IsCurrentThreadInCooperativeMode());
 
-    int timeout = millisecondsTimeout == -1 ? INFINITE : millisecondsTimeout;
-    return GCHeapUtilities::GetGCHeap()->WaitForFullGCComplete(millisecondsTimeout);
+    Thread* pCurThread = ThreadStore::GetCurrentThread();
+    ASSERT(!pCurThread->IsCurrentThreadInCooperativeMode());
+
+    pCurThread->DeferTransitionFrame();
+    pCurThread->DisablePreemptiveMode();
+
+    int32_t result = GCHeapUtilities::GetGCHeap()->WaitForFullGCComplete(millisecondsTimeout);
+
+    pCurThread->EnablePreemptiveMode();
+
+    return result;
 }
-FCIMPLEND
 
 FCIMPL0(int64_t, RhGetGCSegmentSize)
 {
