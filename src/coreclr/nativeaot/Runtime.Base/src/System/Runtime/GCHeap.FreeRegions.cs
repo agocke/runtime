@@ -135,7 +135,7 @@ namespace System.Runtime
 
         private static unsafe void MoveFirstRegion(RegionLayout* layout, RegionFreeList* list, RegionFreeList* from)
         {
-            HeapSegmentPrefix* region = from->Head;
+            HeapSegment* region = from->Head;
             Debug.Assert(*ContainingList(layout, region) == from);
             RhpGCHeapUnlinkFreeRegion(layout, region);
             RhpGCHeapAddRegionFront(layout, list, region);
@@ -170,8 +170,8 @@ namespace System.Runtime
                 decommitAge = MaxAgeInFree;
             }
 
-            HeapSegmentPrefix* next;
-            for (HeapSegmentPrefix* region = from->Head; region is not null; region = next)
+            HeapSegment* next;
+            for (HeapSegment* region = from->Head; region is not null; region = next)
             {
                 next = region->Next;
                 if (AgeInFree(layout, region) >= decommitAge ||

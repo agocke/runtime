@@ -25,8 +25,8 @@ namespace System.Runtime
             internal nuint Committed;
             internal nuint CountAdded;
             internal nuint CountRemoved;
-            internal HeapSegmentPrefix* Head;
-            internal HeapSegmentPrefix* Tail;
+            internal HeapSegment* Head;
+            internal HeapSegment* Tail;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -45,37 +45,37 @@ namespace System.Runtime
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe ref int AgeInFree(RegionLayout* layout, HeapSegmentPrefix* region)
+        private static unsafe ref int AgeInFree(RegionLayout* layout, HeapSegment* region)
         {
             return ref *(int*)((byte*)region + layout->OffsetAgeInFree);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe HeapSegmentPrefix** PreviousFree(RegionLayout* layout, HeapSegmentPrefix* region)
+        private static unsafe HeapSegment** PreviousFree(RegionLayout* layout, HeapSegment* region)
         {
-            return (HeapSegmentPrefix**)((byte*)region + layout->OffsetPreviousFree);
+            return (HeapSegment**)((byte*)region + layout->OffsetPreviousFree);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe RegionFreeList** ContainingList(RegionLayout* layout, HeapSegmentPrefix* region)
+        private static unsafe RegionFreeList** ContainingList(RegionLayout* layout, HeapSegment* region)
         {
             return (RegionFreeList**)((byte*)region + layout->OffsetContainingList);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe nuint RegionSize(RegionLayout* layout, HeapSegmentPrefix* region)
+        private static unsafe nuint RegionSize(RegionLayout* layout, HeapSegment* region)
         {
             return (nuint)(region->Reserved - (region->Mem - layout->RegionHeaderSize));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe nuint RegionCommittedSize(RegionLayout* layout, HeapSegmentPrefix* region)
+        private static unsafe nuint RegionCommittedSize(RegionLayout* layout, HeapSegment* region)
         {
             return (nuint)(region->Committed - (region->Mem - layout->RegionHeaderSize));
         }
 
         [RuntimeExport("RhpGCHeapRegionKind")]
-        internal static unsafe int RhpGCHeapRegionKind(RegionLayout* layout, HeapSegmentPrefix* region)
+        internal static unsafe int RhpGCHeapRegionKind(RegionLayout* layout, HeapSegment* region)
         {
             nuint size = RegionSize(layout, region);
             if (size == layout->BasicRegionSize)
@@ -92,7 +92,7 @@ namespace System.Runtime
             return HugeFreeRegion;
         }
 
-        private static unsafe void CountAddedRegion(RegionLayout* layout, RegionFreeList* list, HeapSegmentPrefix* region)
+        private static unsafe void CountAddedRegion(RegionLayout* layout, RegionFreeList* list, HeapSegment* region)
         {
             list->Count++;
             list->CountAdded++;
@@ -101,7 +101,7 @@ namespace System.Runtime
         }
 
         [RuntimeExport("RhpGCHeapAddRegionFront")]
-        internal static unsafe void RhpGCHeapAddRegionFront(RegionLayout* layout, RegionFreeList* list, HeapSegmentPrefix* region)
+        internal static unsafe void RhpGCHeapAddRegionFront(RegionLayout* layout, RegionFreeList* list, HeapSegment* region)
         {
             Debug.Assert(*ContainingList(layout, region) is null);
             *ContainingList(layout, region) = list;
@@ -126,13 +126,13 @@ namespace System.Runtime
         // has at least as much committed, or reaches the head.
         [RuntimeExport("RhpGCHeapAddRegionDescending")]
         internal static unsafe void RhpGCHeapAddRegionDescending(
-            RegionLayout* layout, RegionFreeList* list, HeapSegmentPrefix* regionToAdd)
+            RegionLayout* layout, RegionFreeList* list, HeapSegment* regionToAdd)
         {
             Debug.Assert(*ContainingList(layout, regionToAdd) is null);
             *ContainingList(layout, regionToAdd) = list;
             AgeInFree(layout, regionToAdd) = 0;
-            HeapSegmentPrefix* previous = null;
-            HeapSegmentPrefix* region = null;
+            HeapSegment* previous = null;
+            HeapSegment* region = null;
 
             if (regionToAdd->Committed == regionToAdd->Reserved)
             {
@@ -181,11 +181,11 @@ namespace System.Runtime
 
         // Removes a region from the list that it is on.
         [RuntimeExport("RhpGCHeapUnlinkFreeRegion")]
-        internal static unsafe void RhpGCHeapUnlinkFreeRegion(RegionLayout* layout, HeapSegmentPrefix* region)
+        internal static unsafe void RhpGCHeapUnlinkFreeRegion(RegionLayout* layout, HeapSegment* region)
         {
             RegionFreeList* list = *ContainingList(layout, region);
-            HeapSegmentPrefix* previous = *PreviousFree(layout, region);
-            HeapSegmentPrefix* next = region->Next;
+            HeapSegment* previous = *PreviousFree(layout, region);
+            HeapSegment* next = region->Next;
 
             if (previous is not null)
             {
@@ -228,12 +228,12 @@ namespace System.Runtime
         // Removes and returns the smallest region of a list of huge regions that has the minimum size. Returns null if there
         // is none.
         [RuntimeExport("RhpGCHeapUnlinkSmallestRegion")]
-        internal static unsafe HeapSegmentPrefix* RhpGCHeapUnlinkSmallestRegion(
+        internal static unsafe HeapSegment* RhpGCHeapUnlinkSmallestRegion(
             RegionLayout* layout, RegionFreeList* list, nuint minimumSize)
         {
-            HeapSegmentPrefix* smallest = null;
+            HeapSegment* smallest = null;
             nuint smallestSize = ~(nuint)0;
-            for (HeapSegmentPrefix* region = list->Head; region is not null; region = region->Next)
+            for (HeapSegment* region = list->Head; region is not null; region = region->Next)
             {
                 nuint size = RegionSize(layout, region);
                 Debug.Assert(size >= layout->LargeRegionSize * 2);
@@ -283,7 +283,7 @@ namespace System.Runtime
                 list->Tail = from->Tail;
             }
 
-            for (HeapSegmentPrefix* region = from->Head; region is not null; region = region->Next)
+            for (HeapSegment* region = from->Head; region is not null; region = region->Next)
             {
                 *ContainingList(layout, region) = list;
             }
@@ -304,7 +304,7 @@ namespace System.Runtime
         [RuntimeExport("RhpGCHeapAgeFreeRegions")]
         internal static unsafe void RhpGCHeapAgeFreeRegions(RegionLayout* layout, RegionFreeList* list)
         {
-            for (HeapSegmentPrefix* region = list->Head; region is not null; region = region->Next)
+            for (HeapSegment* region = list->Head; region is not null; region = region->Next)
             {
                 // The maximum is enough to decommit the region.
                 if (AgeInFree(layout, region) < MaxAgeInFree)
@@ -315,7 +315,7 @@ namespace System.Runtime
         }
 
         // Orders regions by descending committed size, and then by ascending age.
-        private static unsafe int CompareByCommittedAndAge(RegionLayout* layout, HeapSegmentPrefix* left, HeapSegmentPrefix* right)
+        private static unsafe int CompareByCommittedAndAge(RegionLayout* layout, HeapSegment* left, HeapSegment* right)
         {
             nuint leftCommitted = RegionCommittedSize(layout, left);
             nuint rightCommitted = RegionCommittedSize(layout, right);
@@ -333,8 +333,8 @@ namespace System.Runtime
         }
 
         // Only sets the links to the next regions.
-        private static unsafe HeapSegmentPrefix* MergeSortByCommittedAndAge(
-            RegionLayout* layout, HeapSegmentPrefix* head, nuint count)
+        private static unsafe HeapSegment* MergeSortByCommittedAndAge(
+            RegionLayout* layout, HeapSegment* head, nuint count)
         {
             if (count <= 1)
             {
@@ -342,9 +342,9 @@ namespace System.Runtime
             }
 
             nuint half = count / 2;
-            HeapSegmentPrefix* middle = null;
+            HeapSegment* middle = null;
             nuint i = 0;
-            for (HeapSegmentPrefix* region = head; region is not null; region = region->Next)
+            for (HeapSegment* region = head; region is not null; region = region->Next)
             {
                 i++;
                 if (i == half)
@@ -358,11 +358,11 @@ namespace System.Runtime
             head = MergeSortByCommittedAndAge(layout, head, half);
             middle = MergeSortByCommittedAndAge(layout, middle, count - half);
 
-            HeapSegmentPrefix* newHead = null;
-            HeapSegmentPrefix** link = &newHead;
+            HeapSegment* newHead = null;
+            HeapSegment** link = &newHead;
             while (head is not null && middle is not null)
             {
-                HeapSegmentPrefix* region;
+                HeapSegment* region;
                 if (CompareByCommittedAndAge(layout, head, middle) <= 0)
                 {
                     region = head;
@@ -392,8 +392,8 @@ namespace System.Runtime
 
             list->Head = MergeSortByCommittedAndAge(layout, list->Head, list->Count);
 
-            HeapSegmentPrefix* previous = null;
-            for (HeapSegmentPrefix* region = list->Head; region is not null; region = region->Next)
+            HeapSegment* previous = null;
+            for (HeapSegment* region = list->Head; region is not null; region = region->Next)
             {
                 *PreviousFree(layout, region) = previous;
                 Debug.Assert(previous is null || CompareByCommittedAndAge(layout, previous, region) <= 0);

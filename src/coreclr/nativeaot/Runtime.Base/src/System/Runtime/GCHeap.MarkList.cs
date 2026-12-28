@@ -120,7 +120,7 @@ namespace System.Runtime
             byte** end = view->MarkListEnd;
             while (current < end)
             {
-                HeapSegmentPrefix* region = GetRegionInfoForAddress(
+                HeapSegment* region = GetRegionInfoForAddress(
                     view->SegmentMappingTable, view->SegmentMappingEntrySize, view->SegmentShift, *current);
                 byte* regionLimit = region->Allocated;
                 if (regionLimit is null)
@@ -175,26 +175,26 @@ namespace System.Runtime
 
         // Large regions span several basic regions. The entries of all but the first one hold the negative
         // distance to it.
-        private static unsafe HeapSegmentPrefix* GetRegionInfoForAddress(
+        private static unsafe HeapSegment* GetRegionInfoForAddress(
             byte* segmentMappingTable,
             nuint entrySize,
             int segmentShift,
             byte* address)
         {
             nint regionIndex = (nint)((nuint)address >> segmentShift);
-            HeapSegmentPrefix* entry = (HeapSegmentPrefix*)(segmentMappingTable + regionIndex * (nint)entrySize);
+            HeapSegment* entry = (HeapSegment*)(segmentMappingTable + regionIndex * (nint)entrySize);
             nint firstField = (nint)entry->Allocated;
             return firstField >= 0
                 ? entry
-                : (HeapSegmentPrefix*)(segmentMappingTable + (regionIndex + firstField) * (nint)entrySize);
+                : (HeapSegment*)(segmentMappingTable + (regionIndex + firstField) * (nint)entrySize);
         }
 
         // Adds up what all the GC threads promoted in each region of the list.
         [RuntimeExport("RhpGCHeapSyncPromotedBytes")]
-        internal static unsafe void RhpGCHeapSyncPromotedBytes(SurvivedBytesView* view, HeapSegmentPrefix* firstRegion)
+        internal static unsafe void RhpGCHeapSyncPromotedBytes(SurvivedBytesView* view, HeapSegment* firstRegion)
         {
             nuint lowestRegion = (nuint)view->LowestAddress >> view->SegmentShift;
-            for (HeapSegmentPrefix* region = firstRegion; region is not null; region = region->Next)
+            for (HeapSegment* region = firstRegion; region is not null; region = region->Next)
             {
                 nuint regionIndex = ((nuint)region->Mem >> view->SegmentShift) - lowestRegion;
                 nuint survived = 0;

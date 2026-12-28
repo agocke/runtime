@@ -207,7 +207,9 @@ bool gc_heap::bgc_tuning::use_stepping_trigger_p = true;
 double gc_heap::bgc_tuning::gen2_ratio_correction = 0.0;
 double gc_heap::bgc_tuning::ratio_correction_step = 0.0;
 
+#ifndef SHARED_HEAP_STATE
 int gc_heap::saved_bgc_tuning_reason = -1;
+#endif // !SHARED_HEAP_STATE
 #endif //BGC_SERVO_TUNING
 
 #ifdef BACKGROUND_GC
@@ -232,7 +234,9 @@ float bgc_uoh_inc_ratio_alloc_wait = 2.0f;
 float bgc_uoh_inc_ratio_alloc_wait = 1.0f;
 #endif //USE_REGIONS
 
+#ifndef SHARED_HEAP_STATE
 int gc_heap::gchist_index = 0;
+#endif // !SHARED_HEAP_STATE
 gc_mechanisms_store gc_heap::gchist[max_history_count];
 
 #ifndef MULTIPLE_HEAPS
@@ -665,59 +669,88 @@ gc_heap_state gc_heap::heap_state =
 };
 #endif // SHARED_HEAP_STATE && !MULTIPLE_HEAPS
 
+#ifdef SHARED_HEAP_STATE
+gc_heap::gc_global_state gc_heap::global_state =
+{
+#define ZERO_FIELD(type, name) {},
+#define VALUE_FIELD(type, name, value) value,
+    GC_GLOBAL_STATE_FIELDS(ZERO_FIELD, VALUE_FIELD, ZERO_FIELD)
+#undef ZERO_FIELD
+#undef VALUE_FIELD
+};
+#endif // SHARED_HEAP_STATE
+
 #if defined(BACKGROUND_GC) && !defined(MULTIPLE_HEAPS)
 #ifndef SHARED_HEAP_STATE
 uint32_t*   gc_heap::mark_array;
 #endif // !SHARED_HEAP_STATE
 #endif //BACKGROUND_GC && !MULTIPLE_HEAPS
 
+#ifndef SHARED_HEAP_STATE
 uint8_t**   gc_heap::g_mark_list;
 uint8_t**   gc_heap::g_mark_list_copy;
 size_t      gc_heap::mark_list_size;
 size_t      gc_heap::g_mark_list_total_size;
 bool        gc_heap::mark_list_overflow;
+#endif // !SHARED_HEAP_STATE
 #ifdef USE_REGIONS
+#ifndef SHARED_HEAP_STATE
 uint8_t***  gc_heap::g_mark_list_piece;
 size_t      gc_heap::g_mark_list_piece_size;
 size_t      gc_heap::g_mark_list_piece_total_size;
+#endif // !SHARED_HEAP_STATE
 #endif //USE_REGIONS
 
 seg_mapping* seg_mapping_table;
 
+#ifndef SHARED_HEAP_STATE
 sorted_table* gc_heap::seg_table;
+#endif // !SHARED_HEAP_STATE
 
 #ifdef MULTIPLE_HEAPS
 GCEvent     gc_heap::ee_suspend_event;
+#ifndef SHARED_HEAP_STATE
 size_t      gc_heap::min_gen0_balance_delta = 0;
 size_t      gc_heap::min_balance_threshold = 0;
+#endif // !SHARED_HEAP_STATE
 #endif //MULTIPLE_HEAPS
 
+#ifndef SHARED_HEAP_STATE
 VOLATILE(BOOL) gc_heap::gc_started;
+#endif // !SHARED_HEAP_STATE
 
 #ifdef MULTIPLE_HEAPS
 GCEvent     gc_heap::gc_start_event;
+#ifndef SHARED_HEAP_STATE
 bool        gc_heap::gc_thread_no_affinitize_p = false;
+#endif // !SHARED_HEAP_STATE
 uintptr_t   process_mask = 0;
 
+#ifndef SHARED_HEAP_STATE
 int         gc_heap::n_heaps;       // current number of heaps
 int         gc_heap::n_max_heaps;   // maximum number of heaps
 
 gc_heap**   gc_heap::g_heaps;
+#endif // !SHARED_HEAP_STATE
 
 #if !defined(USE_REGIONS) || defined(_DEBUG)
 size_t*     gc_heap::g_promoted;
 #endif //!USE_REGIONS || _DEBUG
 
 #ifdef MH_SC_MARK
+#ifndef SHARED_HEAP_STATE
 int*        gc_heap::g_mark_stack_busy;
+#endif // !SHARED_HEAP_STATE
 #endif //MH_SC_MARK
 
 #ifdef BACKGROUND_GC
 size_t*     gc_heap::g_bpromoted;
 #endif //BACKGROUND_GC
 
+#ifndef SHARED_HEAP_STATE
 BOOL        gc_heap::gradual_decommit_in_progress_p = FALSE;
 size_t      gc_heap::max_decommit_step_size = 0;
+#endif // !SHARED_HEAP_STATE
 #else  //MULTIPLE_HEAPS
 
 #if !defined(USE_REGIONS) || defined(_DEBUG)
@@ -735,25 +768,35 @@ extern const int n_heaps = 1;
 #endif //MULTIPLE_HEAPS
 
 size_t      gc_heap::card_table_element_layout[total_bookkeeping_elements + 1];
+#ifndef SHARED_HEAP_STATE
 uint8_t*    gc_heap::bookkeeping_start = nullptr;
+#endif // !SHARED_HEAP_STATE
 #ifdef USE_REGIONS
+#ifndef SHARED_HEAP_STATE
 uint8_t*    gc_heap::bookkeeping_covered_committed = nullptr;
+#endif // !SHARED_HEAP_STATE
 size_t      gc_heap::bookkeeping_sizes[total_bookkeeping_elements];
 #endif //USE_REGIONS
 
+#ifndef SHARED_HEAP_STATE
 size_t      gc_heap::reserved_memory = 0;
 size_t      gc_heap::reserved_memory_limit = 0;
 BOOL        gc_heap::g_low_memory_status;
+#endif // !SHARED_HEAP_STATE
 
 gc_reason gc_trigger_reason = reason_empty;
 
+#ifndef SHARED_HEAP_STATE
 gc_latency_level gc_heap::latency_level = latency_level_default;
 
 gc_mechanisms  gc_heap::settings;
+#endif // !SHARED_HEAP_STATE
 
 gc_history_global gc_heap::gc_data_global;
 
+#ifndef SHARED_HEAP_STATE
 uint64_t    gc_heap::gc_last_ephemeral_decommit_time = 0;
+#endif // !SHARED_HEAP_STATE
 
 CLRCriticalSection gc_heap::check_commit_cs;
 
@@ -761,23 +804,32 @@ CLRCriticalSection gc_heap::check_commit_cs;
 CLRCriticalSection gc_heap::decommit_lock;
 #endif //COMMITTED_BYTES_SHADOW
 
+#ifndef SHARED_HEAP_STATE
 size_t      gc_heap::current_total_committed = 0;
+#endif // !SHARED_HEAP_STATE
 
 size_t      gc_heap::committed_by_oh[recorded_committed_bucket_counts];
 
+#ifndef SHARED_HEAP_STATE
 size_t      gc_heap::current_total_committed_bookkeeping = 0;
 
 BOOL        gc_heap::reset_mm_p = TRUE;
+#endif // !SHARED_HEAP_STATE
 
 #ifdef FEATURE_EVENT_TRACE
+#ifndef SHARED_HEAP_STATE
 bool gc_heap::informational_event_enabled_p = false;
 
 uint64_t*   gc_heap::gc_time_info = 0;
+#endif // !SHARED_HEAP_STATE
 
 #ifdef BACKGROUND_GC
+#ifndef SHARED_HEAP_STATE
 uint64_t*   gc_heap::bgc_time_info = 0;
+#endif // !SHARED_HEAP_STATE
 #endif //BACKGROUND_GC
 
+#ifndef SHARED_HEAP_STATE
 size_t      gc_heap::physical_memory_from_config = 0;
 
 size_t      gc_heap::gen0_min_budget_from_config = 0;
@@ -787,18 +839,24 @@ size_t      gc_heap::gen0_max_budget_from_config = 0;
 int         gc_heap::high_mem_percent_from_config = 0;
 
 bool        gc_heap::use_frozen_segments_p = false;
+#endif // !SHARED_HEAP_STATE
 
 #ifdef FEATURE_LOH_COMPACTION
+#ifndef SHARED_HEAP_STATE
 gc_heap::etw_loh_compact_info* gc_heap::loh_compact_info;
+#endif // !SHARED_HEAP_STATE
 #endif //FEATURE_LOH_COMPACTION
 #endif //FEATURE_EVENT_TRACE
 
+#ifndef SHARED_HEAP_STATE
 bool        gc_heap::hard_limit_config_p = false;
+#endif // !SHARED_HEAP_STATE
 
 #if defined(SHORT_PLUGS) && !defined(USE_REGIONS)
 double      gc_heap::short_plugs_pad_ratio = 0;
 #endif //SHORT_PLUGS && !USE_REGIONS
 
+#ifndef SHARED_HEAP_STATE
 int         gc_heap::generation_skip_ratio_threshold = 0;
 int         gc_heap::conserve_mem_setting = 0;
 bool        gc_heap::spin_count_unit_config_p = false;
@@ -807,30 +865,41 @@ uint64_t    gc_heap::suspended_start_time = 0;
 uint64_t    gc_heap::end_gc_time = 0;
 uint64_t    gc_heap::total_suspended_time = 0;
 uint64_t    gc_heap::process_start_time = 0;
+#endif // !SHARED_HEAP_STATE
 last_recorded_gc_info gc_heap::last_ephemeral_gc_info;
 last_recorded_gc_info gc_heap::last_full_blocking_gc_info;
 
+#ifndef SHARED_HEAP_STATE
 uint64_t    gc_heap::last_alloc_reset_suspended_end_time = 0;
 size_t      gc_heap::max_peak_heap_size = 0;
 VOLATILE(size_t) gc_heap::llc_size = 0;
+#endif // !SHARED_HEAP_STATE
 
 #ifdef BACKGROUND_GC
 last_recorded_gc_info gc_heap::last_bgc_info[2];
+#ifndef SHARED_HEAP_STATE
 VOLATILE(bool)        gc_heap::is_last_recorded_bgc = false;
 VOLATILE(int)         gc_heap::last_bgc_info_index = 0;
+#endif // !SHARED_HEAP_STATE
 #endif //BACKGROUND_GC
 
 #ifdef DYNAMIC_HEAP_COUNT
+#ifndef SHARED_HEAP_STATE
 size_t      gc_heap::hc_change_cancelled_count_prep = 0;
+#endif // !SHARED_HEAP_STATE
 #ifdef BACKGROUND_GC
+#ifndef SHARED_HEAP_STATE
 int         gc_heap::bgc_th_creation_hist_index = 0;
+#endif // !SHARED_HEAP_STATE
 gc_heap::bgc_thread_creation_history gc_heap::bgc_th_creation_hist[max_bgc_thread_creation_count];
+#ifndef SHARED_HEAP_STATE
 size_t      gc_heap::bgc_th_count_created = 0;
 size_t      gc_heap::bgc_th_count_created_th_existed = 0;
 size_t      gc_heap::bgc_th_count_creation_failed = 0;
 size_t      gc_heap::bgc_init_gc_index = 0;
 VOLATILE(short) gc_heap::bgc_init_n_heaps = 0;
 size_t      gc_heap::hc_change_cancelled_count_bgc = 0;
+#endif // !SHARED_HEAP_STATE
 #endif //BACKGROUND_GC
 #endif //DYNAMIC_HEAP_COUNT
 
@@ -838,9 +907,12 @@ size_t      gc_heap::hc_change_cancelled_count_bgc = 0;
 // consider putting this in dynamic data -
 // we may want different values for workstation
 // and server GC.
+#ifndef SHARED_HEAP_STATE
 size_t      gc_heap::youngest_gen_desired_th;
+#endif // !SHARED_HEAP_STATE
 #endif //HOST_64BIT
 
+#ifndef SHARED_HEAP_STATE
 uint64_t    gc_heap::mem_one_percent = 0;
 
 uint32_t    gc_heap::high_memory_load_th = 0;
@@ -858,12 +930,15 @@ uint64_t    gc_heap::total_physical_mem = 0;
 uint64_t    gc_heap::entry_available_physical_mem = 0;
 
 size_t      gc_heap::heap_hard_limit = 0;
+#endif // !SHARED_HEAP_STATE
 
 size_t      gc_heap::heap_hard_limit_oh[total_oh_count];
 
 #ifdef USE_REGIONS
 
+#ifndef SHARED_HEAP_STATE
 size_t      gc_heap::regions_range = 0;
+#endif // !SHARED_HEAP_STATE
 
 #endif //USE_REGIONS
 
@@ -872,17 +947,21 @@ bool        affinity_config_specified_p = false;
 #ifdef USE_REGIONS
 region_allocator global_region_allocator;
 uint8_t*(*initial_regions)[total_generation_count][2] = nullptr;
+#ifndef SHARED_HEAP_STATE
 size_t      gc_heap::region_count = 0;
 
 gc_heap::region_info* gc_heap::map_region_to_generation = nullptr;
 gc_heap::region_info* gc_heap::map_region_to_generation_skewed = nullptr;
+#endif // !SHARED_HEAP_STATE
 
 #endif //USE_REGIONS
 
 #ifdef BACKGROUND_GC
 GCEvent     gc_heap::bgc_start_event;
 
+#ifndef SHARED_HEAP_STATE
 gc_mechanisms gc_heap::saved_bgc_settings;
+#endif // !SHARED_HEAP_STATE
 
 gc_history_global gc_heap::bgc_data_global;
 
@@ -890,6 +969,7 @@ GCEvent     gc_heap::background_gc_done_event;
 
 GCEvent     gc_heap::ee_proceed_event;
 
+#ifndef SHARED_HEAP_STATE
 bool        gc_heap::gc_can_use_concurrent = false;
 
 bool        gc_heap::temp_disable_concurrent_p = false;
@@ -899,27 +979,36 @@ uint32_t    gc_heap::cm_in_progress = FALSE;
 BOOL        gc_heap::dont_restart_ee_p = FALSE;
 
 BOOL        gc_heap::keep_bgc_threads_p = FALSE;
+#endif // !SHARED_HEAP_STATE
 
 GCEvent     gc_heap::bgc_threads_sync_event;
 
+#ifndef SHARED_HEAP_STATE
 BOOL        gc_heap::do_ephemeral_gc_p = FALSE;
 
 BOOL        gc_heap::do_concurrent_p = FALSE;
+#endif // !SHARED_HEAP_STATE
 
 size_t      gc_heap::ephemeral_fgc_counts[max_generation];
 
+#ifndef SHARED_HEAP_STATE
 VOLATILE(c_gc_state) gc_heap::current_c_gc_state = c_gc_state_free;
 
 VOLATILE(BOOL) gc_heap::gc_background_running = FALSE;
+#endif // !SHARED_HEAP_STATE
 #endif //BACKGROUND_GC
 
 #ifdef USE_REGIONS
 #ifdef MULTIPLE_HEAPS
+#ifndef SHARED_HEAP_STATE
 uint8_t*    gc_heap::gc_low;
 uint8_t*    gc_heap::gc_high;
+#endif // !SHARED_HEAP_STATE
 #endif //MULTIPLE_HEAPS
+#ifndef SHARED_HEAP_STATE
 VOLATILE(uint8_t*)    gc_heap::ephemeral_low;
 VOLATILE(uint8_t*)    gc_heap::ephemeral_high;
+#endif // !SHARED_HEAP_STATE
 #endif //USE_REGIONS
 
 #ifndef MULTIPLE_HEAPS
@@ -987,8 +1076,10 @@ size_t      gc_heap::allocated_since_last_gc[total_oh_count];
 
 #ifndef USE_REGIONS
 BOOL        gc_heap::ro_segments_in_range = FALSE;
+#ifndef SHARED_HEAP_STATE
 uint8_t*    gc_heap::ephemeral_low;
 uint8_t*    gc_heap::ephemeral_high;
+#endif // !SHARED_HEAP_STATE
 BOOL        gc_heap::ephemeral_promotion;
 uint8_t*    gc_heap::saved_ephemeral_plan_start[ephemeral_generation_count];
 size_t      gc_heap::saved_ephemeral_plan_start_size[ephemeral_generation_count];
@@ -1010,9 +1101,11 @@ uint32_t*   gc_heap::card_bundle_table;
 #endif // !SHARED_HEAP_STATE
 #endif //CARD_BUNDLE
 
+#ifndef SHARED_HEAP_STATE
 uint8_t*    gc_heap::gc_low = 0;
 
 uint8_t*    gc_heap::gc_high = 0;
+#endif // !SHARED_HEAP_STATE
 
 #ifndef USE_REGIONS
 uint8_t*    gc_heap::demotion_low;
@@ -1051,11 +1144,10 @@ int         gc_heap::sip_seg_maxgen_interval = 0;
 size_t      gc_heap::num_condemned_regions = 0;
 #endif //STRESS_REGIONS
 
+#ifndef SHARED_HEAP_STATE
 region_free_list gc_heap::free_regions[count_free_region_kinds];
 
-#ifndef SHARED_HEAP_STATE
 int         gc_heap::num_regions_freed_in_sweep = 0;
-#endif // !SHARED_HEAP_STATE
 
 int         gc_heap::regions_per_gen[max_generation + 1];
 
@@ -1065,7 +1157,6 @@ int         gc_heap::sip_maxgen_regions_per_gen[max_generation + 1];
 
 heap_segment* gc_heap::reserved_free_regions_sip[max_generation];
 
-#ifndef SHARED_HEAP_STATE
 int         gc_heap::new_gen0_regions_in_plns = 0;
 int         gc_heap::new_regions_in_prr = 0;
 int         gc_heap::new_regions_in_threading = 0;
@@ -1136,7 +1227,6 @@ uint8_t*    gc_heap::background_written_addresses [array_size+2];
 heap_segment* gc_heap::freeable_soh_segment = 0;
 
 size_t      gc_heap::bgc_overflow_count = 0;
-#endif // !SHARED_HEAP_STATE
 
 size_t      gc_heap::bgc_begin_uoh_size[uoh_generation_count] = {};
 size_t      gc_heap::bgc_uoh_current_size[uoh_generation_count] = {};
@@ -1145,6 +1235,7 @@ size_t      gc_heap::end_uoh_size[uoh_generation_count] = {};
 size_t      gc_heap::uoh_a_no_bgc[uoh_generation_count] = {};
 size_t      gc_heap::uoh_a_bgc_marking[uoh_generation_count] = {};
 size_t      gc_heap::uoh_a_bgc_planning[uoh_generation_count] = {};
+#endif // !SHARED_HEAP_STATE
 #ifdef BGC_SERVO_TUNING
 #ifndef SHARED_HEAP_STATE
 size_t      gc_heap::bgc_maxgen_end_fl_size = 0;
@@ -1288,17 +1379,23 @@ size_t gc_heap::interesting_data_per_gc[max_idp_count];
 #endif //MULTIPLE_HEAPS
 
 no_gc_region_info gc_heap::current_no_gc_region_info;
+#ifndef SHARED_HEAP_STATE
 FinalizerWorkItem* gc_heap::finalizer_work;
 BOOL gc_heap::proceed_with_gc_p = FALSE;
+#endif // !SHARED_HEAP_STATE
 GCSpinLock gc_heap::gc_lock;
 
 #ifdef FEATURE_JAVAMARSHAL
+#ifndef SHARED_HEAP_STATE
 uint8_t**   gc_heap::global_bridge_list;
 size_t      gc_heap::num_global_bridge_objs;
+#endif // !SHARED_HEAP_STATE
 #endif //FEATURE_JAVAMARSHAL
 
 #ifdef BACKGROUND_GC
+#ifndef SHARED_HEAP_STATE
 uint64_t gc_heap::total_uoh_a_last_bgc = 0;
+#endif // !SHARED_HEAP_STATE
 #endif //BACKGROUND_GC
 
 #ifdef USE_REGIONS
@@ -1308,54 +1405,73 @@ region_free_list gc_heap::global_free_huge_regions;
 size_t gc_heap::eph_gen_starts_size = 0;
 heap_segment* gc_heap::segment_standby_list;
 #endif //USE_REGIONS
+#ifndef SHARED_HEAP_STATE
 bool          gc_heap::use_large_pages_p = 0;
 bool          gc_heap::large_pages_emulation_mode_p = 0;
 bool          gc_heap::never_decommit_p = 0;
+#endif // !SHARED_HEAP_STATE
 #ifdef HEAP_BALANCE_INSTRUMENTATION
 size_t        gc_heap::last_gc_end_time_us = 0;
 #endif //HEAP_BALANCE_INSTRUMENTATION
 #ifdef USE_REGIONS
+#ifndef SHARED_HEAP_STATE
 bool          gc_heap::enable_special_regions_p = false;
+#endif // !SHARED_HEAP_STATE
 #else //USE_REGIONS
 size_t        gc_heap::min_segment_size = 0;
 size_t        gc_heap::min_uoh_segment_size = 0;
 #endif //!USE_REGIONS
+#ifndef SHARED_HEAP_STATE
 size_t        gc_heap::min_segment_size_shr = 0;
 size_t        gc_heap::soh_segment_size = 0;
 size_t        gc_heap::segment_info_size = 0;
+#endif // !SHARED_HEAP_STATE
 
 #ifdef GC_CONFIG_DRIVEN
 size_t gc_heap::compact_or_sweep_gcs[2];
 #endif //GC_CONFIG_DRIVEN
 
 #ifdef FEATURE_LOH_COMPACTION
+#ifndef SHARED_HEAP_STATE
 BOOL                   gc_heap::loh_compaction_always_p = FALSE;
 gc_loh_compaction_mode gc_heap::loh_compaction_mode = loh_compaction_default;
+#endif // !SHARED_HEAP_STATE
 #endif //FEATURE_LOH_COMPACTION
 
 GCEvent gc_heap::full_gc_approach_event;
 
 GCEvent gc_heap::full_gc_end_event;
 
+#ifndef SHARED_HEAP_STATE
 uint32_t gc_heap::fgn_loh_percent = 0;
+#endif // !SHARED_HEAP_STATE
 
 #ifdef BACKGROUND_GC
+#ifndef SHARED_HEAP_STATE
 BOOL gc_heap::fgn_last_gc_was_concurrent = FALSE;
+#endif // !SHARED_HEAP_STATE
 #endif //BACKGROUND_GC
 
+#ifndef SHARED_HEAP_STATE
 VOLATILE(bool) gc_heap::full_gc_approach_event_set;
+#endif // !SHARED_HEAP_STATE
 
 size_t gc_heap::full_gc_counts[gc_type_max];
 
+#ifndef SHARED_HEAP_STATE
 bool gc_heap::maxgen_size_inc_p = false;
+#endif // !SHARED_HEAP_STATE
 
 #ifndef USE_REGIONS
 BOOL gc_heap::should_expand_in_full_gc = FALSE;
 #endif //!USE_REGIONS
 
 #ifdef DYNAMIC_HEAP_COUNT
+#ifndef SHARED_HEAP_STATE
 int gc_heap::dynamic_adaptation_mode = dynamic_adaptation_default;
+#endif // !SHARED_HEAP_STATE
 gc_heap::dynamic_heap_count_data_t SVR::gc_heap::dynamic_heap_count_data;
+#ifndef SHARED_HEAP_STATE
 size_t gc_heap::current_total_soh_stable_size = 0;
 uint64_t gc_heap::last_suspended_end_time = 0;
 uint64_t gc_heap::change_heap_count_time = 0;
@@ -1364,12 +1480,15 @@ uint64_t gc_heap::total_change_heap_count_time = 0;
 size_t gc_heap::gc_index_full_gc_end = 0;
 uint64_t gc_heap::before_distribute_free_regions_time = 0;
 bool gc_heap::trigger_initial_gen2_p = false;
+#endif // !SHARED_HEAP_STATE
 
 #ifdef BACKGROUND_GC
+#ifndef SHARED_HEAP_STATE
 bool gc_heap::trigger_bgc_for_rethreading_p = false;
 int gc_heap::total_bgc_threads = 0;
 int gc_heap::last_bgc_n_heaps = 0;
 int gc_heap::last_total_bgc_threads = 0;
+#endif // !SHARED_HEAP_STATE
 #endif //BACKGROUND_GC
 
 #ifdef STRESS_DYNAMIC_HEAP_COUNT
@@ -1379,12 +1498,14 @@ int gc_heap::bgc_to_ngc2_ratio = 0;
 #endif // DYNAMIC_HEAP_COUNT
 
 // Provisional mode related stuff.
+#ifndef SHARED_HEAP_STATE
 bool gc_heap::provisional_mode_triggered = false;
 bool gc_heap::pm_trigger_full_gc = false;
 size_t gc_heap::provisional_triggered_gc_count = 0;
 size_t gc_heap::provisional_off_gc_count = 0;
 size_t gc_heap::num_provisional_triggered = 0;
 bool   gc_heap::pm_stress_on = false;
+#endif // !SHARED_HEAP_STATE
 
 #ifdef HEAP_ANALYZE
 BOOL        gc_heap::heap_analyze_enabled = FALSE;
@@ -1392,9 +1513,11 @@ BOOL        gc_heap::heap_analyze_enabled = FALSE;
 
 #ifndef MULTIPLE_HEAPS
 
+#ifndef SHARED_HEAP_STATE
 alloc_list gc_heap::gen2_alloc_list[NUM_GEN2_ALIST - 1];
 alloc_list gc_heap::loh_alloc_list [NUM_LOH_ALIST - 1];
 alloc_list gc_heap::poh_alloc_list [NUM_POH_ALIST - 1];
+#endif // !SHARED_HEAP_STATE
 
 #ifdef DOUBLY_LINKED_FL
 // size we removed with no undo; only for recording purpose
@@ -1408,7 +1531,9 @@ size_t gc_heap::saved_pinned_plug_index = INVALID_SAVED_PINNED_PLUG_INDEX;
 etw_bucket_info gc_heap::bucket_info[NUM_GEN2_ALIST];
 #endif //FEATURE_EVENT_TRACE
 
+#ifndef SHARED_HEAP_STATE
 dynamic_data gc_heap::dynamic_data_table [total_generation_count];
+#endif // !SHARED_HEAP_STATE
 gc_history_per_heap gc_heap::gc_data_per_heap;
 #ifndef SHARED_HEAP_STATE
 size_t gc_heap::total_promoted_bytes = 0;
@@ -1472,7 +1597,9 @@ VOLATILE(bool) gc_heap::card_mark_done_uoh;
 #endif // !SHARED_HEAP_STATE
 #endif // FEATURE_CARD_MARKING_STEALING
 
+#ifndef SHARED_HEAP_STATE
 generation gc_heap::generation_table [total_generation_count];
+#endif // !SHARED_HEAP_STATE
 
 size_t     gc_heap::interesting_data_per_heap[max_idp_count];
 
@@ -3359,7 +3486,9 @@ VOLATILE(bool) gc_heap::gc_done_event_set;
 #endif // !SHARED_HEAP_STATE
 GCEvent gc_heap::gc_done_event;
 #endif //!MULTIPLE_HEAPS
+#ifndef SHARED_HEAP_STATE
 VOLATILE(bool) gc_heap::internal_gc_done;
+#endif // !SHARED_HEAP_STATE
 
 int
 gc_heap::init_gc_heap (int h_number)

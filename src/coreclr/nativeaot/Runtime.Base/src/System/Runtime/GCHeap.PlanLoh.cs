@@ -19,12 +19,12 @@ namespace System.Runtime
         internal unsafe struct PlanLohView
         {
             internal byte* Heap;
-            internal HeapSegmentPrefix* FirstSegment;
+            internal HeapSegment* FirstSegment;
 
             // The allocation context of the generation, that is the space objects are moved to.
             internal byte** AllocationPointer;
             internal byte** AllocationLimit;
-            internal HeapSegmentPrefix** AllocationSegment;
+            internal HeapSegment** AllocationSegment;
             internal byte** PinnedQueue;
             internal nuint* PinnedQueueLength;
             internal nuint* PinnedQueueTop;
@@ -47,8 +47,8 @@ namespace System.Runtime
             *view->PinnedQueueTop = 0;
             *view->PinnedQueueBottom = 0;
 
-            HeapSegmentPrefix* segment = view->FirstSegment;
-            for (HeapSegmentPrefix* current = segment; current is not null; current = current->Next)
+            HeapSegment* segment = view->FirstSegment;
+            for (HeapSegment* current = segment; current is not null; current = current->Next)
             {
                 PlanAllocated(view, current) = current->Mem;
             }
@@ -121,7 +121,7 @@ namespace System.Runtime
                 nuint length = *(nuint*)(entry + (nint)view->OffsetMarkLength);
 
                 // The pinned object can be in a later region than the allocation context.
-                HeapSegmentPrefix* segment = HeapSegmentReadWrite(*view->AllocationSegment);
+                HeapSegment* segment = HeapSegmentReadWrite(*view->AllocationSegment);
                 while (plug < *view->AllocationPointer || plug >= segment->Allocated)
                 {
                     Debug.Assert(plug < segment->Mem || plug > segment->Reserved);
@@ -178,7 +178,7 @@ namespace System.Runtime
         {
             while (true)
             {
-                HeapSegmentPrefix* segment = *view->AllocationSegment;
+                HeapSegment* segment = *view->AllocationSegment;
                 ref byte* planAllocated = ref PlanAllocated(view, segment);
                 byte* pointer = *view->AllocationPointer;
                 byte* limit = *view->AllocationLimit;
@@ -231,7 +231,7 @@ namespace System.Runtime
 
                     Debug.Assert(pointer >= segment->Mem && pointer <= segment->Committed);
                     planAllocated = pointer;
-                    HeapSegmentPrefix* nextSegment = segment->Next;
+                    HeapSegment* nextSegment = segment->Next;
                     if (nextSegment is null)
                     {
                         return null;
@@ -259,7 +259,7 @@ namespace System.Runtime
         private static unsafe byte* OldestPinnedLohObject(PlanLohView* view) =>
             *(byte**)(PinnedLohEntry(view, *view->PinnedQueueBottom) + (nint)view->OffsetMarkFirst);
 
-        private static unsafe ref byte* PlanAllocated(PlanLohView* view, HeapSegmentPrefix* segment) =>
+        private static unsafe ref byte* PlanAllocated(PlanLohView* view, HeapSegment* segment) =>
             ref *(byte**)((byte*)segment + (nint)view->OffsetPlanAllocated);
     }
 }

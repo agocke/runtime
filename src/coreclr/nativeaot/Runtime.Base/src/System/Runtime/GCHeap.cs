@@ -50,8 +50,9 @@ namespace System.Runtime
             internal byte Concurrent;
         }
 
+        // Corresponds to heap_segment.
         [StructLayout(LayoutKind.Sequential)]
-        internal unsafe struct HeapSegmentPrefix
+        internal unsafe struct HeapSegment
         {
             internal byte* Allocated;
             internal byte* Committed;
@@ -59,7 +60,28 @@ namespace System.Runtime
             internal byte* Used;
             internal byte* Mem;
             internal nuint Flags;
-            internal HeapSegmentPrefix* Next;
+            internal HeapSegment* Next;
+            internal byte* BackgroundAllocated;
+            // The gc_heap instance for server GC, and not used for workstation GC. That's also the case for the
+            // decommit target.
+            internal HeapState* Heap;
+            internal byte* DecommitTarget;
+            internal byte* PlanAllocated;
+            internal byte* SavedAllocated;
+            internal byte* SavedBackgroundAllocated;
+            internal nuint Survived;
+            internal byte Generation;
+            internal byte SweptInPlan;
+            internal int PlanGeneration;
+            internal int OldCardSurvived;
+            internal int PinnedSurvived;
+            internal int AgeInFree;
+            internal byte* FreeListHead;
+            internal byte* FreeListTail;
+            internal nuint FreeListSize;
+            internal nuint FreeObjectSize;
+            internal HeapSegment* PreviousFreeRegion;
+            internal RegionFreeList* ContainingFreeList;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -77,7 +99,7 @@ namespace System.Runtime
         private const nuint HeapSegmentFlagsPoh = 512;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe HeapSegmentPrefix* HeapSegmentReadWrite(HeapSegmentPrefix* segment)
+        private static unsafe HeapSegment* HeapSegmentReadWrite(HeapSegment* segment)
         {
             if (segment is null || (segment->Flags & HeapSegmentFlagsReadOnly) == 0)
             {
@@ -94,19 +116,19 @@ namespace System.Runtime
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe HeapSegmentPrefix* HeapSegmentNextReadWrite(HeapSegmentPrefix* segment)
+        private static unsafe HeapSegment* HeapSegmentNextReadWrite(HeapSegment* segment)
         {
             return HeapSegmentReadWrite(segment->Next);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe byte* SegmentField(HeapSegmentPrefix* segment, nuint offset)
+        private static unsafe byte* SegmentField(HeapSegment* segment, nuint offset)
         {
             return *(byte**)((byte*)segment + (nint)offset);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe bool InRangeForSegment(byte* address, HeapSegmentPrefix* segment)
+        private static unsafe bool InRangeForSegment(byte* address, HeapSegment* segment)
         {
             return (address >= segment->Mem) && (address < segment->Reserved);
         }
@@ -122,7 +144,7 @@ namespace System.Runtime
             int generationNumber,
             byte* generationData,
             nuint generationSize,
-            HeapSegmentPrefix** ephemeralHeapSegmentLocation,
+            HeapSegment** ephemeralHeapSegmentLocation,
             nuint alignedMinObjectSize,
             uint useRegions,
             nuint generationStartSegmentOffset,
@@ -132,7 +154,7 @@ namespace System.Runtime
             if (useRegions != 0)
             {
                 nuint result = 0;
-                HeapSegmentPrefix* segment = HeapSegmentReadWrite(*(HeapSegmentPrefix**)(generation + (nint)generationStartSegmentOffset));
+                HeapSegment* segment = HeapSegmentReadWrite(*(HeapSegment**)(generation + (nint)generationStartSegmentOffset));
                 while (segment is not null)
                 {
                     result += (nuint)(segment->Allocated - segment->Mem);
@@ -144,13 +166,13 @@ namespace System.Runtime
 
             if (generationNumber == 0)
             {
-                HeapSegmentPrefix* ephemeralHeapSegment = *ephemeralHeapSegmentLocation;
+                HeapSegment* ephemeralHeapSegment = *ephemeralHeapSegmentLocation;
                 nint generationBytes = (nint)(ephemeralHeapSegment->Allocated - *(byte**)(generation + (nint)generationAllocationStartOffset));
                 return generationBytes > (nint)alignedMinObjectSize ? (nuint)generationBytes : alignedMinObjectSize;
             }
 
-            HeapSegmentPrefix* ephemeralHeapSegmentForGeneration = *ephemeralHeapSegmentLocation;
-            if (HeapSegmentReadWrite(*(HeapSegmentPrefix**)(generation + (nint)generationStartSegmentOffset)) == ephemeralHeapSegmentForGeneration)
+            HeapSegment* ephemeralHeapSegmentForGeneration = *ephemeralHeapSegmentLocation;
+            if (HeapSegmentReadWrite(*(HeapSegment**)(generation + (nint)generationStartSegmentOffset)) == ephemeralHeapSegmentForGeneration)
             {
                 byte* previousGeneration = GenerationAddress(generationData, generationSize, generationNumber - 1);
                 return (nuint)(*(byte**)(previousGeneration + (nint)generationAllocationStartOffset) -
@@ -158,7 +180,7 @@ namespace System.Runtime
             }
 
             nuint resultForGeneration = 0;
-            HeapSegmentPrefix* segmentForGeneration = HeapSegmentReadWrite(*(HeapSegmentPrefix**)(generation + (nint)generationStartSegmentOffset));
+            HeapSegment* segmentForGeneration = HeapSegmentReadWrite(*(HeapSegment**)(generation + (nint)generationStartSegmentOffset));
             Debug.Assert(segmentForGeneration is not null);
             while (segmentForGeneration is not null && segmentForGeneration != ephemeralHeapSegmentForGeneration)
             {

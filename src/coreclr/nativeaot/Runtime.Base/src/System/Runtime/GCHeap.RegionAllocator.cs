@@ -215,7 +215,7 @@ namespace System.Runtime
                 if ((value & RegionFreeBit) == 0 && (currentUnits == 1) == (smallRegions != 0))
                 {
                     byte* address = RegionAddressOf(allocator, current - (currentUnits - 1));
-                    HeapSegmentPrefix* region = (HeapSegmentPrefix*)(layout->SegmentMappingTable +
+                    HeapSegment* region = (HeapSegment*)(layout->SegmentMappingTable +
                         ((nuint)address >> layout->SegmentShift) * layout->SegmentMappingEntrySize);
                     if (region->Allocated is null)
                     {

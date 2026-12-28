@@ -936,7 +936,7 @@ namespace System.Runtime
         private static unsafe byte* RelocateLohAddress(RelocateSurvivorsView* view, byte* oldAddress)
         {
             nuint index = (nuint)oldAddress >> view->SegmentShift;
-            HeapSegmentPrefix* region = (HeapSegmentPrefix*)(view->SegmentMappingTable + (nint)(index * view->SegmentMappingEntrySize));
+            HeapSegment* region = (HeapSegment*)(view->SegmentMappingTable + (nint)(index * view->SegmentMappingEntrySize));
 
             // Allocated is zero for a freed region and holds a negative index
             // adjustment for the trailing basic units of a large region.
@@ -948,7 +948,7 @@ namespace System.Runtime
 
             if (firstField < 0)
             {
-                region = (HeapSegmentPrefix*)((byte*)region + firstField * (nint)view->SegmentMappingEntrySize);
+                region = (HeapSegment*)((byte*)region + firstField * (nint)view->SegmentMappingEntrySize);
             }
 
             if (oldAddress < region->Mem || oldAddress >= region->Reserved ||

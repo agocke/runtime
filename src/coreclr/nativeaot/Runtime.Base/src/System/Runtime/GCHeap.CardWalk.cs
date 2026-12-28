@@ -29,8 +29,8 @@ namespace System.Runtime
 
             // Null when relocating, otherwise the references into condemned generations are marked.
             internal MarkPhaseView* Mark;
-            internal HeapSegmentPrefix* FirstSegment;
-            internal HeapSegmentPrefix* YoungerSegment;
+            internal HeapSegment* FirstSegment;
+            internal HeapSegment* YoungerSegment;
             internal int* ChunkIndexCounter;
             internal byte* EphemeralLow;
             internal byte* EphemeralHigh;
@@ -52,7 +52,7 @@ namespace System.Runtime
 
         private unsafe struct CardWalkState
         {
-            internal HeapSegmentPrefix* Segment;
+            internal HeapSegment* Segment;
             internal byte* End;
             internal byte* StartAddress;
             internal byte* Limit;
@@ -65,7 +65,7 @@ namespace System.Runtime
             internal bool CheckCurrentSweep;
 
             // Chunk enumerator, used when GC threads share the cards of a heap.
-            internal HeapSegmentPrefix* ChunkSegment;
+            internal HeapSegment* ChunkSegment;
             internal byte* ChunkHigh;
             internal uint SegmentStartChunkIndex;
             internal uint OldChunkIndex;
@@ -128,7 +128,7 @@ namespace System.Runtime
                     }
 
                     state.CrossGenerationPointers = 0;
-                    HeapSegmentPrefix* segment = state.Segment;
+                    HeapSegment* segment = state.Segment;
                     if (sharesChunks)
                     {
                         // Keep incrementing the shared index until this segment has no more chunks.
@@ -343,7 +343,7 @@ namespace System.Runtime
             return true;
         }
 
-        private static unsafe void EnterCardWalkSegment(CardWalkView* view, CardWalkState* state, HeapSegmentPrefix* segment)
+        private static unsafe void EnterCardWalkSegment(CardWalkView* view, CardWalkState* state, HeapSegment* segment)
         {
             state->Segment = segment;
             state->End = segment->Allocated;
@@ -427,7 +427,7 @@ namespace System.Runtime
 
             while (true)
             {
-                HeapSegmentPrefix* segment = state->ChunkSegment;
+                HeapSegment* segment = state->ChunkSegment;
                 uint chunkIndexInSegment = unchecked(chunkIndex - state->SegmentStartChunkIndex);
                 byte* start = segment->Mem;
                 byte* end = segment->Allocated;

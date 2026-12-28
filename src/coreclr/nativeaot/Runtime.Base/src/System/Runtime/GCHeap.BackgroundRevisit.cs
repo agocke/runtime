@@ -37,11 +37,11 @@ namespace System.Runtime
         [RuntimeExport("RhpGCHeapBackgroundRevisitWrittenPages")]
         internal static unsafe void RhpGCHeapBackgroundRevisitWrittenPages(
             BackgroundRevisitView* view,
-            HeapSegmentPrefix* firstRegion)
+            HeapSegment* firstRegion)
         {
             BackgroundMarkView* mark = view->Mark;
             bool resetOnly = view->ResetOnly != 0;
-            HeapSegmentPrefix* region = HeapSegmentReadWrite(firstRegion);
+            HeapSegment* region = HeapSegmentReadWrite(firstRegion);
             Debug.Assert(region is not null);
             for (; region is not null; region = HeapSegmentNextReadWrite(region))
             {

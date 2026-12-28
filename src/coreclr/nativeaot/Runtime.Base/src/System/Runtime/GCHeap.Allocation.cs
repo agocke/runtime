@@ -79,7 +79,7 @@ namespace System.Runtime
         [StructLayout(LayoutKind.Sequential)]
         internal unsafe struct SohTryFitView
         {
-            internal HeapSegmentPrefix** EphemeralHeapSegment;
+            internal HeapSegment** EphemeralHeapSegment;
             internal byte** Allocated;
             internal uint* FgnMaxgenPercent;
             internal int* ShouldExpandInFullGc;
@@ -103,7 +103,7 @@ namespace System.Runtime
         {
             internal byte* Start;
             internal nuint Limit;
-            internal HeapSegmentPrefix* Segment;
+            internal HeapSegment* Segment;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -203,7 +203,7 @@ namespace System.Runtime
             internal int* LastGcBeforeOom;
             internal uint* FgnMaxgenPercent;
             internal nuint* FullCompactGcCount;
-            internal HeapSegmentPrefix** Segment;
+            internal HeapSegment** Segment;
             internal CommitAccountingView CommitAccounting;
         }
 
@@ -223,7 +223,7 @@ namespace System.Runtime
             internal uint ClearSyncBlock;
             internal uint HasFreeList;
             internal uint SearchSegments;
-            internal HeapSegmentPrefix* Segment;
+            internal HeapSegment* Segment;
             internal nuint GrownLimit;
             internal nuint* BgcBeginUohSize;
             internal nuint* EndUohSize;
@@ -250,7 +250,7 @@ namespace System.Runtime
         {
             internal byte* Start;
             internal nuint Limit;
-            internal HeapSegmentPrefix* Segment;
+            internal HeapSegment* Segment;
             internal int Cookie;
             internal uint Status;
         }
@@ -812,7 +812,7 @@ namespace System.Runtime
                 return false;
             }
 
-            HeapSegmentPrefix* segment = *view->EphemeralHeapSegment;
+            HeapSegment* segment = *view->EphemeralHeapSegment;
             while (segment is not null)
             {
                 if (TryFitSohSegmentEnd(input, view, segment, commitFailed, result))
@@ -825,7 +825,7 @@ namespace System.Runtime
                     return false;
                 }
 
-                HeapSegmentPrefix* nextSegment = InternalCalls.RhpGCHeapSohAdvanceRegion(allocationContext, segment);
+                HeapSegment* nextSegment = InternalCalls.RhpGCHeapSohAdvanceRegion(allocationContext, segment);
                 if (nextSegment is null)
                 {
                     *commitFailed = 1;
@@ -864,7 +864,7 @@ namespace System.Runtime
             }
             else
             {
-                HeapSegmentPrefix* segment = *view->EphemeralHeapSegment;
+                HeapSegment* segment = *view->EphemeralHeapSegment;
                 sufficientSpace = SufficientSpaceEndSeg(
                     segment->Allocated,
                     segment->Committed,
@@ -884,7 +884,7 @@ namespace System.Runtime
         }
 
         private static unsafe bool TryFitSohSegmentEnd(
-            FreeListInput* input, SohTryFitView* view, HeapSegmentPrefix* segment,
+            FreeListInput* input, SohTryFitView* view, HeapSegment* segment,
             int* commitFailed, SohTryFitResult* result)
         {
             *commitFailed = 0;
@@ -955,7 +955,7 @@ namespace System.Runtime
         }
 
         private static unsafe bool TryGrowHeapSegment(
-            CommitAccountingView* accounting, HeapSegmentPrefix* segment, byte* highAddress,
+            CommitAccountingView* accounting, HeapSegment* segment, byte* highAddress,
             int* hardLimitExceeded)
         {
             Debug.Assert(highAddress <= segment->Reserved);
@@ -1245,7 +1245,7 @@ namespace System.Runtime
             *oomReason = 0;
             CommitAccountingView commitAccounting = default;
 
-            HeapSegmentPrefix** allocationSegment = PopulateUohTryFitInput(
+            HeapSegment** allocationSegment = PopulateUohTryFitInput(
                 heap, generation, size, allocationContext, flags, alignmentConstant, input, buckets, bucketCount,
                 bgcAllocLockView, &commitAccounting);
 
@@ -1512,7 +1512,7 @@ namespace System.Runtime
             }
         }
 
-        private static unsafe HeapSegmentPrefix** PopulateUohTryFitInput(
+        private static unsafe HeapSegment** PopulateUohTryFitInput(
             void* heap, int generation, nuint size, void* allocationContext, uint flags, int alignmentConstant,
             UohTryFitInput* input, FreeListBucket* buckets, int bucketCount, ExclusiveSyncView* bgcAllocLockView,
             CommitAccountingView* commitAccounting)
@@ -1658,7 +1658,7 @@ namespace System.Runtime
         }
 
         private static unsafe bool TryFitUohWithGrowth(
-            UohTryFitInput* input, CommitAccountingView* commitAccounting, HeapSegmentPrefix** allocationSegment,
+            UohTryFitInput* input, CommitAccountingView* commitAccounting, HeapSegment** allocationSegment,
             UohTryFitResult* result, nuint size, bool protectAllocation, out int commitFailed)
         {
             commitFailed = 0;
@@ -1795,7 +1795,7 @@ namespace System.Runtime
 
             nuint size = input->Size;
             nuint pad = unchecked(input->AlignedMinObjectSize + uohInput->LohPad);
-            for (HeapSegmentPrefix* segment = HeapSegmentReadWrite(uohInput->Segment);
+            for (HeapSegment* segment = HeapSegmentReadWrite(uohInput->Segment);
                 segment is not null;
                 segment = HeapSegmentNextReadWrite(segment))
             {
@@ -1914,7 +1914,7 @@ namespace System.Runtime
         }
 
         private static unsafe void AllocateUohSegmentEnd(
-            UohTryFitInput* uohInput, HeapSegmentPrefix* segment, nuint limit, UohTryFitResult* result)
+            UohTryFitInput* uohInput, HeapSegment* segment, nuint limit, UohTryFitResult* result)
         {
             FreeListInput* input = &uohInput->Common;
             *input->NewAllocation = unchecked(*input->NewAllocation - (nint)limit);

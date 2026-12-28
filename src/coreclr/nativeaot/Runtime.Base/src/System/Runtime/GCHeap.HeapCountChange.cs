@@ -63,7 +63,7 @@ namespace System.Runtime
         {
             for (int heap = 0; heap < view->HeapCount; heap++)
             {
-                for (HeapSegmentPrefix* region = HeapSegmentReadWrite(*GenerationStartSegment(view, heap));
+                for (HeapSegment* region = HeapSegmentReadWrite(*GenerationStartSegment(view, heap));
                      region is not null;
                      region = region->Next)
                 {
@@ -80,10 +80,10 @@ namespace System.Runtime
             for (int heap = newHeapCount; heap < view->HeapCount; heap++)
             {
                 int targetHeap = heap % newHeapCount;
-                HeapSegmentPrefix* startRegion = *GenerationStartSegment(view, heap);
-                HeapSegmentPrefix* tailReadOnlyRegion = *GenerationTailReadOnlyRegion(view, heap);
-                HeapSegmentPrefix* tailRegion = *GenerationTailRegion(view, heap);
-                for (HeapSegmentPrefix* region = startRegion; region is not null; region = region->Next)
+                HeapSegment* startRegion = *GenerationStartSegment(view, heap);
+                HeapSegment* tailReadOnlyRegion = *GenerationTailReadOnlyRegion(view, heap);
+                HeapSegment* tailRegion = *GenerationTailRegion(view, heap);
+                for (HeapSegment* region = startRegion; region is not null; region = region->Next)
                 {
                     nuint committed = (nuint)(region->Committed - RegionStart(view, region));
                     if (view->CommittedByObjectHeap is not null && committed > 0)
@@ -100,9 +100,9 @@ namespace System.Runtime
                 if (tailReadOnlyRegion is not null)
                 {
                     // The read-only regions go between the read-only and the other regions that are already there.
-                    HeapSegmentPrefix* startReadWriteRegion = tailReadOnlyRegion->Next;
-                    HeapSegmentPrefix* targetTailReadOnlyRegion = *GenerationTailReadOnlyRegion(view, targetHeap);
-                    HeapSegmentPrefix** link = targetTailReadOnlyRegion is not null
+                    HeapSegment* startReadWriteRegion = tailReadOnlyRegion->Next;
+                    HeapSegment* targetTailReadOnlyRegion = *GenerationTailReadOnlyRegion(view, targetHeap);
+                    HeapSegment** link = targetTailReadOnlyRegion is not null
                         ? &targetTailReadOnlyRegion->Next
                         : GenerationStartSegment(view, targetHeap);
                     tailReadOnlyRegion->Next = *link;
@@ -112,7 +112,7 @@ namespace System.Runtime
                 }
 
                 // The other regions go to the end.
-                HeapSegmentPrefix** targetTailRegion = GenerationTailRegion(view, targetHeap);
+                HeapSegment** targetTailRegion = GenerationTailRegion(view, targetHeap);
                 (*targetTailRegion)->Next = startRegion;
                 *targetTailRegion = tailRegion;
 
@@ -270,8 +270,8 @@ namespace System.Runtime
                     }
 
                     nuint generationSize = 0;
-                    for (HeapSegmentPrefix* region = HeapSegmentReadWrite(
-                             *(HeapSegmentPrefix**)(generationAddress + (nint)view->OffsetStartSegment));
+                    for (HeapSegment* region = HeapSegmentReadWrite(
+                             *(HeapSegment**)(generationAddress + (nint)view->OffsetStartSegment));
                          region is not null;
                          region = region->Next)
                     {

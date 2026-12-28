@@ -51,7 +51,7 @@ namespace System.Runtime
             for (int heap = 0; heap < heapCount; heap++)
             {
                 nuint heapSurvived = 0;
-                for (HeapSegmentPrefix* region = HeapSegmentReadWrite(*GenerationStartSegment(view, heap));
+                for (HeapSegment* region = HeapSegmentReadWrite(*GenerationStartSegment(view, heap));
                      region is not null;
                      region = region->Next)
                 {
@@ -65,14 +65,14 @@ namespace System.Runtime
             nuint averageSurvived = (totalSurvived + (nuint)heapCount - 1) / (nuint)heapCount;
 
             // Step 2: remove regions from surplus heaps until all heaps are at or below the average.
-            HeapSegmentPrefix* surplusRegions = null;
+            HeapSegment* surplusRegions = null;
             nuint maxDeficit = 0;
             nuint maxSurvived = 0;
             for (int heap = 0; heap < heapCount; heap++)
             {
                 while (survivedPerHeap[heap] > averageSurvived)
                 {
-                    HeapSegmentPrefix* region = UnlinkFirstReadWriteRegion(view, heap);
+                    HeapSegment* region = UnlinkFirstReadWriteRegion(view, heap);
                     if (region is null)
                     {
                         break;
@@ -101,7 +101,7 @@ namespace System.Runtime
                     continue;
                 }
 
-                HeapSegmentPrefix* startRegion = surplusRegions;
+                HeapSegment* startRegion = surplusRegions;
                 if (startRegion is not null)
                 {
                     surplusRegions = startRegion->Next;
@@ -127,7 +127,7 @@ namespace System.Runtime
             }
 
             // Step 3: arrange the surplus regions by survival and the deficit heaps by deficit.
-            HeapSegmentPrefix** regionsBySizeClass = stackalloc HeapSegmentPrefix*[EqualizeSizeClassCount];
+            HeapSegment** regionsBySizeClass = stackalloc HeapSegment*[EqualizeSizeClassCount];
             int* heapsBySizeClass = stackalloc int[EqualizeSizeClassCount];
             for (int i = 0; i < EqualizeSizeClassCount; i++)
             {
@@ -138,7 +138,7 @@ namespace System.Runtime
             double survivedScale = (double)EqualizeSizeClassCount / (maxSurvived + 1);
             while (surplusRegions is not null)
             {
-                HeapSegmentPrefix* region = surplusRegions;
+                HeapSegment* region = surplusRegions;
                 surplusRegions = region->Next;
                 int sizeClass = (int)(RegionSurvived(view, region) * survivedScale);
                 Debug.Assert((uint)sizeClass < EqualizeSizeClassCount);
@@ -164,7 +164,7 @@ namespace System.Runtime
             int heapSizeClass = EqualizeSizeClassCount - 1;
             while (regionSizeClass >= 0)
             {
-                HeapSegmentPrefix* region = regionsBySizeClass[regionSizeClass];
+                HeapSegment* region = regionsBySizeClass[regionSizeClass];
                 if (region is null)
                 {
                     regionSizeClass--;
@@ -207,13 +207,13 @@ namespace System.Runtime
         }
 
         // Removes the first region that is not read-only, unless it is the last region of the generation.
-        private static unsafe HeapSegmentPrefix* UnlinkFirstReadWriteRegion(EqualizeRegionsView* view, int heap)
+        private static unsafe HeapSegment* UnlinkFirstReadWriteRegion(EqualizeRegionsView* view, int heap)
         {
-            HeapSegmentPrefix* tailReadOnlyRegion = *GenerationTailReadOnlyRegion(view, heap);
-            HeapSegmentPrefix** link = tailReadOnlyRegion is not null
+            HeapSegment* tailReadOnlyRegion = *GenerationTailReadOnlyRegion(view, heap);
+            HeapSegment** link = tailReadOnlyRegion is not null
                 ? &tailReadOnlyRegion->Next
                 : GenerationStartSegment(view, heap);
-            HeapSegmentPrefix* region = *link;
+            HeapSegment* region = *link;
             Debug.Assert(region is not null);
             if (region->Next is null)
             {
@@ -236,10 +236,10 @@ namespace System.Runtime
         }
 
         // Makes region the only region of a generation that is not read-only.
-        private static unsafe void ThreadFirstReadWriteRegion(EqualizeRegionsView* view, int heap, HeapSegmentPrefix* region)
+        private static unsafe void ThreadFirstReadWriteRegion(EqualizeRegionsView* view, int heap, HeapSegment* region)
         {
             region->Next = null;
-            HeapSegmentPrefix* tailReadOnlyRegion = *GenerationTailReadOnlyRegion(view, heap);
+            HeapSegment* tailReadOnlyRegion = *GenerationTailReadOnlyRegion(view, heap);
             if (tailReadOnlyRegion is not null)
             {
                 tailReadOnlyRegion->Next = region;
@@ -253,11 +253,11 @@ namespace System.Runtime
             AssignRegionToHeap(view, heap, region);
         }
 
-        private static unsafe void ThreadReadWriteRegionFront(EqualizeRegionsView* view, int heap, HeapSegmentPrefix* region)
+        private static unsafe void ThreadReadWriteRegionFront(EqualizeRegionsView* view, int heap, HeapSegment* region)
         {
             Debug.Assert((region->Flags & HeapSegmentFlagsReadOnly) == 0);
-            HeapSegmentPrefix* tailReadOnlyRegion = *GenerationTailReadOnlyRegion(view, heap);
-            HeapSegmentPrefix** link = tailReadOnlyRegion is not null
+            HeapSegment* tailReadOnlyRegion = *GenerationTailReadOnlyRegion(view, heap);
+            HeapSegment** link = tailReadOnlyRegion is not null
                 ? &tailReadOnlyRegion->Next
                 : GenerationStartSegment(view, heap);
             region->Next = *link;
@@ -270,7 +270,7 @@ namespace System.Runtime
             AssignRegionToHeap(view, heap, region);
         }
 
-        private static unsafe void AssignRegionToHeap(EqualizeRegionsView* view, int heap, HeapSegmentPrefix* region)
+        private static unsafe void AssignRegionToHeap(EqualizeRegionsView* view, int heap, HeapSegment* region)
         {
             Debug.Assert(SegmentField(region, view->OffsetHeap) is null);
             if (view->CommittedByObjectHeap is not null)
@@ -284,7 +284,7 @@ namespace System.Runtime
 
         private static unsafe void SetHeapForContainedBasicRegions(
             EqualizeRegionsView* view,
-            HeapSegmentPrefix* region,
+            HeapSegment* region,
             byte* heap)
         {
             byte* start = RegionStart(view, region);
@@ -298,23 +298,23 @@ namespace System.Runtime
             }
         }
 
-        private static unsafe byte* RegionStart(EqualizeRegionsView* view, HeapSegmentPrefix* region) =>
+        private static unsafe byte* RegionStart(EqualizeRegionsView* view, HeapSegment* region) =>
             region->Mem - (nint)view->RegionHeaderSize;
 
-        private static unsafe nuint RegionSurvived(EqualizeRegionsView* view, HeapSegmentPrefix* region) =>
+        private static unsafe nuint RegionSurvived(EqualizeRegionsView* view, HeapSegment* region) =>
             *(nuint*)((byte*)region + (nint)view->OffsetSurvived);
 
         // The index of the object heap: SOH, LOH or POH.
-        private static unsafe int RegionObjectHeap(HeapSegmentPrefix* region) =>
+        private static unsafe int RegionObjectHeap(HeapSegment* region) =>
             (region->Flags & HeapSegmentFlagsLoh) != 0 ? 1 : (region->Flags & HeapSegmentFlagsPoh) != 0 ? 2 : 0;
 
-        private static unsafe HeapSegmentPrefix** GenerationStartSegment(EqualizeRegionsView* view, int heap) =>
-            (HeapSegmentPrefix**)(view->Generations[heap] + (nint)view->OffsetStartSegment);
+        private static unsafe HeapSegment** GenerationStartSegment(EqualizeRegionsView* view, int heap) =>
+            (HeapSegment**)(view->Generations[heap] + (nint)view->OffsetStartSegment);
 
-        private static unsafe HeapSegmentPrefix** GenerationTailRegion(EqualizeRegionsView* view, int heap) =>
-            (HeapSegmentPrefix**)(view->Generations[heap] + (nint)view->OffsetTailRegion);
+        private static unsafe HeapSegment** GenerationTailRegion(EqualizeRegionsView* view, int heap) =>
+            (HeapSegment**)(view->Generations[heap] + (nint)view->OffsetTailRegion);
 
-        private static unsafe HeapSegmentPrefix** GenerationTailReadOnlyRegion(EqualizeRegionsView* view, int heap) =>
-            (HeapSegmentPrefix**)(view->Generations[heap] + (nint)view->OffsetTailReadOnlyRegion);
+        private static unsafe HeapSegment** GenerationTailReadOnlyRegion(EqualizeRegionsView* view, int heap) =>
+            (HeapSegment**)(view->Generations[heap] + (nint)view->OffsetTailReadOnlyRegion);
     }
 }

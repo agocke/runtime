@@ -189,45 +189,45 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapCommitAccountingBegin(
             int shouldCount, int logAttempt, int bucket, byte* address, nuint size, int heapNumber,
-            RuntimeExports.HeapSegmentPrefix* segment, byte* highAddress);
+            RuntimeExports.HeapSegment* segment, byte* highAddress);
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapCommitAccountingEnd")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe uint RhpGCHeapCommitAccountingEnd(
             int shouldCount, int exceeded, int globalLimitExceeded, nuint baseValue, nuint size, nuint limit,
             byte* address, nuint hardLimit, int* hardLimitExceeded, int rollback, nuint rollbackCurrentTotal,
-            RuntimeExports.HeapSegmentPrefix* segment, byte* highAddress, int heapNumber);
+            RuntimeExports.HeapSegment* segment, byte* highAddress, int heapNumber);
 
         // The plan phase calls these during a GC, so they must not do a P/Invoke transition.
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanGrowSegment")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe uint RhpGCHeapPlanGrowSegment(
-            byte* heap, RuntimeExports.HeapSegmentPrefix* segment, byte* highAddress);
+            byte* heap, RuntimeExports.HeapSegment* segment, byte* highAddress);
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanGetNewRegion")]
         [MethodImpl(MethodImplOptions.InternalCall)]
-        internal static extern unsafe RuntimeExports.HeapSegmentPrefix* RhpGCHeapPlanGetNewRegion(
+        internal static extern unsafe RuntimeExports.HeapSegment* RhpGCHeapPlanGetNewRegion(
             byte* heap, int generation);
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanSetRegionGeneration")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapPlanSetRegionGeneration(
-            byte* heap, RuntimeExports.HeapSegmentPrefix* region, int planGeneration);
+            byte* heap, RuntimeExports.HeapSegment* region, int planGeneration);
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapGetFreeRegion")]
         [MethodImpl(MethodImplOptions.InternalCall)]
-        internal static extern unsafe RuntimeExports.HeapSegmentPrefix* RhpGCHeapGetFreeRegion(
+        internal static extern unsafe RuntimeExports.HeapSegment* RhpGCHeapGetFreeRegion(
             byte* heap, int generation);
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapReturnFreeRegion")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapReturnFreeRegion(
-            byte* heap, RuntimeExports.HeapSegmentPrefix* region);
+            byte* heap, RuntimeExports.HeapSegment* region);
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapDecommitRegionEnd")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapDecommitRegionEnd(
-            byte* heap, RuntimeExports.HeapSegmentPrefix* region);
+            byte* heap, RuntimeExports.HeapSegment* region);
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanResetMemory")]
         [MethodImpl(MethodImplOptions.InternalCall)]
@@ -236,7 +236,7 @@ namespace System.Runtime
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapFinishRegion")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe void RhpGCHeapFinishRegion(
-            byte* heap, RuntimeExports.HeapSegmentPrefix* region, int generation);
+            byte* heap, RuntimeExports.HeapSegment* region, int generation);
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanFatalError")]
         [MethodImpl(MethodImplOptions.InternalCall)]
@@ -266,9 +266,9 @@ namespace System.Runtime
         internal static extern unsafe void RhpGCHeapBackgroundEndRegion(
             byte* heap,
             int generation,
-            RuntimeExports.HeapSegmentPrefix* region,
-            RuntimeExports.HeapSegmentPrefix* previousRegion,
-            RuntimeExports.HeapSegmentPrefix* nextRegion,
+            RuntimeExports.HeapSegment* region,
+            RuntimeExports.HeapSegment* previousRegion,
+            RuntimeExports.HeapSegment* nextRegion,
             int action);
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapGetDesiredNewAllocation")]
@@ -363,8 +363,8 @@ namespace System.Runtime
 
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapSohAdvanceRegion")]
         [MethodImpl(MethodImplOptions.InternalCall)]
-        internal static extern unsafe RuntimeExports.HeapSegmentPrefix* RhpGCHeapSohAdvanceRegion(
-            void* allocationContext, RuntimeExports.HeapSegmentPrefix* segment);
+        internal static extern unsafe RuntimeExports.HeapSegment* RhpGCHeapSohAdvanceRegion(
+            void* allocationContext, RuntimeExports.HeapSegment* segment);
 
         // These helpers may block while waiting for the allocation lock or background GC.
         [DllImport(RuntimeLibrary)]
@@ -399,7 +399,7 @@ namespace System.Runtime
             nuint allocationSize,
             void* allocationContext,
             uint flags,
-            RuntimeExports.HeapSegmentPrefix* segment,
+            RuntimeExports.HeapSegment* segment,
             MethodTable* pEEType,
             nuint size,
             nuint numElements,

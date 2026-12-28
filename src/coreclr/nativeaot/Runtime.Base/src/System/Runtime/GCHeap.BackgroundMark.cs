@@ -82,14 +82,14 @@ namespace System.Runtime
         [RuntimeExport("RhpGCHeapBackgroundProcessOverflow")]
         internal static unsafe nuint RhpGCHeapBackgroundProcessOverflow(
             BackgroundMarkView* view,
-            HeapSegmentPrefix* firstRegion,
+            HeapSegment* firstRegion,
             ExclusiveSyncView* allocLock,
             int alignmentConstant,
             int concurrent)
         {
             Debug.Assert(firstRegion is not null);
             nuint markedObjectCount = 0;
-            for (HeapSegmentPrefix* region = HeapSegmentInRange(firstRegion);
+            for (HeapSegment* region = HeapSegmentInRange(firstRegion);
                 region is not null;
                 region = HeapSegmentNextInRange(region))
             {
@@ -287,7 +287,7 @@ namespace System.Runtime
         {
             view->State->BackgroundGCOverflowCount++;
 
-            HeapSegmentPrefix* region = GetRegionInfoForAddress(
+            HeapSegment* region = GetRegionInfoForAddress(
                 view->SegmentMappingTable, view->SegmentMappingEntrySize, view->SegmentShift, objectAddress);
             region->Flags |= HeapSegmentFlagsOverflow;
             view->State->BackgroundOverflow = 1;

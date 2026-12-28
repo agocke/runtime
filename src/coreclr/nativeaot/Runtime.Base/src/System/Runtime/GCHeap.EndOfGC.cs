@@ -469,7 +469,7 @@ namespace System.Runtime
                         ? view->Generations
                         : view->Heaps[i] + (nint)view->OffsetGenerations;
                     byte* address = GenerationAddress(generations, view->GenerationSize, generation);
-                    for (HeapSegmentPrefix* region = *(HeapSegmentPrefix**)(address + (nint)view->OffsetStartRegion);
+                    for (HeapSegment* region = *(HeapSegment**)(address + (nint)view->OffsetStartRegion);
                         region is not null;
                         region = region->Next)
                     {

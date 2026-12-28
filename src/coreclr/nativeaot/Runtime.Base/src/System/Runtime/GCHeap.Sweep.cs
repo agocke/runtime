@@ -952,7 +952,7 @@ namespace System.Runtime
 
         [RuntimeExport("RhpGCHeapSweepUohSegment")]
         internal static unsafe uint RhpGCHeapSweepUohSegment(
-            HeapSegmentPrefix* segment,
+            HeapSegment* segment,
             byte* objectAddress,
             byte* plugEnd,
             uint resumeState,

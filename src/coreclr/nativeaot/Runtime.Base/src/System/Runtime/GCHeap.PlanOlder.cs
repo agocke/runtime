@@ -26,7 +26,7 @@ namespace System.Runtime
             internal nuint* RemovedWithoutUndo;
 
             // The progress of the background sweep. The region is null if there is none.
-            internal HeapSegmentPrefix* CurrentSweepRegion;
+            internal HeapSegment* CurrentSweepRegion;
             internal byte* CurrentSweepPosition;
             internal byte* BackgroundSavedLowestAddress;
             internal byte* BackgroundSavedHighestAddress;
@@ -175,11 +175,11 @@ namespace System.Runtime
 
         private static unsafe bool UseEndOfOlderRegion(PlanPlugsView* view, PlanOlderView* older, nuint size, bool padFront)
         {
-            HeapSegmentPrefix** allocationRegion =
-                (HeapSegmentPrefix**)OlderField(view, view->OffsetGenerationAllocationSegment);
+            HeapSegment** allocationRegion =
+                (HeapSegment**)OlderField(view, view->OffsetGenerationAllocationSegment);
             while (true)
             {
-                HeapSegmentPrefix* region = *allocationRegion;
+                HeapSegment* region = *allocationRegion;
                 byte** planAllocated = RegionPlanAllocated(view, region);
                 if (PlugFits(view, size, *planAllocated, region->Committed, padFront, padTail: true) ||
                     (PlugFits(view, size, *planAllocated, region->Reserved, padFront, padTail: true) &&
@@ -196,7 +196,7 @@ namespace System.Runtime
 
                 // Leave the region.
                 AdjustOlderLimit(view, older, null, 0);
-                HeapSegmentPrefix* nextRegion = HeapSegmentNextReadWrite(region);
+                HeapSegment* nextRegion = HeapSegmentNextReadWrite(region);
                 if (nextRegion is null)
                 {
                     return false;
@@ -213,7 +213,7 @@ namespace System.Runtime
         {
             byte** pointer = (byte**)OlderField(view, view->OffsetGenerationAllocationPointer);
             byte** limit = (byte**)OlderField(view, view->OffsetGenerationAllocationLimit);
-            HeapSegmentPrefix* region = *(HeapSegmentPrefix**)OlderField(view, view->OffsetGenerationAllocationSegment);
+            HeapSegment* region = *(HeapSegment**)OlderField(view, view->OffsetGenerationAllocationSegment);
             byte** planAllocated = RegionPlanAllocated(view, region);
             if (*limit != start || start != *planAllocated)
             {
@@ -415,7 +415,7 @@ namespace System.Runtime
         // The background sweep frees objects without a mark bit, so plugs that move to where it hasn't been need one.
         private static unsafe bool NeedsBackgroundMarkBit(PlanOlderView* older, byte* address)
         {
-            HeapSegmentPrefix* sweepRegion = older->CurrentSweepRegion;
+            HeapSegment* sweepRegion = older->CurrentSweepRegion;
             if (sweepRegion is null)
             {
                 return false;
@@ -435,7 +435,7 @@ namespace System.Runtime
             }
 
             // This is null for regions that were allocated during the background sweep.
-            HeapSegmentPrefix* region = GetRegionInfoForAddress(
+            HeapSegment* region = GetRegionInfoForAddress(
                 older->SegmentMappingTable, older->SegmentMappingEntrySize, older->SegmentShift, address);
             byte* backgroundAllocated = *(byte**)((byte*)region + (nint)older->OffsetRegionBackgroundAllocated);
             return backgroundAllocated is not null &&

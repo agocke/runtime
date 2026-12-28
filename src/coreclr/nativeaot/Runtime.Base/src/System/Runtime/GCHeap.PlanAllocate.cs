@@ -38,7 +38,7 @@ namespace System.Runtime
             byte** contextStart = ConsingField(view, view->OffsetGenerationContextStartRegion);
             while (true)
             {
-                HeapSegmentPrefix* region = GetNextAllocationRegion(view);
+                HeapSegment* region = GetNextAllocationRegion(view);
                 byte** planAllocated = RegionPlanAllocated(view, region);
                 if (PlugFits(view, size, *allocationPointer, *allocationLimit, padFront, *allocationLimit != *planAllocated))
                 {
@@ -84,7 +84,7 @@ namespace System.Runtime
                     *planAllocated = *allocationPointer;
                     InternalCalls.RhpGCHeapPlanSetRegionGeneration(view->Heap, region, toGeneration);
 
-                    HeapSegmentPrefix* nextRegion = region->Next;
+                    HeapSegment* nextRegion = region->Next;
                     int regionGeneration = RegionGeneration(view, region);
                     if (nextRegion is null && regionGeneration > 0)
                     {
@@ -161,10 +161,10 @@ namespace System.Runtime
         }
 
         // Skips regions that were swept in plan.
-        private static unsafe HeapSegmentPrefix* GetNextAllocationRegion(PlanPlugsView* view)
+        private static unsafe HeapSegment* GetNextAllocationRegion(PlanPlugsView* view)
         {
-            HeapSegmentPrefix* currentRegion = *AllocationRegion(view);
-            HeapSegmentPrefix* region = currentRegion;
+            HeapSegment* currentRegion = *AllocationRegion(view);
+            HeapSegment* region = currentRegion;
             int generation = RegionGeneration(view, currentRegion);
             while (true)
             {
@@ -186,7 +186,7 @@ namespace System.Runtime
             return region;
         }
 
-        private static unsafe void InitializeAllocationContext(PlanPlugsView* view, HeapSegmentPrefix* region)
+        private static unsafe void InitializeAllocationContext(PlanPlugsView* view, HeapSegment* region)
         {
             *AllocationRegion(view) = region;
             *ConsingField(view, view->OffsetGenerationAllocationPointer) = region->Mem;
@@ -196,7 +196,7 @@ namespace System.Runtime
 
         // Skips the pinned plug that the allocation context ends at.
         private static unsafe void AllocateAfterPinnedPlug(
-            PlanPlugsView* view, HeapSegmentPrefix* region, byte* planAllocated, int toGeneration)
+            PlanPlugsView* view, HeapSegment* region, byte* planAllocated, int toGeneration)
         {
             Debug.Assert(InRangeForSegment(OldestPinnedPlug(view), region));
             nuint plugLength = SkipPinnedPlug(view, out nuint freeSize);
@@ -237,11 +237,11 @@ namespace System.Runtime
         private static unsafe byte* OldestPinnedPlug(PlanPlugsView* view) =>
             *(byte**)(PinnedPlugEntry(view, *view->MarkStackBottom) + (nint)view->OffsetMarkFirst);
 
-        private static unsafe int RegionGeneration(PlanPlugsView* view, HeapSegmentPrefix* region) =>
+        private static unsafe int RegionGeneration(PlanPlugsView* view, HeapSegment* region) =>
             *((byte*)region + (nint)view->OffsetRegionGenerationNumber);
 
-        private static unsafe HeapSegmentPrefix* PlanGenerationStart(PlanPlugsView* view, int generation) =>
-            *(HeapSegmentPrefix**)PlanGenerationField(view, generation, view->OffsetGenerationStartSegment);
+        private static unsafe HeapSegment* PlanGenerationStart(PlanPlugsView* view, int generation) =>
+            *(HeapSegment**)PlanGenerationField(view, generation, view->OffsetGenerationStartSegment);
 
         private static unsafe nuint* PlanGenerationField(PlanPlugsView* view, int generation, nuint offset) =>
             (nuint*)(GenerationAddress(view->GenerationTable, view->GenerationSize, generation) + (nint)offset);

@@ -124,8 +124,8 @@ namespace System.Runtime
             internal nuint MinReclaimFragmentationThreshold;
             internal byte* Generation1AllocationStart;
             internal byte* Generation1PlanAllocationStart;
-            internal HeapSegmentPrefix* Generation1StartRegion;
-            internal HeapSegmentPrefix* Generation2TailRegion;
+            internal HeapSegment* Generation1StartRegion;
+            internal HeapSegment* Generation2TailRegion;
             internal nuint RegionPlanGenerationNumberOffset;
             internal nuint RegionPlanAllocatedOffset;
             internal nuint RegionAllocatedOffset;
@@ -162,7 +162,7 @@ namespace System.Runtime
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe HeapSegmentPrefix* HeapSegmentInRange(HeapSegmentPrefix* segment)
+        private static unsafe HeapSegment* HeapSegmentInRange(HeapSegment* segment)
         {
             if (segment is null || (segment->Flags & HeapSegmentFlagsReadOnly) == 0 ||
                 (segment->Flags & HeapSegmentFlagsInRange) != 0)
@@ -182,7 +182,7 @@ namespace System.Runtime
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe HeapSegmentPrefix* HeapSegmentNextInRange(HeapSegmentPrefix* segment)
+        private static unsafe HeapSegment* HeapSegmentNextInRange(HeapSegment* segment)
         {
             return HeapSegmentInRange(segment->Next);
         }
@@ -321,8 +321,8 @@ namespace System.Runtime
             int maxGeneration,
             byte* generation1AllocationStart,
             byte* generation1PlanAllocationStart,
-            HeapSegmentPrefix* generation1StartRegion,
-            HeapSegmentPrefix* generation2TailRegion,
+            HeapSegment* generation1StartRegion,
+            HeapSegment* generation2TailRegion,
             nuint regionPlanGenerationNumberOffset,
             nuint regionPlanAllocatedOffset,
             nuint regionAllocatedOffset)
@@ -424,7 +424,7 @@ namespace System.Runtime
             byte* generationData,
             nuint generationSize,
             int generationNumber,
-            HeapSegmentPrefix* ephemeralHeapSegment,
+            HeapSegment* ephemeralHeapSegment,
             byte* generationAllocationStart,
             byte* generationPlanAllocationStart,
             uint useRegions,
@@ -441,8 +441,8 @@ namespace System.Runtime
                 if (useRegions != 0)
                 {
                     nuint result = 0;
-                    HeapSegmentPrefix* segment = HeapSegmentReadWrite(
-                        *(HeapSegmentPrefix**)(generation + (nint)generationStartSegmentOffset));
+                    HeapSegment* segment = HeapSegmentReadWrite(
+                        *(HeapSegment**)(generation + (nint)generationStartSegmentOffset));
                     while (segment is not null)
                     {
                         byte* end = SegmentField(segment, segmentEndOffset);
@@ -460,7 +460,7 @@ namespace System.Runtime
                     return generationBytes > (nint)alignedMinObjectSize ? (nuint)generationBytes : alignedMinObjectSize;
                 }
 
-                if (HeapSegmentReadWrite(*(HeapSegmentPrefix**)(generation + (nint)generationStartSegmentOffset)) ==
+                if (HeapSegmentReadWrite(*(HeapSegment**)(generation + (nint)generationStartSegmentOffset)) ==
                     ephemeralHeapSegment)
                 {
                     byte* previousGeneration = GenerationAddress(generationData, generationSize, generationNumber - 1);
@@ -471,8 +471,8 @@ namespace System.Runtime
                 }
 
                 nuint resultForGeneration = 0;
-                HeapSegmentPrefix* segmentForGeneration = HeapSegmentReadWrite(
-                    *(HeapSegmentPrefix**)(generation + (nint)generationStartSegmentOffset));
+                HeapSegment* segmentForGeneration = HeapSegmentReadWrite(
+                    *(HeapSegment**)(generation + (nint)generationStartSegmentOffset));
                 Debug.Assert(segmentForGeneration is not null);
                 while (segmentForGeneration is not null && segmentForGeneration != ephemeralHeapSegment)
                 {
@@ -550,10 +550,10 @@ namespace System.Runtime
             byte* generationData,
             nuint generationSize,
             int generationNumber,
-            HeapSegmentPrefix* generationStartSegment,
+            HeapSegment* generationStartSegment,
             byte* consingGenerationAllocationPointer,
             byte* end,
-            HeapSegmentPrefix* ephemeralHeapSegment,
+            HeapSegment* ephemeralHeapSegment,
             byte* markStackArray,
             nuint markStackBos,
             uint useRegions,
@@ -572,8 +572,8 @@ namespace System.Runtime
                     for (int genNum = 0; genNum <= generationNumber; genNum++)
                     {
                         byte* generation = GenerationAddress(generationData, generationSize, genNum);
-                        HeapSegmentPrefix* segment = HeapSegmentReadWrite(
-                            *(HeapSegmentPrefix**)(generation + (nint)generationStartSegmentOffset));
+                        HeapSegment* segment = HeapSegmentReadWrite(
+                            *(HeapSegment**)(generation + (nint)generationStartSegmentOffset));
                         while (segment is not null)
                         {
                             fragmentation += (nuint)(SegmentField(segment, savedAllocatedOffset) -
@@ -597,7 +597,7 @@ namespace System.Runtime
                             ephemeralHeapSegment->Mem);
                     }
 
-                    HeapSegmentPrefix* segment = HeapSegmentReadWrite(generationStartSegment);
+                    HeapSegment* segment = HeapSegmentReadWrite(generationStartSegment);
                     Debug.Assert(segment is not null);
                     while (segment != ephemeralHeapSegment)
                     {
@@ -623,9 +623,9 @@ namespace System.Runtime
             byte* generationData,
             nuint generationSize,
             int generationNumber,
-            HeapSegmentPrefix* generationStartSegment,
+            HeapSegment* generationStartSegment,
             byte* generationAllocationStart,
-            HeapSegmentPrefix* ephemeralHeapSegment,
+            HeapSegment* ephemeralHeapSegment,
             uint useRegions,
             uint useSaved,
             int maxGeneration,
@@ -642,8 +642,8 @@ namespace System.Runtime
                     for (int i = startGenerationIndex; i <= generationNumber; i++)
                     {
                         byte* generation = GenerationAddress(generationData, generationSize, i);
-                        HeapSegmentPrefix* segment = HeapSegmentInRange(
-                            *(HeapSegmentPrefix**)(generation + (nint)generationStartSegmentOffset));
+                        HeapSegment* segment = HeapSegmentInRange(
+                            *(HeapSegment**)(generation + (nint)generationStartSegmentOffset));
                         while (segment is not null)
                         {
                             byte* end = useSaved != 0 ?
@@ -660,7 +660,7 @@ namespace System.Runtime
                 }
                 else
                 {
-                    HeapSegmentPrefix* segment = HeapSegmentInRange(generationStartSegment);
+                    HeapSegment* segment = HeapSegmentInRange(generationStartSegment);
                     Debug.Assert(segment is not null);
                     while (segment is not null)
                     {

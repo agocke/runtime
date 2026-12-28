@@ -326,7 +326,7 @@ namespace System.Runtime
         {
             byte** pointer = (byte**)OlderField(view, view->OffsetGenerationAllocationPointer);
             byte** limit = (byte**)OlderField(view, view->OffsetGenerationAllocationLimit);
-            HeapSegmentPrefix* region = *(HeapSegmentPrefix**)OlderField(view, view->OffsetGenerationAllocationSegment);
+            HeapSegment* region = *(HeapSegment**)OlderField(view, view->OffsetGenerationAllocationSegment);
             byte** planAllocated = RegionPlanAllocated(view, region);
             if (*limit == *planAllocated)
             {

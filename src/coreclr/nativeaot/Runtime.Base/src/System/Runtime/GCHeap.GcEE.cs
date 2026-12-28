@@ -114,9 +114,9 @@ namespace System.Runtime
                     byte* generationData = generationSource is null ?
                         heapAddress + (nint)generationTableOffset :
                         generationSource;
-                    HeapSegmentPrefix** ephemeralHeapSegmentLocation = useRegions != 0 ?
+                    HeapSegment** ephemeralHeapSegmentLocation = useRegions != 0 ?
                         null :
-                        (HeapSegmentPrefix**)(ephemeralHeapSegmentLocationSource is null ?
+                        (HeapSegment**)(ephemeralHeapSegmentLocationSource is null ?
                             heapAddress + (nint)ephemeralHeapSegmentOffset :
                             ephemeralHeapSegmentLocationSource);
                     byte* dynamicDataAddress = (dynamicDataSource is null ?

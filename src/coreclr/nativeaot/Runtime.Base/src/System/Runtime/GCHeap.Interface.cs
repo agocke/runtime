@@ -339,7 +339,7 @@ namespace System.Runtime
         internal static unsafe nuint RhpGCHeapApproxTotalBytesInUse(
             uint smallHeapOnly,
             byte** currentAllocAllocatedLocation,
-            HeapSegmentPrefix** ephemeralHeapSegmentLocation,
+            HeapSegment** ephemeralHeapSegmentLocation,
             byte* generationData,
             nuint generationSize,
             nuint generationStartSegmentOffset,
@@ -366,8 +366,8 @@ namespace System.Runtime
             byte* currentAllocAllocated = *currentAllocAllocatedLocation;
             if (useRegions != 0)
             {
-                HeapSegmentPrefix* generationZeroSegment =
-                    *(HeapSegmentPrefix**)(generationZero + (nint)generationStartSegmentOffset);
+                HeapSegment* generationZeroSegment =
+                    *(HeapSegment**)(generationZero + (nint)generationStartSegmentOffset);
                 while (generationZeroSegment is not null)
                 {
                     byte* end = InRangeForSegment(currentAllocAllocated, generationZeroSegment) ?
@@ -380,7 +380,7 @@ namespace System.Runtime
             }
             else
             {
-                HeapSegmentPrefix* ephemeralHeapSegment = *ephemeralHeapSegmentLocation;
+                HeapSegment* ephemeralHeapSegment = *ephemeralHeapSegmentLocation;
                 generationZeroSize = (nuint)(currentAllocAllocated - ephemeralHeapSegment->Mem);
             }
 
@@ -449,7 +449,7 @@ namespace System.Runtime
             byte* regionMap,
             uint regionShift,
             uint regionGenMask,
-            HeapSegmentPrefix** ephemeralHeapSegmentLocation,
+            HeapSegment** ephemeralHeapSegmentLocation,
             byte* generationData,
             nuint generationSize,
             nuint generationAllocationStartOffset,
@@ -483,12 +483,12 @@ namespace System.Runtime
         [RuntimeExport("RhpGCHeapGetGenerationWithRange")]
         internal static unsafe uint RhpGCHeapGetGenerationWithRange(
             byte* objectAddress,
-            HeapSegmentPrefix* segment,
+            HeapSegment* segment,
             uint useRegions,
             nuint segmentGenerationOffset,
             int lohGeneration,
             int pohGeneration,
-            HeapSegmentPrefix** ephemeralHeapSegmentLocation,
+            HeapSegment** ephemeralHeapSegmentLocation,
             byte* generationData,
             nuint generationSize,
             nuint generationAllocationStartOffset,
@@ -519,7 +519,7 @@ namespace System.Runtime
             }
             else
             {
-                HeapSegmentPrefix* ephemeralHeapSegment = *ephemeralHeapSegmentLocation;
+                HeapSegment* ephemeralHeapSegment = *ephemeralHeapSegmentLocation;
                 if (segment == ephemeralHeapSegment)
                 {
                     byte* reservedAddress = segment->Reserved;
@@ -577,7 +577,7 @@ namespace System.Runtime
             byte* regionMap,
             uint regionShift,
             uint regionGenMask,
-            HeapSegmentPrefix** ephemeralHeapSegmentLocation,
+            HeapSegment** ephemeralHeapSegmentLocation,
             byte* generationData,
             nuint generationSize,
             nuint generationAllocationStartOffset,

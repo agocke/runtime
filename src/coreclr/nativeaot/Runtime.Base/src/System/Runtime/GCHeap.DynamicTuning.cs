@@ -355,7 +355,7 @@ namespace System.Runtime
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe int HeapSegmentOh(HeapSegmentPrefix* segment)
+        private static unsafe int HeapSegmentOh(HeapSegment* segment)
         {
             if ((segment->Flags & HeapSegmentFlagsLoh) != 0)
             {
@@ -371,7 +371,7 @@ namespace System.Runtime
         }
 
         private static unsafe void AccumulateCommittedBytes(
-            HeapSegmentPrefix* segment,
+            HeapSegment* segment,
             int oh,
             uint useRegions,
             nuint regionStartOffset,
@@ -420,16 +420,16 @@ namespace System.Runtime
                     byte* generationData = generationSource is null ?
                         heapAddress + (nint)generationTableOffset :
                         generationSource;
-                    HeapSegmentPrefix** ephemeralHeapSegmentLocation = useRegions != 0 ?
+                    HeapSegment** ephemeralHeapSegmentLocation = useRegions != 0 ?
                         null :
-                        (HeapSegmentPrefix**)(ephemeralHeapSegmentLocationSource is null ?
+                        (HeapSegment**)(ephemeralHeapSegmentLocationSource is null ?
                             heapAddress + (nint)ephemeralHeapSegmentOffset :
                             ephemeralHeapSegmentLocationSource);
 
                     byte* generation = GenerationAddress(generationData, generationSize, maxGeneration);
-                    HeapSegmentPrefix* generationStartSegment = useRegions != 0 ?
+                    HeapSegment* generationStartSegment = useRegions != 0 ?
                         null :
-                        *(HeapSegmentPrefix**)(generation + (nint)generationStartSegmentOffset);
+                        *(HeapSegment**)(generation + (nint)generationStartSegmentOffset);
                     byte* generationAllocationStart = useRegions != 0 ?
                         null :
                         *(byte**)(generation + (nint)generationAllocationStartOffset);
@@ -453,7 +453,7 @@ namespace System.Runtime
                         if (generationNumber + 1 < totalGenerationCount && useRegions == 0)
                         {
                             generation = GenerationAddress(generationData, generationSize, generationNumber + 1);
-                            generationStartSegment = *(HeapSegmentPrefix**)(generation + (nint)generationStartSegmentOffset);
+                            generationStartSegment = *(HeapSegment**)(generation + (nint)generationStartSegmentOffset);
                             generationAllocationStart = *(byte**)(generation + (nint)generationAllocationStartOffset);
                         }
                     }
@@ -587,9 +587,9 @@ namespace System.Runtime
                     byte* generationData = generationSource is null ?
                         heapAddress + (nint)generationTableOffset :
                         generationSource;
-                    HeapSegmentPrefix** ephemeralHeapSegmentLocation = useRegions != 0 ?
+                    HeapSegment** ephemeralHeapSegmentLocation = useRegions != 0 ?
                         null :
-                        (HeapSegmentPrefix**)(ephemeralHeapSegmentLocationSource is null ?
+                        (HeapSegment**)(ephemeralHeapSegmentLocationSource is null ?
                             heapAddress + (nint)ephemeralHeapSegmentOffset :
                             ephemeralHeapSegmentLocationSource);
                     totalGenerationSize += GenerationSize(
@@ -638,8 +638,8 @@ namespace System.Runtime
                     generationNumber++)
                 {
                     byte* generation = GenerationAddress(generationData, generationSize, generationNumber);
-                    HeapSegmentPrefix* segment = HeapSegmentReadWrite(
-                        *(HeapSegmentPrefix**)(generation + (nint)generationStartSegmentOffset));
+                    HeapSegment* segment = HeapSegmentReadWrite(
+                        *(HeapSegment**)(generation + (nint)generationStartSegmentOffset));
                     while (segment is not null)
                     {
                         byte* start = useRegions != 0 ?
@@ -795,7 +795,7 @@ namespace System.Runtime
             int endGeneration,
             uint useRegions,
             nuint regionStartOffset,
-            HeapSegmentPrefix* freeableSegment,
+            HeapSegment* freeableSegment,
             int freeableOh,
             nuint markArrayCommittedBytes,
             nuint* committedBookkeeping)
@@ -811,8 +811,8 @@ namespace System.Runtime
                 {
                     byte* generationDataForGeneration =
                         GenerationAddress(generationData, generationSize, generation);
-                    HeapSegmentPrefix* segment = HeapSegmentReadWrite(
-                        *(HeapSegmentPrefix**)(generationDataForGeneration + (nint)generationStartSegmentOffset));
+                    HeapSegment* segment = HeapSegmentReadWrite(
+                        *(HeapSegment**)(generationDataForGeneration + (nint)generationStartSegmentOffset));
                     AccumulateCommittedBytes(segment, GcOhUnknown, useRegions, regionStartOffset, &totalCommitted);
                 }
 
@@ -831,9 +831,9 @@ namespace System.Runtime
             nuint generationTableOffset,
             nuint generationSize,
             nuint generationStartSegmentOffset,
-            HeapSegmentPrefix** freeableSohSource,
+            HeapSegment** freeableSohSource,
             nuint freeableSohOffset,
-            HeapSegmentPrefix** freeableUohSource,
+            HeapSegment** freeableUohSource,
             nuint freeableUohOffset,
             byte* freeRegionsSource,
             nuint freeRegionsOffset,
@@ -885,8 +885,8 @@ namespace System.Runtime
                         {
                             byte* generationDataForGeneration =
                                 GenerationAddress(generationData, generationSize, generation);
-                            HeapSegmentPrefix* segment = HeapSegmentReadWrite(
-                                *(HeapSegmentPrefix**)(generationDataForGeneration + (nint)generationStartSegmentOffset));
+                            HeapSegment* segment = HeapSegmentReadWrite(
+                                *(HeapSegment**)(generationDataForGeneration + (nint)generationStartSegmentOffset));
                             AccumulateCommittedBytes(
                                 segment,
                                 GcOhUnknown,
@@ -899,7 +899,7 @@ namespace System.Runtime
                         {
                             AccumulateCommittedBytes(
                                 freeableSohSource is null ?
-                                    *(HeapSegmentPrefix**)(heapAddress + (nint)freeableSohOffset) :
+                                    *(HeapSegment**)(heapAddress + (nint)freeableSohOffset) :
                                     *freeableSohSource,
                                 GcOhUnknown,
                                 useRegions,
@@ -910,7 +910,7 @@ namespace System.Runtime
                         {
                             AccumulateCommittedBytes(
                                 freeableUohSource is null ?
-                                    *(HeapSegmentPrefix**)(heapAddress + (nint)freeableUohOffset) :
+                                    *(HeapSegment**)(heapAddress + (nint)freeableUohOffset) :
                                     *freeableUohSource,
                                 oh,
                                 useRegions,
@@ -946,7 +946,7 @@ namespace System.Runtime
                         for (int kind = 0; kind < countFreeRegionKinds; kind++)
                         {
                             byte* freeRegionList = freeRegions + (nint)((nuint)kind * freeRegionSize);
-                            HeapSegmentPrefix* segment = *(HeapSegmentPrefix**)(freeRegionList + (nint)freeRegionHeadOffset);
+                            HeapSegment* segment = *(HeapSegment**)(freeRegionList + (nint)freeRegionHeadOffset);
                             AccumulateCommittedBytes(
                                 segment,
                                 GcOhUnknown,
@@ -962,7 +962,7 @@ namespace System.Runtime
                     {
                         byte* freeRegionList = globalRegionsToDecommitSource +
                             (nint)((nuint)kind * globalRegionsToDecommitOffset);
-                        HeapSegmentPrefix* segment = *(HeapSegmentPrefix**)(freeRegionList + (nint)freeRegionHeadOffset);
+                        HeapSegment* segment = *(HeapSegment**)(freeRegionList + (nint)freeRegionHeadOffset);
                         AccumulateCommittedBytes(
                             segment,
                             GcOhUnknown,
@@ -974,8 +974,8 @@ namespace System.Runtime
                     committedOldFree += *committedDecommit;
                     byte* globalFreeHugeRegions = globalFreeHugeRegionsSource +
                         (nint)globalFreeHugeRegionsOffset;
-                    HeapSegmentPrefix* globalFreeHugeSegment =
-                        *(HeapSegmentPrefix**)(globalFreeHugeRegions + (nint)freeRegionHeadOffset);
+                    HeapSegment* globalFreeHugeSegment =
+                        *(HeapSegment**)(globalFreeHugeRegions + (nint)freeRegionHeadOffset);
                     AccumulateCommittedBytes(
                         globalFreeHugeSegment,
                         GcOhUnknown,
@@ -1310,15 +1310,15 @@ namespace System.Runtime
 
             nint reservedNotInUse = 0;
             nint allocated = 0;
-            HeapSegmentPrefix* region = HeapSegmentReadWrite(
-                *(HeapSegmentPrefix**)(generation + (nint)generationStartSegmentOffset));
+            HeapSegment* region = HeapSegmentReadWrite(
+                *(HeapSegment**)(generation + (nint)generationStartSegmentOffset));
             while (region is not null)
             {
                 allocated += (nint)(SegmentField(region, segmentAllocatedOffset) -
                     SegmentField(region, segmentMemOffset));
                 reservedNotInUse += (nint)(SegmentField(region, segmentReservedOffset) -
                     SegmentField(region, segmentAllocatedOffset));
-                region = *(HeapSegmentPrefix**)((byte*)region + (nint)segmentNextOffset);
+                region = *(HeapSegment**)((byte*)region + (nint)segmentNextOffset);
             }
 
             double freeListFraction = allocated == 0 ? 0.0 : (double)freeListSpace / allocated;

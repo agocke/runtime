@@ -112,7 +112,7 @@ namespace System.Runtime
 
         private unsafe struct PlanPlugsState
         {
-            internal HeapSegmentPrefix* Region;
+            internal HeapSegment* Region;
             internal byte* Current;
             internal byte* End;
             internal byte* PlugEnd;
@@ -184,12 +184,12 @@ namespace System.Runtime
             }
         }
 
-        private static unsafe HeapSegmentPrefix* FirstPlanRegion(PlanPlugsView* view, int generation) =>
-            HeapSegmentReadWrite(*(HeapSegmentPrefix**)(
+        private static unsafe HeapSegment* FirstPlanRegion(PlanPlugsView* view, int generation) =>
+            HeapSegmentReadWrite(*(HeapSegment**)(
                 GenerationAddress(view->GenerationTable, view->GenerationSize, generation) +
                 (nint)view->OffsetGenerationStartSegment));
 
-        private static unsafe void EnterPlanRegion(PlanPlugsView* view, PlanPlugsState* state, HeapSegmentPrefix* region)
+        private static unsafe void EnterPlanRegion(PlanPlugsView* view, PlanPlugsState* state, HeapSegment* region)
         {
             state->Region = region;
             state->End = region->Allocated;
@@ -215,7 +215,7 @@ namespace System.Runtime
         {
             Debug.Assert(state->UseMarkList != 0 || state->Current == state->End);
 
-            HeapSegmentPrefix* region = state->Region;
+            HeapSegment* region = state->Region;
             if (IsSweptInPlan(view, region))
             {
                 *DynamicDataField(view, state->OldGeneration, view->OffsetSurvivedSize) +=
@@ -238,7 +238,7 @@ namespace System.Runtime
                 (*view->RegionsFreedInSweep)++;
             }
 
-            HeapSegmentPrefix* nextRegion = HeapSegmentNextReadWrite(region);
+            HeapSegment* nextRegion = HeapSegmentNextReadWrite(region);
             if (nextRegion is not null)
             {
                 EnterPlanRegion(view, state, nextRegion);

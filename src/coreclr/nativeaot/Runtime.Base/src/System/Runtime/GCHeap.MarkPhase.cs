@@ -104,6 +104,8 @@ namespace System.Runtime
         {
 #if TARGET_64BIT
             Debug.Assert(sizeof(HeapState) == HeapStateSize);
+            Debug.Assert(sizeof(GlobalState) == GlobalStateSize);
+            Debug.Assert(sizeof(HeapSegment) == HeapSegmentSize);
 #endif
 
             DrainMarkQueue(view, &view->Heaps[view->CurrentHeapNumber]);
@@ -127,14 +129,14 @@ namespace System.Runtime
         [RuntimeExport("RhpGCHeapMarkThroughOverflow")]
         internal static unsafe nuint RhpGCHeapMarkThroughOverflow(
             MarkPhaseView* view,
-            HeapSegmentPrefix* firstSegment,
+            HeapSegment* firstSegment,
             byte* minAddress,
             byte* maxAddress)
         {
             MarkPhaseHeapView* heap = &view->Heaps[view->CurrentHeapNumber];
             bool updateMarkList = view->CondemnedGeneration != view->MaxGeneration;
             nuint objectCount = 0;
-            for (HeapSegmentPrefix* segment = firstSegment; segment is not null; segment = HeapSegmentNextInRange(segment))
+            for (HeapSegment* segment = firstSegment; segment is not null; segment = HeapSegmentNextInRange(segment))
             {
                 byte* objectAddress = segment->Mem > minAddress ? segment->Mem : minAddress;
                 byte* end = segment->Allocated;

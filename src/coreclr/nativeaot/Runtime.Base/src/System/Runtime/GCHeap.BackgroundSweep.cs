@@ -42,9 +42,9 @@ namespace System.Runtime
         [RuntimeExport("RhpGCHeapBackgroundSweepEphemeral")]
         internal static unsafe void RhpGCHeapBackgroundSweepEphemeral(
             BackgroundSweepView* view,
-            HeapSegmentPrefix* firstRegion)
+            HeapSegment* firstRegion)
         {
-            for (HeapSegmentPrefix* region = HeapSegmentReadWrite(firstRegion); region is not null; region = region->Next)
+            for (HeapSegment* region = HeapSegmentReadWrite(firstRegion); region is not null; region = region->Next)
             {
                 // There is nothing to sweep if the allocator got the region after marking.
                 byte** backgroundAllocated = RegionBackgroundAllocated(view, region);
@@ -106,12 +106,12 @@ namespace System.Runtime
         [RuntimeExport("RhpGCHeapBackgroundSweepGeneration")]
         internal static unsafe void RhpGCHeapBackgroundSweepGeneration(
             BackgroundSweepView* view,
-            HeapSegmentPrefix* startRegion)
+            HeapSegment* startRegion)
         {
             BackgroundMarkView* mark = view->Mark;
             bool isUoh = view->Generation > view->MaxGeneration;
-            HeapSegmentPrefix* previousRegion = null;
-            HeapSegmentPrefix* region = startRegion;
+            HeapSegment* previousRegion = null;
+            HeapSegment* region = startRegion;
             Debug.Assert(region is not null);
 
             // Regions without a limit for the background GC were added after marking.
@@ -128,7 +128,7 @@ namespace System.Runtime
                 nuint lastGapFreeSize = 0;
                 byte* plugEnd = SweepRegion(view, region->Mem, end, &lastGapFreeSize);
 
-                HeapSegmentPrefix* nextRegion = region->Next;
+                HeapSegment* nextRegion = region->Next;
                 int action = (region->Flags & HeapSegmentFlagsReadOnly) != 0
                     ? -1
                     : FinishSweptRegion(view, region, plugEnd, isStartRegion: region == startRegion, lastGapFreeSize);
@@ -236,7 +236,7 @@ namespace System.Runtime
         // process_background_segment_end. Returns what became of the region.
         private static unsafe int FinishSweptRegion(
             BackgroundSweepView* view,
-            HeapSegmentPrefix* region,
+            HeapSegment* region,
             byte* lastPlugEnd,
             bool isStartRegion,
             nuint lastGapFreeSize)
@@ -335,7 +335,7 @@ namespace System.Runtime
         private static unsafe byte* NextSweptObject(BackgroundSweepView* view, byte* objectAddress) =>
             objectAddress + (nint)AlignObjectSize(GetObjectSize(objectAddress), (nuint)view->AlignmentConstant);
 
-        private static unsafe byte** RegionBackgroundAllocated(BackgroundSweepView* view, HeapSegmentPrefix* region) =>
+        private static unsafe byte** RegionBackgroundAllocated(BackgroundSweepView* view, HeapSegment* region) =>
             (byte**)((byte*)region + (nint)view->OffsetRegionBackgroundAllocated);
 
         // fix_brick_to_highest. Points the brick of the object at it, and the ones up to the next object back at that.

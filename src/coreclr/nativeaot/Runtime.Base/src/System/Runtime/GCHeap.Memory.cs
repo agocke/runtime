@@ -8,7 +8,7 @@ namespace System.Runtime
     internal static partial class RuntimeExports
     {
         private static unsafe bool TryVirtualCommitForSegment(
-            CommitAccountingView* accounting, HeapSegmentPrefix* segment, byte* highAddress,
+            CommitAccountingView* accounting, HeapSegment* segment, byte* highAddress,
             nuint size, int* hardLimitExceeded)
         {
             int bucket = HeapSegmentOh(segment);

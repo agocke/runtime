@@ -29,7 +29,7 @@ namespace System.Runtime
         // pinned plugs in the region that is allocated in and continues in another one.
         private static unsafe void ProcessLastUnpinnedRegion(PlanPlugsView* view, int planGeneration, int nextPlanGeneration)
         {
-            HeapSegmentPrefix* region = *AllocationRegion(view);
+            HeapSegment* region = *AllocationRegion(view);
             byte* pointer = *ConsingField(view, view->OffsetGenerationAllocationPointer);
             Debug.Assert(pointer >= region->Mem && pointer <= region->Reserved);
 
@@ -40,7 +40,7 @@ namespace System.Runtime
             }
 
             SkipPinsInAllocationRegion(view, planGeneration);
-            HeapSegmentPrefix* nextRegion = NextRegionToPlan(view, region);
+            HeapSegment* nextRegion = NextRegionToPlan(view, region);
             if (nextRegion is null)
             {
                 Debug.Assert(view->Promotion != 0 && nextPlanGeneration == 0);
@@ -61,7 +61,7 @@ namespace System.Runtime
 
         private static unsafe void SkipPinsInAllocationRegion(PlanPlugsView* view, int planGeneration)
         {
-            HeapSegmentPrefix* region = *AllocationRegion(view);
+            HeapSegment* region = *AllocationRegion(view);
             byte** pointer = ConsingField(view, view->OffsetGenerationAllocationPointer);
             nuint skippedLength = 0;
             while (*view->MarkStackBottom != *view->MarkStackTop)
@@ -94,11 +94,11 @@ namespace System.Runtime
             if (planGeneration == -1)
             {
                 planGeneration = 0;
-                HeapSegmentPrefix* region = *AllocationRegion(view);
+                HeapSegment* region = *AllocationRegion(view);
                 if (*pointer > region->Mem)
                 {
                     SkipPinsInAllocationRegion(view, planGeneration);
-                    HeapSegmentPrefix* nextRegion = NextRegionToPlan(view, region);
+                    HeapSegment* nextRegion = NextRegionToPlan(view, region);
                     if (nextRegion is not null)
                     {
                         InitializeAllocationContext(view, nextRegion);
@@ -114,7 +114,7 @@ namespace System.Runtime
             }
 
             // The region to allocate in may have been swept after it was chosen. Nothing is allocated in it then.
-            HeapSegmentPrefix* allocationRegion = *AllocationRegion(view);
+            HeapSegment* allocationRegion = *AllocationRegion(view);
             if (allocationRegion is not null && IsSweptInPlan(view, allocationRegion))
             {
                 Debug.Assert(*pointer == allocationRegion->Mem);
@@ -141,7 +141,7 @@ namespace System.Runtime
             while (*view->MarkStackBottom != *view->MarkStackTop)
             {
                 byte* plug = OldestPinnedPlug(view);
-                HeapSegmentPrefix* region = *AllocationRegion(view);
+                HeapSegment* region = *AllocationRegion(view);
                 while (plug < *pointer || plug >= region->Allocated)
                 {
                     Debug.Assert(plug < region->Mem || plug > region->Reserved);
@@ -163,7 +163,7 @@ namespace System.Runtime
                 *ConsingField(view, view->OffsetGenerationAllocationLimit) = *pointer;
             }
 
-            HeapSegmentPrefix* currentRegion = *AllocationRegion(view);
+            HeapSegment* currentRegion = *AllocationRegion(view);
             if (*view->SpecialSweep != 0)
             {
                 Debug.Assert(currentRegion is null || HeapSegmentNextReadWrite(currentRegion) is null);
@@ -177,7 +177,7 @@ namespace System.Runtime
 
                 // None of the regions after this one have pinned plugs, so they will be empty.
                 int regionGeneration = RegionGeneration(view, currentRegion);
-                HeapSegmentPrefix* region = currentRegion->Next;
+                HeapSegment* region = currentRegion->Next;
                 while (true)
                 {
                     region = SkipSweptInPlanRegions(view, region);
@@ -235,7 +235,7 @@ namespace System.Runtime
         {
             nuint pinnedSize = 0;
             nuint totalSize = 0;
-            for (HeapSegmentPrefix* region = *AllocationRegion(view); region is not null; region = region->Next)
+            for (HeapSegment* region = *AllocationRegion(view); region is not null; region = region->Next)
             {
                 int generation = RegionGeneration(view, region);
                 if (generation == 0)
@@ -263,7 +263,7 @@ namespace System.Runtime
         }
 
         private static unsafe void DecideOnDemotion(
-            PlanPlugsView* view, HeapSegmentPrefix* region, int* emptyRegions, bool promoteGen1Pins, bool hasLargePin)
+            PlanPlugsView* view, HeapSegment* region, int* emptyRegions, bool promoteGen1Pins, bool hasLargePin)
         {
             int generation = RegionGeneration(view, region);
             int pinnedSurvived = RegionPinnedSurvived(view, region);
@@ -328,13 +328,13 @@ namespace System.Runtime
             }
         }
 
-        private static unsafe HeapSegmentPrefix* NextRegionToPlan(PlanPlugsView* view, HeapSegmentPrefix* region) =>
+        private static unsafe HeapSegment* NextRegionToPlan(PlanPlugsView* view, HeapSegment* region) =>
             FirstRegionToPlan(view, region->Next, RegionGeneration(view, region));
 
         // Finds the first region from this one on that isn't swept. Continues with the next younger generation at
         // the end of a generation.
-        private static unsafe HeapSegmentPrefix* FirstRegionToPlan(
-            PlanPlugsView* view, HeapSegmentPrefix* region, int generation)
+        private static unsafe HeapSegment* FirstRegionToPlan(
+            PlanPlugsView* view, HeapSegment* region, int generation)
         {
             region = SkipSweptInPlanRegions(view, region);
             while (region is null && generation > 0)
@@ -345,7 +345,7 @@ namespace System.Runtime
             return region;
         }
 
-        private static unsafe HeapSegmentPrefix* SkipSweptInPlanRegions(PlanPlugsView* view, HeapSegmentPrefix* region)
+        private static unsafe HeapSegment* SkipSweptInPlanRegions(PlanPlugsView* view, HeapSegment* region)
         {
             while (region is not null && IsSweptInPlan(view, region))
             {
@@ -355,16 +355,16 @@ namespace System.Runtime
             return region;
         }
 
-        private static unsafe bool IsSweptInPlan(PlanPlugsView* view, HeapSegmentPrefix* region) =>
+        private static unsafe bool IsSweptInPlan(PlanPlugsView* view, HeapSegment* region) =>
             *((byte*)region + (nint)view->OffsetRegionSweptInPlan) != 0;
 
-        private static unsafe int RegionPinnedSurvived(PlanPlugsView* view, HeapSegmentPrefix* region) =>
+        private static unsafe int RegionPinnedSurvived(PlanPlugsView* view, HeapSegment* region) =>
             *(int*)((byte*)region + (nint)view->OffsetRegionPinnedSurvived);
 
-        private static unsafe byte** RegionPlanAllocated(PlanPlugsView* view, HeapSegmentPrefix* region) =>
+        private static unsafe byte** RegionPlanAllocated(PlanPlugsView* view, HeapSegment* region) =>
             (byte**)((byte*)region + (nint)view->OffsetRegionPlanAllocated);
 
-        private static unsafe HeapSegmentPrefix** AllocationRegion(PlanPlugsView* view) =>
-            (HeapSegmentPrefix**)ConsingField(view, view->OffsetGenerationAllocationSegment);
+        private static unsafe HeapSegment** AllocationRegion(PlanPlugsView* view) =>
+            (HeapSegment**)ConsingField(view, view->OffsetGenerationAllocationSegment);
     }
 }

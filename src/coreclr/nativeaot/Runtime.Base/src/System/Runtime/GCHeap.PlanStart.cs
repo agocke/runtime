@@ -45,7 +45,7 @@ namespace System.Runtime
             if (view->CondemnedGeneration < view->MaxGeneration)
             {
                 SaveOlderGeneration(view);
-                HeapSegmentPrefix* region = FirstPlanRegion(view, view->CondemnedGeneration + 1);
+                HeapSegment* region = FirstPlanRegion(view, view->CondemnedGeneration + 1);
                 Debug.Assert(region is not null);
                 for (; region is not null; region = HeapSegmentNextReadWrite(region))
                 {
@@ -56,7 +56,7 @@ namespace System.Runtime
 
             for (int generation = 0; generation <= view->CondemnedGeneration; generation++)
             {
-                HeapSegmentPrefix* region = FirstPlanRegion(view, generation);
+                HeapSegment* region = FirstPlanRegion(view, generation);
                 Debug.Assert(region is not null);
                 for (; region is not null; region = HeapSegmentNextReadWrite(region))
                 {
@@ -75,7 +75,7 @@ namespace System.Runtime
             byte* highest = view->Start->HighestMarked;
             for (int generation = 0; generation <= view->CondemnedGeneration; generation++)
             {
-                HeapSegmentPrefix* region = FirstPlanRegion(view, generation);
+                HeapSegment* region = FirstPlanRegion(view, generation);
                 Debug.Assert(region is not null);
                 for (; region is not null; region = HeapSegmentNextReadWrite(region))
                 {
@@ -113,7 +113,7 @@ namespace System.Runtime
             }
         }
 
-        private static unsafe void TrimRegion(PlanPlugsView* view, HeapSegmentPrefix* region, byte* allocated)
+        private static unsafe void TrimRegion(PlanPlugsView* view, HeapSegment* region, byte* allocated)
         {
             if (view->MarkArray is not null)
             {
@@ -145,7 +145,7 @@ namespace System.Runtime
             *PlanGenerationField(view, generation, view->OffsetGenerationPinnedSweepSize) = 0;
             *PlanGenerationField(view, generation, view->OffsetGenerationPinnedCompactSize) = 0;
 
-            HeapSegmentPrefix* region = FirstPlanRegion(view, generation);
+            HeapSegment* region = FirstPlanRegion(view, generation);
             *PlanGenerationField(view, generation, view->OffsetGenerationAllocationSegment) = (nuint)region;
             *PlanGenerationField(view, generation, view->OffsetGenerationAllocationPointer) = (nuint)region->Mem;
             *PlanGenerationField(view, generation, view->OffsetGenerationAllocationLimit) = (nuint)region->Mem;

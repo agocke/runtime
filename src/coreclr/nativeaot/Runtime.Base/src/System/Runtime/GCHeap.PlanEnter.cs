@@ -24,7 +24,7 @@ namespace System.Runtime
             internal byte** MarkListCopy;
             internal byte** Heaps;
             internal byte* RegionToGeneration;
-            internal HeapSegmentPrefix** ReservedFreeRegions;
+            internal HeapSegment** ReservedFreeRegions;
             internal int* RegionsSweptIntoOldestGeneration;
             internal nuint MarkListLength;
             internal nuint FirstRegionIndex;
@@ -197,7 +197,7 @@ namespace System.Runtime
         }
 
         // Also sets the planned generation of the region if it should be swept.
-        private static unsafe bool ShouldSweepInPlan(PlanPlugsView* view, HeapSegmentPrefix* region)
+        private static unsafe bool ShouldSweepInPlan(PlanPlugsView* view, HeapSegment* region)
         {
             PlanEnterView* enter = view->Enter;
             if (enter->CanSweepInPlan == 0)
@@ -243,7 +243,7 @@ namespace System.Runtime
                 // All regions of the generation go to the oldest one, but each generation needs at
                 // least one. The new region is kept aside, as the free regions may be used for other purposes.
                 Debug.Assert(generation == 0);
-                HeapSegmentPrefix* reservedRegion = InternalCalls.RhpGCHeapGetFreeRegion(view->Heap, generation);
+                HeapSegment* reservedRegion = InternalCalls.RhpGCHeapGetFreeRegion(view->Heap, generation);
                 if (reservedRegion is not null)
                 {
                     enter->ReservedFreeRegions[generation] = reservedRegion;
@@ -264,7 +264,7 @@ namespace System.Runtime
         private static unsafe void SweepRegionInPlan(PlanPlugsView* view, PlanPlugsState* state)
         {
             PlanEnterView* enter = view->Enter;
-            HeapSegmentPrefix* region = state->Region;
+            HeapSegment* region = state->Region;
             *((byte*)region + (nint)view->OffsetRegionSweptInPlan) = 1;
             enter->RegionToGeneration[(nuint)region->Mem >> enter->SegmentShift] |= (byte)enter->SweptInPlanFlag;
 
@@ -346,7 +346,7 @@ namespace System.Runtime
         }
 
         private static unsafe void AddFreeObjectToRegion(
-            PlanEnterView* enter, HeapSegmentPrefix* region, byte* freeObject, nuint size)
+            PlanEnterView* enter, HeapSegment* region, byte* freeObject, nuint size)
         {
             if (size < enter->FreeObjects.MinFreeListSize)
             {
@@ -371,7 +371,7 @@ namespace System.Runtime
             *(nuint*)((byte*)region + (nint)enter->OffsetRegionFreeListSize) += size;
         }
 
-        private static unsafe void SaveRegionAllocated(PlanPlugsView* view, HeapSegmentPrefix* region)
+        private static unsafe void SaveRegionAllocated(PlanPlugsView* view, HeapSegment* region)
         {
             byte** savedAllocated = (byte**)((byte*)region + (nint)view->OffsetRegionSavedAllocated);
             if (view->MultipleHeaps != 0 || *savedAllocated is null)
