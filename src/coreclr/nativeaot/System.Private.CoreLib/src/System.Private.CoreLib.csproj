@@ -530,6 +530,9 @@
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.EndOfGC.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.EndOfGC.cs</Link>
     </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.Event.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.Event.cs</Link>
+    </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.FreeRegions.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.FreeRegions.cs</Link>
     </Compile>
@@ -577,6 +580,9 @@
     </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.Interface.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.Interface.cs</Link>
+    </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.Join.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.Join.cs</Link>
     </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.Memory.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.Memory.cs</Link>

@@ -11,6 +11,75 @@
 #include "gcenv.os.h"
 #include "globals.h"
 
+#include "managedcallscope.h"
+
+#ifdef EVENTS_IN_CSHARP
+// PthreadObject in GCHeap.Event.cs has 64 bytes.
+static_assert(sizeof(pthread_cond_t) <= 64 && alignof(pthread_cond_t) <= 16);
+static_assert(sizeof(pthread_mutex_t) <= 64 && alignof(pthread_mutex_t) <= 16);
+static_assert(sizeof(pthread_condattr_t) <= 64 && alignof(pthread_condattr_t) <= sizeof(void*));
+static_assert(sizeof(timespec) == 2 * sizeof(void*) && offsetof(timespec, tv_nsec) == sizeof(void*));
+static_assert(CLOCK_MONOTONIC == 1);
+static_assert(ETIMEDOUT == 110);
+static_assert(WAIT_OBJECT_0 == 0 && WAIT_TIMEOUT == 258 && WAIT_FAILED == 0xFFFFFFFF && INFINITE == 0xFFFFFFFF);
+
+extern "C" void* F_CALL_CONV RhpGCEventCreate(int32_t manual_reset, int32_t initial_state);
+extern "C" void F_CALL_CONV RhpGCEventClose(void* event);
+extern "C" uint32_t F_CALL_CONV RhpGCEventWait(void* event, uint32_t timeout);
+extern "C" void F_CALL_CONV RhpGCEventSet(void* event);
+extern "C" void F_CALL_CONV RhpGCEventReset(void* event);
+
+GCEvent::GCEvent()
+  : m_impl(nullptr)
+{
+}
+
+void GCEvent::CloseEvent()
+{
+    assert(m_impl != nullptr);
+    managed_call_scope call_scope;
+    RhpGCEventClose(m_impl);
+}
+
+void GCEvent::Set()
+{
+    assert(m_impl != nullptr);
+    managed_call_scope call_scope;
+    RhpGCEventSet(m_impl);
+}
+
+void GCEvent::Reset()
+{
+    assert(m_impl != nullptr);
+    managed_call_scope call_scope;
+    RhpGCEventReset(m_impl);
+}
+
+uint32_t GCEvent::Wait(uint32_t timeout, bool alertable)
+{
+    UNREFERENCED_PARAMETER(alertable);
+    assert(m_impl != nullptr);
+    managed_call_scope call_scope;
+    return RhpGCEventWait(m_impl, timeout);
+}
+
+bool GCEvent::CreateAutoEventNoThrow(bool initialState)
+{
+    assert(m_impl == nullptr);
+    managed_call_scope call_scope;
+    m_impl = static_cast<GCEvent::Impl*>(RhpGCEventCreate(0, initialState));
+    return m_impl != nullptr;
+}
+
+bool GCEvent::CreateManualEventNoThrow(bool initialState)
+{
+    assert(m_impl == nullptr);
+    managed_call_scope call_scope;
+    m_impl = static_cast<GCEvent::Impl*>(RhpGCEventCreate(1, initialState));
+    return m_impl != nullptr;
+}
+#else // EVENTS_IN_CSHARP
+
 namespace
 {
 
@@ -292,3 +361,4 @@ bool GCEvent::CreateManualEventNoThrow(bool initialState)
     m_impl = event;
     return true;
 }
+#endif // EVENTS_IN_CSHARP

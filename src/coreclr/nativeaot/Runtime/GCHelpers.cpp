@@ -27,6 +27,7 @@
 #include "thread.inl"
 
 #include "gcdesc.h"
+#include "managedcallscope.h"
 
 #ifdef FEATURE_EVENT_TRACE
    #include "clretwallmain.h"
@@ -669,6 +670,37 @@ extern "C" uint32_t QCALLTYPE RhpGCHeapWaitForEvent(void* gc_event, uint32_t tim
 {
     return static_cast<GCEvent*>(gc_event)->Wait(timeout, FALSE);
 }
+
+#ifndef EVENTS_IN_CSHARP
+// These implement the events of the C# GC on the platforms that don't have a C# implementation. GCEvent just has the
+// pointer to its data.
+static_assert(sizeof(GCEvent) == sizeof(void*));
+
+extern "C" void* F_CALL_CONV RhpGCEventCreate(int32_t manual_reset, int32_t initial_state)
+{
+    void* data = nullptr;
+    GCEvent* event = reinterpret_cast<GCEvent*>(&data);
+    bool created = manual_reset ?
+        event->CreateManualEventNoThrow(initial_state != 0) :
+        event->CreateAutoEventNoThrow(initial_state != 0);
+    return created ? data : nullptr;
+}
+
+extern "C" uint32_t F_CALL_CONV RhpGCEventWait(void* data, uint32_t timeout)
+{
+    return reinterpret_cast<GCEvent*>(&data)->Wait(timeout, false);
+}
+
+extern "C" void F_CALL_CONV RhpGCEventSet(void* data)
+{
+    reinterpret_cast<GCEvent*>(&data)->Set();
+}
+
+extern "C" void F_CALL_CONV RhpGCEventReset(void* data)
+{
+    reinterpret_cast<GCEvent*>(&data)->Reset();
+}
+#endif // !EVENTS_IN_CSHARP
 
 extern "C" void QCALLTYPE RhpGCHeapYieldThreadForGc()
 {

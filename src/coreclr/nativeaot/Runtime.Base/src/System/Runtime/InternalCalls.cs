@@ -106,6 +106,11 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern void RhpGCHeapSleepForGcNoTransition(uint milliseconds);
 
+        // Fires the GCJoin event if it is enabled.
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapFireJoin")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern void RhpGCHeapFireJoin(int heap, int time, int type, int joinId);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapYieldThread")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern void RhpGCHeapYieldThread();

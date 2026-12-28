@@ -254,6 +254,10 @@ struct DECLSPEC_ALIGN(HS_CACHE_LINE_SIZE) join_structure
     DECLSPEC_ALIGN(HS_CACHE_LINE_SIZE)
     VOLATILE(int) join_lock;
     VOLATILE(int) r_join_lock;
+#ifdef FEATURE_NATIVEAOT
+    int32_t id;
+    int32_t flavor;
+#endif // FEATURE_NATIVEAOT
 
 };
 #pragma warning(pop)
@@ -279,6 +283,91 @@ enum join_heap_index
     join_heap_r_restart = 200
 };
 
+#if defined(RELOCATE_COMPACT_IN_CSHARP) && !defined(JOIN_STATS)
+#define JOINS_IN_CSHARP
+#endif // RELOCATE_COMPACT_IN_CSHARP && !JOIN_STATS
+
+#ifdef JOINS_IN_CSHARP
+// These have to match GCHeap.Join.cs.
+static_assert(sizeof(GCEvent) == sizeof(void*));
+static_assert(sizeof(join_structure) == HS_CACHE_LINE_SIZE * 3);
+static_assert(HS_CACHE_LINE_SIZE == 128);
+static_assert(offsetof(join_structure, joined_event) == HS_CACHE_LINE_SIZE);
+static_assert(offsetof(join_structure, lock_color) == HS_CACHE_LINE_SIZE + 3 * sizeof(void*));
+static_assert(offsetof(join_structure, joined_p) == HS_CACHE_LINE_SIZE + 3 * sizeof(void*) + 2 * sizeof(int32_t));
+static_assert(offsetof(join_structure, join_lock) == HS_CACHE_LINE_SIZE * 2);
+static_assert(offsetof(join_structure, flavor) == HS_CACHE_LINE_SIZE * 2 + 3 * sizeof(int32_t));
+static_assert((time_start == 0) && (time_end == 1));
+static_assert((type_last_join == 0) && (type_join == 1) && (type_restart == 2) && (type_first_r_join == 3));
+static_assert((join_heap_restart == 100) && (join_heap_r_restart == 200));
+
+extern "C" uint32_t F_CALL_CONV RhpGCHeapJoinInitialize(join_structure* join, int32_t n_threads, int32_t flavor);
+extern "C" void F_CALL_CONV RhpGCHeapJoin(join_structure* join, int32_t heap_number, int32_t join_id, uint32_t spin_count_unit);
+extern "C" void F_CALL_CONV RhpGCHeapJoinRestart(join_structure* join);
+extern "C" uint32_t F_CALL_CONV RhpGCHeapReverseJoin(join_structure* join, int32_t heap_number, int32_t join_id, uint32_t spin_count_unit);
+extern "C" void F_CALL_CONV RhpGCHeapReverseJoinRestart(join_structure* join);
+extern "C" void F_CALL_CONV RhpGCHeapReverseJoinReset(join_structure* join);
+
+class t_join
+{
+    join_structure join_struct;
+
+public:
+    BOOL init (int n_th, gc_join_flavor f)
+    {
+        managed_call_scope call_scope;
+        return RhpGCHeapJoinInitialize (&join_struct, n_th, f) != 0;
+    }
+
+    void update_n_threads(int n_th)
+    {
+        join_struct.n_threads = n_th;
+        join_struct.join_lock = n_th;
+        join_struct.r_join_lock = n_th;
+    }
+
+    int get_num_threads()
+    {
+        return join_struct.n_threads;
+    }
+
+    // This is for instrumentation only.
+    int get_join_lock()
+    {
+        return VolatileLoadWithoutBarrier (&join_struct.join_lock);
+    }
+
+    void join (gc_heap* gch, int join_id)
+    {
+        RhpGCHeapJoin (&join_struct, gch->heap_number, join_id, yp_spin_count_unit);
+    }
+
+    BOOL r_join (gc_heap* gch, int join_id)
+    {
+        return RhpGCHeapReverseJoin (&join_struct, gch->heap_number, join_id, yp_spin_count_unit) != 0;
+    }
+
+    void restart()
+    {
+        RhpGCHeapJoinRestart (&join_struct);
+    }
+
+    BOOL joined()
+    {
+        return join_struct.joined_p;
+    }
+
+    void r_restart()
+    {
+        RhpGCHeapReverseJoinRestart (&join_struct);
+    }
+
+    void r_init()
+    {
+        RhpGCHeapReverseJoinReset (&join_struct);
+    }
+};
+#else // JOINS_IN_CSHARP
 class t_join
 {
     join_structure join_struct;
@@ -620,6 +709,7 @@ respin:
         }
     }
 };
+#endif // JOINS_IN_CSHARP
 
 extern t_join gc_t_join;
 #ifdef BACKGROUND_GC

@@ -4,6 +4,11 @@
 #pragma once
 
 #ifdef FEATURE_NATIVEAOT
+// Has to match the condition in GCHeap.Event.cs.
+#if defined(TARGET_LINUX) && defined(HOST_64BIT)
+#define EVENTS_IN_CSHARP
+#endif // TARGET_LINUX && HOST_64BIT
+
 extern "C" uint32_t F_CALL_CONV RhpGCHeapTryEnterManagedCall();
 extern "C" void F_CALL_CONV RhpGCHeapLeaveAllocationCritical();
 
