@@ -575,6 +575,9 @@
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.CompactDriver.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.CompactDriver.cs</Link>
     </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.GCDriver.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.GCDriver.cs</Link>
+    </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.GCThread.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.GCThread.cs</Link>
     </Compile>

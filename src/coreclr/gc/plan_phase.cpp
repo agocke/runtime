@@ -10691,6 +10691,11 @@ extern "C" size_t F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanStep)(void* heap, i
     return RH_GC_PLAN_HEAP(heap)run_plan_step ((plan_step)step, condemned_gen_number, pointer, value);
 }
 
+extern "C" size_t F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapGCStep)(void* heap, int32_t step, int32_t number, void* pointer, size_t value)
+{
+    return RH_GC_PLAN_HEAP(heap)run_gc_step ((gc_step)step, number, pointer, value);
+}
+
 extern "C" void* F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanGetNewRegion)(void* heap, int32_t gen_number)
 {
     return RH_GC_PLAN_HEAP(heap)plan_get_new_region (gen_number);

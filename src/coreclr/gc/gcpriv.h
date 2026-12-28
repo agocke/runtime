@@ -1990,6 +1990,64 @@ enum plan_step
     plan_step_verify_region_generations = 30,
     plan_step_log_generations = 31
 };
+
+// The parts of a GC outside of its phases that C# calls. Corresponds to GCStep in GCHeap.GCDriver.cs.
+enum gc_step
+{
+    gc_step_fix_allocation_contexts = 0,
+    gc_step_count_gc_for_no_gc_region = 1,
+    gc_step_reset_start_event = 2,
+    gc_step_init_records = 3,
+    gc_step_get_trigger_reason = 4,
+    gc_step_get_generation_to_condemn = 5,
+    gc_step_delete_old_segment_tables = 6,
+    gc_step_free_delayed_regions = 7,
+    gc_step_get_joined_generation_to_condemn = 8,
+    gc_step_record_gc_in_no_gc_region = 9,
+    gc_step_report_start = 10,
+    gc_step_save_global_record_for_bgc = 11,
+    gc_step_start_work = 12,
+    gc_step_prepare_gc = 13,
+    gc_step_verify_before_gc = 14,
+    gc_step_prepare_bgc_thread = 15,
+    gc_step_record_bgc_thread_creation = 16,
+    gc_step_set_bgc_threads_event = 17,
+    gc_step_wait_for_bgc_threads_event = 18,
+    gc_step_commit_mark_array = 19,
+    gc_step_wake_idle_bgc_threads = 20,
+    gc_step_enable_write_watch = 21,
+    gc_step_get_generation_for_ephemeral_gc = 22,
+    gc_step_init_settings = 23,
+    gc_step_start_bgc = 24,
+    gc_step_save_heap_record_for_bgc = 25,
+    gc_step_set_reason_before_bgc = 26,
+    gc_step_finish_gc = 27,
+    gc_step_init_provisional_full_gc = 28,
+    gc_step_publish_condemned_generation = 29,
+    gc_step_mark = 30,
+    gc_step_plan = 31,
+    gc_step_set_structures_valid = 32,
+    gc_step_init_accounting_view = 33,
+    gc_step_compute_new_dynamic_data = 34,
+    gc_step_record_free_list_efficiency = 35,
+    gc_step_check_for_full_gc = 36,
+    gc_step_signal_full_gc_end = 37,
+    gc_step_check_bgc_mark_stack_length = 38,
+    gc_step_verify_after_gc = 39,
+    gc_step_equalize_desired_allocation = 40,
+    gc_step_delete_freeable_uoh_regions = 41,
+    gc_step_verify_regions = 42,
+    gc_step_update_write_barrier = 43,
+    gc_step_tune_heap_count = 44,
+    gc_step_decommit_ephemeral_regions = 45,
+    gc_step_fire_events = 46,
+    gc_step_distribute_free_regions = 47,
+    gc_step_add_to_history = 48,
+    gc_step_mark_heap_as_selected = 49,
+    gc_step_record_final_desired_allocation = 50,
+    gc_step_log_generations = 51,
+    gc_step_verify_region_lists = 52
+};
 #endif // FEATURE_NATIVEAOT
 
 //class definition of the internal class
@@ -3389,6 +3447,7 @@ private:
 public:
     PER_HEAP_METHOD size_t run_mark_step (mark_step step, int condemned_gen_number, ScanContext* sc, gc_heap* hp);
     PER_HEAP_METHOD size_t run_plan_step (plan_step step, int condemned_gen_number, void* pointer, size_t value);
+    PER_HEAP_METHOD size_t run_gc_step (gc_step step, int number, void* pointer, size_t value);
 private:
 #endif // FEATURE_NATIVEAOT
 

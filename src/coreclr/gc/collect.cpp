@@ -280,9 +280,334 @@ void gc_heap::update_end_ngc_time()
 #endif //HEAP_BALANCE_INSTRUMENTATION
 }
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+struct gc_driver_view
+{
+    gc_thread_view thread;
+    int initial_generation;
+    int is_minimal_no_gc_region;
+};
+
+static_assert(sizeof(gc_driver_view) == sizeof(gc_thread_view) + sizeof(int) * 2);
+
+extern "C" uint32_t F_CALL_CONV RhpGCHeapRunGarbageCollect(gc_driver_view* view);
+extern "C" void F_CALL_CONV RhpGCHeapRunBlockingGC(gc_thread_view* thread);
+
+// The parts of a GC that are still native, apart from its phases. GCHeap.GCDriver.cs has the rest.
+size_t gc_heap::run_gc_step (gc_step step, int number, void* pointer, size_t value)
+{
+#ifdef MULTIPLE_HEAPS
+    gc_heap* hp = static_cast<gc_heap*>(pointer);
+#else // MULTIPLE_HEAPS
+    gc_heap* hp = 0;
+#endif // MULTIPLE_HEAPS
+
+    switch (step)
+    {
+    case gc_step_fix_allocation_contexts:
+        fix_allocation_contexts (TRUE);
+        break;
+
+    case gc_step_count_gc_for_no_gc_region:
+        update_collection_counts_for_no_gc();
+        break;
+
+    case gc_step_reset_start_event:
+#ifdef MULTIPLE_HEAPS
+        gc_start_event.Reset();
+#endif // MULTIPLE_HEAPS
+        break;
+
+    case gc_step_init_records:
+        init_records();
+        break;
+
+    case gc_step_get_trigger_reason:
+        return (size_t)gc_trigger_reason;
+
+    case gc_step_get_generation_to_condemn:
+        return (size_t)generation_to_condemn (number, &blocking_collection, &elevation_requested, FALSE);
+
+    case gc_step_delete_old_segment_tables:
+        seg_table->delete_old_slots();
+        break;
+
+    case gc_step_free_delayed_regions:
+        hp->delay_free_segments();
+        break;
+
+    case gc_step_get_joined_generation_to_condemn:
+        return (size_t)joined_generation_to_condemn ((BOOL)value, number, settings.condemned_generation, static_cast<BOOL*>(pointer));
+
+    case gc_step_record_gc_in_no_gc_region:
+        record_gcs_during_no_gc();
+        break;
+
+    case gc_step_report_start:
+        STRESS_LOG1(LF_GCROOTS|LF_GC|LF_GCALLOC, LL_INFO10,
+                "condemned generation num: %d\n", settings.condemned_generation);
+        GCToEEInterface::DiagGCStart(settings.condemned_generation, is_induced (settings.reason));
+        break;
+
+    case gc_step_save_global_record_for_bgc:
+        memcpy (&bgc_data_global, &gc_data_global, sizeof(gc_data_global));
+        break;
+
+    case gc_step_start_work:
+        GCToEEInterface::GcStartWork (settings.condemned_generation, max_generation);
+        break;
+
+    case gc_step_prepare_gc:
+        do_pre_gc();
+        break;
+
+    case gc_step_verify_before_gc:
+#ifdef VERIFY_HEAP
+        if ((GCConfig::GetHeapVerifyLevel() & GCConfig::HEAPVERIFY_GC) &&
+           !(GCConfig::GetHeapVerifyLevel() & GCConfig::HEAPVERIFY_POST_GC_ONLY))
+        {
+            verify_heap (TRUE);
+        }
+        if (GCConfig::GetHeapVerifyLevel() & GCConfig::HEAPVERIFY_BARRIERCHECK)
+            checkGCWriteBarrier();
+#endif // VERIFY_HEAP
+        break;
+
+    case gc_step_prepare_bgc_thread:
+        return prepare_bgc_thread (hp) ? 1 : 0;
+
+    case gc_step_record_bgc_thread_creation:
+#ifdef DYNAMIC_HEAP_COUNT
+    {
+        size_t* counts = static_cast<size_t*>(pointer);
+        add_to_bgc_th_creation_history (value, counts[0], counts[1], counts[2]);
+    }
+#endif // DYNAMIC_HEAP_COUNT
+        break;
+
+    case gc_step_set_bgc_threads_event:
+#ifdef MULTIPLE_HEAPS
+        bgc_threads_sync_event.Set();
+#endif // MULTIPLE_HEAPS
+        break;
+
+    case gc_step_wait_for_bgc_threads_event:
+#ifdef MULTIPLE_HEAPS
+        bgc_threads_sync_event.Wait(INFINITE, FALSE);
+#endif // MULTIPLE_HEAPS
+        break;
+
+    case gc_step_commit_mark_array:
+        return hp->commit_mark_array_bgc_init() ? 1 : 0;
+
+    case gc_step_wake_idle_bgc_threads:
+#ifdef DYNAMIC_HEAP_COUNT
+    {
+        int max_idle_event_count = min (n_heaps, last_total_bgc_threads);
+        int idle_events_to_set = max_idle_event_count - last_bgc_n_heaps;
+        if (idle_events_to_set > 0)
+        {
+            Interlocked::ExchangeAdd (&dynamic_heap_count_data.idle_bgc_thread_count, -idle_events_to_set);
+            for (int heap_idx = last_bgc_n_heaps; heap_idx < max_idle_event_count; heap_idx++)
+            {
+                g_heaps[heap_idx]->bgc_idle_thread_event.Set();
+            }
+        }
+    }
+#endif // DYNAMIC_HEAP_COUNT
+        break;
+
+    case gc_step_enable_write_watch:
+#ifdef FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
+        SoftwareWriteWatch::EnableForGCHeap();
+#endif // FEATURE_USE_SOFTWARE_WRITE_WATCH_FOR_GC_HEAP
+        break;
+
+    case gc_step_get_generation_for_ephemeral_gc:
+        return (size_t)check_for_ephemeral_alloc();
+
+    case gc_step_init_settings:
+        settings.init_mechanisms();
+        break;
+
+    case gc_step_start_bgc:
+#ifdef MULTIPLE_HEAPS
+        do_background_gc();
+#else // MULTIPLE_HEAPS
+        // This thread can be suspended once the background GC resumes the runtime, so there can't be a managed frame here.
+        GCToOSInterface::DebugBreak();
+#endif // MULTIPLE_HEAPS
+        break;
+
+    case gc_step_save_heap_record_for_bgc:
+        memcpy (&bgc_data_per_heap, &gc_data_per_heap, sizeof(gc_data_per_heap));
+        break;
+
+    case gc_step_set_reason_before_bgc:
+        gen_to_condemn_reasons.init();
+        gen_to_condemn_reasons.set_condition (gen_before_bgc);
+        gc_data_per_heap.gen_to_condemn_reasons.init (&gen_to_condemn_reasons);
+        break;
+
+    case gc_step_finish_gc:
+        do_post_gc();
+        break;
+
+    case gc_step_init_provisional_full_gc:
+    {
+        gen_to_condemn_tuning* local_condemn_reasons = &(get_gc_data_per_heap()->gen_to_condemn_reasons);
+        local_condemn_reasons->init();
+        local_condemn_reasons->set_gen (gen_initial, number);
+        local_condemn_reasons->set_gen (gen_final_per_heap, number);
+        break;
+    }
+
+    case gc_step_publish_condemned_generation:
+        assert (g_gc_card_table == card_table);
+#ifdef FEATURE_MANUALLY_MANAGED_CARD_BUNDLES
+        assert (g_gc_card_bundle_table == card_bundle_table);
+#endif // FEATURE_MANUALLY_MANAGED_CARD_BUNDLES
+        GCHeap::GcCondemnedGeneration = settings.condemned_generation;
+        break;
+
+    case gc_step_mark:
+        mark_phase (number);
+        break;
+
+    case gc_step_plan:
+        plan_phase (number);
+        break;
+
+    case gc_step_set_structures_valid:
+        GCScan::GcRuntimeStructuresValid (value != 0);
+        break;
+
+    case gc_step_init_accounting_view:
+        init_generation_accounting_view (static_cast<generation_accounting_view*>(pointer));
+        break;
+
+    case gc_step_compute_new_dynamic_data:
+        compute_new_dynamic_data (number);
+        break;
+
+    case gc_step_record_free_list_efficiency:
+        get_gc_data_per_heap()->maxgen_size_info.running_free_list_efficiency =
+            (uint32_t)(generation_allocator_efficiency_percent (generation_of (max_generation)));
+        break;
+
+    case gc_step_check_for_full_gc:
+        check_for_full_gc (number, 0);
+        break;
+
+    case gc_step_signal_full_gc_end:
+        full_gc_approach_event.Reset();
+        // By definition WaitForFullGCComplete only succeeds if it's full, *blocking* GC, otherwise need to return N/A
+        fgn_last_gc_was_concurrent = FALSE;
+        full_gc_end_event.Set();
+        full_gc_approach_event_set = false;
+        break;
+
+    case gc_step_check_bgc_mark_stack_length:
+        check_bgc_mark_stack_length();
+        break;
+
+    case gc_step_verify_after_gc:
+#ifdef VERIFY_HEAP
+        if (GCConfig::GetHeapVerifyLevel() & GCConfig::HEAPVERIFY_GC)
+            verify_heap (FALSE);
+#endif // VERIFY_HEAP
+        break;
+
+    case gc_step_equalize_desired_allocation:
+#ifdef MULTIPLE_HEAPS
+        equalize_desired_allocation (number, false);
+#endif // MULTIPLE_HEAPS
+        break;
+
+    case gc_step_delete_freeable_uoh_regions:
+        hp->rearrange_uoh_segments();
+        break;
+
+    case gc_step_verify_regions:
+        verify_committed_bytes_per_heap ();
+        initGCShadow();
+        verify_region_to_generation_map ();
+        break;
+
+    case gc_step_update_write_barrier:
+        compute_gc_and_ephemeral_range (settings.condemned_generation, true);
+        stomp_write_barrier_ephemeral (ephemeral_low, ephemeral_high,
+                                       map_region_to_generation_skewed, (uint8_t)min_segment_size_shr);
+        break;
+
+    case gc_step_tune_heap_count:
+#ifdef DYNAMIC_HEAP_COUNT
+        update_total_soh_stable_size();
+        if ((settings.condemned_generation == max_generation) && trigger_bgc_for_rethreading_p)
+        {
+            trigger_bgc_for_rethreading_p = false;
+        }
+        process_datas_sample();
+#endif // DYNAMIC_HEAP_COUNT
+        break;
+
+    case gc_step_decommit_ephemeral_regions:
+#ifdef MULTIPLE_HEAPS
+        hp->decommit_ephemeral_segment_pages();
+        hp->descr_generations ("END");
+#endif // MULTIPLE_HEAPS
+        break;
+
+    case gc_step_fire_events:
+        fire_pevents();
+        break;
+
+    case gc_step_distribute_free_regions:
+        distribute_free_regions();
+        age_free_regions ("END");
+        break;
+
+    case gc_step_add_to_history:
+        add_to_history_per_heap();
+        break;
+
+    case gc_step_mark_heap_as_selected:
+#ifdef MULTIPLE_HEAPS
+        heap_select::mark_heap (heap_number);
+#endif // MULTIPLE_HEAPS
+        break;
+
+    case gc_step_record_final_desired_allocation:
+        gc_data_global.final_youngest_desired = dd_desired_allocation (dynamic_data_of (0));
+        break;
+
+    case gc_step_log_generations:
+        descr_generations ((number == 0) ? "BEGIN" : "END");
+        break;
+
+    case gc_step_verify_region_lists:
+        verify_soh_segment_list();
+        break;
+    }
+
+    return 0;
+}
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 //internal part of gc used by the serial and concurrent version
 void gc_heap::gc1()
 {
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+    if (!settings.concurrent)
+    {
+        gc_thread_view thread{};
+        init_thread_view (&thread);
+        RhpGCHeapRunBlockingGC (&thread);
+        return;
+    }
+
+    // Only a background GC gets here.
+#endif // RELOCATE_COMPACT_IN_CSHARP
 #ifdef BACKGROUND_GC
     assert (settings.concurrent == (uint32_t)(bgc_thread_id.IsCurrentThread()));
 #endif //BACKGROUND_GC
@@ -1028,6 +1353,37 @@ void gc_heap::garbage_collect_pm_full_gc()
     gc1();
 }
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+void gc_heap::garbage_collect (int n)
+{
+    gc_pause_mode saved_settings_pause_mode = settings.pause_mode;
+
+    gc_driver_view view{};
+    init_thread_view (&view.thread);
+    view.initial_generation = n;
+    view.is_minimal_no_gc_region = ((settings.pause_mode == pause_no_gc) && current_no_gc_region_info.minimal_gc_p);
+    bool start_bgc_p = (RhpGCHeapRunGarbageCollect (&view) != 0);
+
+#ifdef MULTIPLE_HEAPS
+    assert (!start_bgc_p);
+#else // MULTIPLE_HEAPS
+    if (start_bgc_p)
+    {
+        do_background_gc();
+    }
+
+    if (!view.is_minimal_no_gc_region)
+    {
+        allocation_running_time = minipal_lowres_ticks();
+        allocation_running_amount = dd_new_allocation (dynamic_data_of (0));
+        fgn_last_alloc = dd_new_allocation (dynamic_data_of (0));
+    }
+#endif // MULTIPLE_HEAPS
+
+    if (saved_settings_pause_mode == pause_no_gc)
+        allocate_for_no_gc_after_gc();
+}
+#else // RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::garbage_collect (int n)
 {
     gc_pause_mode saved_settings_pause_mode = settings.pause_mode;
@@ -1550,6 +1906,7 @@ done:
     if (saved_settings_pause_mode == pause_no_gc)
         allocate_for_no_gc_after_gc();
 }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 #ifdef USE_REGIONS
 // recompute ephemeral range - it may have become too large because of temporary allocation
