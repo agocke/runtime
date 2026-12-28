@@ -2046,7 +2046,29 @@ enum gc_step
     gc_step_mark_heap_as_selected = 49,
     gc_step_record_final_desired_allocation = 50,
     gc_step_log_generations = 51,
-    gc_step_verify_region_lists = 52
+    gc_step_verify_region_lists = 52,
+
+    // The ones below are only for the threads of Server GC, see GCHeap.GCThreadLoop.cs.
+    gc_step_init_thread_loop_view = 53,
+    gc_step_check_before_waiting = 54,
+    gc_step_wait_for_gc_request = 55,
+    gc_step_wait_for_start_event = 56,
+    gc_step_set_start_event = 57,
+    gc_step_suspend_runtime = 58,
+    gc_step_restart_runtime = 59,
+    gc_step_should_proceed_with_gc = 60,
+    gc_step_release_more_space_locks = 61,
+    gc_step_restart_runtime_after_gc = 62,
+    gc_step_set_gc_done = 63,
+    gc_step_decommit = 64,
+    gc_step_is_safe_to_restart_threads = 65,
+    gc_step_allocate_for_no_gc = 66,
+    gc_step_record_heap_count_history = 67,
+    gc_step_wait_while_idle = 68,
+    gc_step_wake_idle_threads = 69,
+    gc_step_prepare_to_change_heap_count = 70,
+    gc_step_set_join_thread_count = 71,
+    gc_step_change_heap_count = 72
 };
 
 // The parts of a background GC that C# calls. Corresponds to BackgroundStep in GCHeap.BackgroundDriver.cs.

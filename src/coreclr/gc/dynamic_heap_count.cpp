@@ -945,6 +945,7 @@ void gc_heap::calculate_new_heap_count ()
 #endif // HEAP_COUNT_TUNING_IN_CSHARP
 }
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::check_heap_count ()
 {
     dynamic_heap_count_data.new_n_heaps = dynamic_heap_count_data.heap_count_to_change_to;
@@ -1036,6 +1037,7 @@ void gc_heap::check_heap_count ()
     dprintf (6666, ("h0 finished changing, set should change to false!\n"));
     dynamic_heap_count_data.should_change_heap_count = false;
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 bool gc_heap::prepare_to_change_heap_count (int new_n_heaps)
 {

@@ -120,6 +120,9 @@
     <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.GCThread.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.GCThread.cs</Link>
     </Compile>
+    <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.GCThreadLoop.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.GCThreadLoop.cs</Link>
+    </Compile>
     <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.GcEE.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.GcEE.cs</Link>
     </Compile>

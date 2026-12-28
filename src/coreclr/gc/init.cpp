@@ -275,6 +275,7 @@ bool gc_heap::create_gc_thread ()
 #ifdef _MSC_VER
 #pragma warning(disable:4715) //IA64 xcompiler recognizes that without the 'break;' the while(1) will never end and therefore not return a value for that code path
 #endif //_MSC_VER
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::gc_thread_function ()
 {
     assert (gc_done_event.IsValid());
@@ -589,6 +590,7 @@ void gc_heap::gc_thread_function ()
         }
     }
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 #ifdef _MSC_VER
 #pragma warning(default:4715) //IA64 xcompiler recognizes that without the 'break;' the while(1) will never end and therefore not return a value for that code path
 #endif //_MSC_VER

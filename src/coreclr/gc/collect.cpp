@@ -293,6 +293,20 @@ static_assert(sizeof(gc_driver_view) == sizeof(gc_thread_view) + sizeof(int) * 2
 extern "C" uint32_t F_CALL_CONV RhpGCHeapRunGarbageCollect(gc_driver_view* view);
 extern "C" void F_CALL_CONV RhpGCHeapRunBlockingGC(gc_thread_view* thread);
 
+#ifdef MULTIPLE_HEAPS
+struct gc_thread_loop_view
+{
+    gc_driver_view driver;
+    void* heap_count_data; // dynamic_heap_count_data_t
+    int max_heap_count;
+};
+
+static_assert(offsetof(gc_thread_loop_view, heap_count_data) == sizeof(gc_driver_view));
+static_assert(pause_no_gc == 4);
+
+extern "C" void F_CALL_CONV RhpGCHeapRunGCThread(gc_thread_loop_view* view);
+#endif // MULTIPLE_HEAPS
+
 // The parts of a GC that are still native, apart from its phases. GCHeap.GCDriver.cs has the rest.
 size_t gc_heap::run_gc_step (gc_step step, int number, void* pointer, size_t value)
 {
@@ -589,6 +603,128 @@ size_t gc_heap::run_gc_step (gc_step step, int number, void* pointer, size_t val
     case gc_step_verify_region_lists:
         verify_soh_segment_list();
         break;
+
+#ifdef MULTIPLE_HEAPS
+    case gc_step_init_thread_loop_view:
+    {
+        gc_thread_loop_view* view = static_cast<gc_thread_loop_view*>(pointer);
+        init_thread_view (&view->driver.thread);
+        view->driver.initial_generation = GCHeap::GcCondemnedGeneration;
+        view->driver.is_minimal_no_gc_region = ((settings.pause_mode == pause_no_gc) && current_no_gc_region_info.minimal_gc_p);
+        view->heap_count_data = &dynamic_heap_count_data;
+        view->max_heap_count = n_max_heaps;
+        break;
+    }
+
+    case gc_step_check_before_waiting:
+        if (dynamic_adaptation_mode == dynamic_adaptation_to_application_sizes)
+        {
+            // Inactive GC threads may observe gc_t_join.joined() being true here.
+            // Before the 1st GC happens, h0's GC thread can also observe gc_t_join.joined() being true because it's
+            // also inactive as the main thread (that inits the GC) will act as h0 (to call change_heap_count).
+            assert (((heap_number == 0) && (VolatileLoadWithoutBarrier (&settings.gc_index) == 0)) ||
+                    (n_heaps <= heap_number) ||
+                    !gc_t_join.joined());
+        }
+        else
+        {
+            assert (!gc_t_join.joined());
+        }
+        break;
+
+    case gc_step_wait_for_gc_request:
+        return (ee_suspend_event.Wait ((uint32_t)value, FALSE) == WAIT_TIMEOUT) ? 1 : 0;
+
+    case gc_step_wait_for_start_event:
+        gc_start_event.Wait (INFINITE, FALSE);
+        break;
+
+    case gc_step_set_start_event:
+        gc_start_event.Set();
+        break;
+
+    case gc_step_suspend_runtime:
+        GCToEEInterface::SuspendEE((value != 0) ? SUSPEND_FOR_GC_PREP : SUSPEND_FOR_GC);
+        break;
+
+    case gc_step_restart_runtime:
+        GCToEEInterface::RestartEE(TRUE);
+        break;
+
+    case gc_step_should_proceed_with_gc:
+        return should_proceed_with_gc() ? 1 : 0;
+
+    case gc_step_release_more_space_locks:
+        for (int i = 0; i < n_heaps; i++)
+        {
+            leave_spin_lock (&g_heaps[i]->more_space_lock_soh);
+        }
+        break;
+
+    case gc_step_restart_runtime_after_gc:
+        add_bgc_pause_duration_0();
+        GCToEEInterface::RestartEE(TRUE);
+        process_sync_log_stats();
+        leave_spin_lock (&gc_lock);
+        break;
+
+    case gc_step_set_gc_done:
+        hp->set_gc_done();
+        break;
+
+    case gc_step_decommit:
+    {
+#ifdef COMMITTED_BYTES_SHADOW
+        decommit_lock.Enter ();
+#endif //COMMITTED_BYTES_SHADOW
+        bool in_progress_p = decommit_step (value);
+#ifdef COMMITTED_BYTES_SHADOW
+        decommit_lock.Leave ();
+#endif //COMMITTED_BYTES_SHADOW
+        return in_progress_p ? 1 : 0;
+    }
+
+    case gc_step_is_safe_to_restart_threads:
+        return GCHeap::SafeToRestartManagedThreads() ? 1 : 0;
+
+    case gc_step_allocate_for_no_gc:
+        allocate_for_no_gc_after_gc();
+        break;
+
+    case gc_step_record_heap_count_history:
+        add_to_hc_history ((hc_record_stage)number);
+        break;
+
+    case gc_step_wait_while_idle:
+        Interlocked::Increment (&dynamic_heap_count_data.idle_thread_count);
+        add_to_hc_history ((hc_record_stage)number);
+        gc_idle_thread_event.Wait (INFINITE, FALSE);
+        break;
+
+    case gc_step_wake_idle_threads:
+        Interlocked::ExchangeAdd (&dynamic_heap_count_data.idle_thread_count, (n_heaps - number));
+        for (int heap_idx = n_heaps; heap_idx < number; heap_idx++)
+        {
+            g_heaps[heap_idx]->gc_idle_thread_event.Set();
+        }
+        break;
+
+    case gc_step_prepare_to_change_heap_count:
+        return prepare_to_change_heap_count (number) ? 1 : 0;
+
+    case gc_step_set_join_thread_count:
+        gc_t_join.update_n_threads (number);
+        break;
+
+    case gc_step_change_heap_count:
+        change_heap_count (number);
+        break;
+#else // MULTIPLE_HEAPS
+    default:
+        // The others are for the threads of Server GC.
+        GCToOSInterface::DebugBreak();
+        break;
+#endif // MULTIPLE_HEAPS
     }
 
     return 0;
@@ -596,6 +732,7 @@ size_t gc_heap::run_gc_step (gc_step step, int number, void* pointer, size_t val
 #endif // RELOCATE_COMPACT_IN_CSHARP
 
 #ifdef RELOCATE_COMPACT_IN_CSHARP
+#ifndef MULTIPLE_HEAPS // The threads of Server GC call the managed code directly.
 void gc_heap::gc1()
 {
     // The threads of a background GC don't use this.
@@ -605,6 +742,7 @@ void gc_heap::gc1()
     init_thread_view (&thread);
     RhpGCHeapRunBlockingGC (&thread);
 }
+#endif // !MULTIPLE_HEAPS
 #else // RELOCATE_COMPACT_IN_CSHARP
 //internal part of gc used by the serial and concurrent version
 void gc_heap::gc1()
@@ -1320,6 +1458,7 @@ void gc_heap::pm_full_gc_init_or_clear()
     }
 }
 
+#if !defined(RELOCATE_COMPACT_IN_CSHARP) || !defined(MULTIPLE_HEAPS)
 void gc_heap::garbage_collect_pm_full_gc()
 {
     assert (settings.condemned_generation == max_generation);
@@ -1327,8 +1466,22 @@ void gc_heap::garbage_collect_pm_full_gc()
     assert (!settings.concurrent);
     gc1();
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP || !MULTIPLE_HEAPS
 
 #ifdef RELOCATE_COMPACT_IN_CSHARP
+#ifdef MULTIPLE_HEAPS
+void gc_heap::gc_thread_function ()
+{
+    assert (gc_done_event.IsValid());
+    assert (gc_start_event.IsValid());
+
+    heap_select::init_cpu_mapping(heap_number);
+
+    gc_thread_loop_view view{};
+    init_thread_view (&view.driver.thread);
+    RhpGCHeapRunGCThread (&view);
+}
+#else // MULTIPLE_HEAPS
 void gc_heap::garbage_collect (int n)
 {
     gc_pause_mode saved_settings_pause_mode = settings.pause_mode;
@@ -1337,12 +1490,7 @@ void gc_heap::garbage_collect (int n)
     init_thread_view (&view.thread);
     view.initial_generation = n;
     view.is_minimal_no_gc_region = ((settings.pause_mode == pause_no_gc) && current_no_gc_region_info.minimal_gc_p);
-    bool start_bgc_p = (RhpGCHeapRunGarbageCollect (&view) != 0);
-
-#ifdef MULTIPLE_HEAPS
-    assert (!start_bgc_p);
-#else // MULTIPLE_HEAPS
-    if (start_bgc_p)
+    if (RhpGCHeapRunGarbageCollect (&view) != 0)
     {
         do_background_gc();
     }
@@ -1353,11 +1501,11 @@ void gc_heap::garbage_collect (int n)
         allocation_running_amount = dd_new_allocation (dynamic_data_of (0));
         fgn_last_alloc = dd_new_allocation (dynamic_data_of (0));
     }
-#endif // MULTIPLE_HEAPS
 
     if (saved_settings_pause_mode == pause_no_gc)
         allocate_for_no_gc_after_gc();
 }
+#endif // MULTIPLE_HEAPS
 #else // RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::garbage_collect (int n)
 {

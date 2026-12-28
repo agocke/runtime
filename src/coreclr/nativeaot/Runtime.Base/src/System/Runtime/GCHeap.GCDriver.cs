@@ -77,6 +77,28 @@ namespace System.Runtime
             RecordFinalDesiredAllocation = 50,
             LogGenerations = 51,
             VerifyRegionLists = 52,
+
+            // The ones below are only for the threads of Server GC.
+            InitializeThreadLoopView = 53,
+            CheckBeforeWaiting = 54,
+            WaitForGCRequest = 55,
+            WaitForStartEvent = 56,
+            SetStartEvent = 57,
+            SuspendRuntime = 58,
+            RestartRuntime = 59,
+            ShouldProceedWithGC = 60,
+            ReleaseMoreSpaceLocks = 61,
+            RestartRuntimeAfterGC = 62,
+            SetGCDone = 63,
+            Decommit = 64,
+            IsSafeToRestartThreads = 65,
+            AllocateForNoGCRegion = 66,
+            RecordHeapCountHistory = 67,
+            WaitWhileIdle = 68,
+            WakeIdleThreads = 69,
+            PrepareToChangeHeapCount = 70,
+            SetJoinThreadCount = 71,
+            ChangeHeapCount = 72,
         }
 
         // Correspond to gc_join_stage.
@@ -662,7 +684,13 @@ namespace System.Runtime
             RunGCStep(thread, GCStep.FinishGC);
             UpdateProvisionalFullGC(thread);
 
-            // Corresponds to recover_bgc_settings.
+            RecoverBackgroundGCSettings(thread);
+        }
+
+        // After an ephemeral GC while there's a background GC. Corresponds to recover_bgc_settings.
+        private static unsafe void RecoverBackgroundGCSettings(GCThreadView* thread)
+        {
+            GlobalState* state = thread->State;
             if (state->Settings.CondemnedGeneration < MaxGeneration && Volatile.Read(ref state->GCBackgroundRunning) != 0)
             {
                 state->Settings = state->SavedBackgroundGCSettings;
