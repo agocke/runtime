@@ -87,8 +87,7 @@ namespace System.Runtime
             internal bool IsShortened;
         }
 
-        [RuntimeExport("RhpGCHeapCompactRegion")]
-        internal static unsafe void RhpGCHeapCompactRegion(
+        private static unsafe void CompactRegion(
             CompactRegionView* view,
             nuint currentBrick,
             nuint endBrick,
@@ -112,8 +111,7 @@ namespace System.Runtime
             }
         }
 
-        [RuntimeExport("RhpGCHeapCompactLohRegion")]
-        internal static unsafe void RhpGCHeapCompactLohRegion(
+        private static unsafe void CompactLohRegion(
             CompactRegionView* view,
             ThreadGapView* gapView,
             byte* objectAddress,
@@ -506,8 +504,7 @@ namespace System.Runtime
         internal static unsafe void RhpGCHeapRelocateRoot(RelocateSurvivorsView* view, byte** root) =>
             *root = RelocateSurvivorAddress(view, *root);
 
-        [RuntimeExport("RhpGCHeapRelocateSurvivorsInRegion")]
-        internal static unsafe void RhpGCHeapRelocateSurvivorsInRegion(
+        private static unsafe void RelocateSurvivorsInRegion(
             RelocateSurvivorsView* view,
             nuint currentBrick,
             nuint endBrick,
@@ -535,8 +532,7 @@ namespace System.Runtime
             }
         }
 
-        [RuntimeExport("RhpGCHeapRelocateMarkedLohObjects")]
-        internal static unsafe void RhpGCHeapRelocateMarkedLohObjects(
+        private static unsafe void RelocateMarkedLohObjects(
             RelocateSurvivorsView* view,
             byte* objectAddress,
             byte* endAddress,
@@ -577,8 +573,7 @@ namespace System.Runtime
             }
         }
 
-        [RuntimeExport("RhpGCHeapRelocateUohObjects")]
-        internal static unsafe void RhpGCHeapRelocateUohObjects(
+        private static unsafe void RelocateUohObjects(
             RelocateSurvivorsView* view,
             byte* objectAddress,
             byte* endAddress)
@@ -590,8 +585,7 @@ namespace System.Runtime
             RelocateObjects(view, objectAddress, endAddress);
         }
 
-        [RuntimeExport("RhpGCHeapRelocateSweptInPlanObjects")]
-        internal static unsafe void RhpGCHeapRelocateSweptInPlanObjects(
+        private static unsafe void RelocateSweptInPlanObjects(
             RelocateSurvivorsView* view,
             byte* objectAddress,
             byte* endAddress,

@@ -35,18 +35,26 @@ namespace System.Runtime
             PlanLoh = 9,
             FireBucketInfo = 10,
             WalkSurvivors = 11,
-            Relocate = 12,
-            Compact = 13,
-            FixGenerationBounds = 14,
-            VerifyCommittedBytes = 15,
-            UpdateFinalizerGenerations = 16,
-            GrantPromotions = 17,
-            Demote = 18,
-            ClearGen1Cards = 19,
-            MakeFreeLists = 20,
-            RecoverSavedPinnedInfo = 21,
-            VerifyRegionGenerations = 22,
-            LogGenerations = 23,
+            BeginRelocation = 12,
+            InitializeRelocationView = 13,
+            RelocateRoots = 14,
+            RelocateBackgroundRoots = 15,
+            RelocateFinalizationData = 16,
+            RelocateHandles = 17,
+            RelocateCardsSoh = 18,
+            RelocateCardsUoh = 19,
+            InitializeCompactionView = 20,
+            InitializeLohGapView = 21,
+            DecommitRegionPages = 22,
+            VerifyRegions = 23,
+            FixGenerationBounds = 24,
+            VerifyCommittedBytes = 25,
+            UpdateFinalizerGenerations = 26,
+            GrantPromotions = 27,
+            Demote = 28,
+            ThreadSweptRegions = 29,
+            VerifyRegionGenerations = 30,
+            LogGenerations = 31,
         }
 
         // Correspond to gc_join_stage.
@@ -90,9 +98,6 @@ namespace System.Runtime
 
                 RunPlanStep(view, PlanStep.RecordMarkListUsed);
             }
-
-            byte* firstCondemnedAddress =
-                HeapSegmentReadWrite(GenerationOf(heap, condemnedGeneration)->StartSegment)->Mem;
 
             // Normally the pins that are left after planning are always demoted. But a gen1 GC that is only done because of the
             // cards has to decide whether to promote these pins from gen1.
@@ -169,7 +174,7 @@ namespace System.Runtime
 
             if (shouldCompact)
             {
-                CompactPlan(view, firstCondemnedAddress);
+                CompactPlan(view);
             }
             else
             {
@@ -305,7 +310,7 @@ namespace System.Runtime
             }
         }
 
-        private static unsafe void CompactPlan(PlanDriverView* view, byte* firstCondemnedAddress)
+        private static unsafe void CompactPlan(PlanDriverView* view)
         {
             GCThreadView* thread = &view->Thread;
             HeapState* heap = thread->Heap;
@@ -319,12 +324,8 @@ namespace System.Runtime
             }
 
             RunPlanStep(view, PlanStep.WalkSurvivors, null, 1);
-            RunPlanStep(view, PlanStep.Relocate, firstCondemnedAddress);
-            RunPlanStep(
-                view,
-                PlanStep.Compact,
-                firstCondemnedAddress,
-                settings->Demotion == 0 && settings->Promotion != 0 ? 1U : 0U);
+            RelocatePhase(view);
+            CompactPhase(view, settings->Demotion == 0 && settings->Promotion != 0);
             RunPlanStep(view, PlanStep.FixGenerationBounds);
             Debug.Assert(GenerationOf(heap, 0)->AllocationContext.Limit == GenerationOf(heap, 0)->AllocationContext.Pointer);
 
@@ -348,7 +349,7 @@ namespace System.Runtime
             }
 
             ThreadGapsBeforePins(view->Plugs);
-            RunPlanStep(view, PlanStep.ClearGen1Cards);
+            ClearGen1Cards(view);
         }
 
         private static unsafe void SweepPlan(PlanDriverView* view)
@@ -364,9 +365,9 @@ namespace System.Runtime
 
             UndoPlan(view->Plugs);
             RunPlanStep(view, PlanStep.WalkSurvivors, null, 0);
-            RunPlanStep(view, PlanStep.MakeFreeLists);
+            MakeFreeLists(view);
 
-            nuint recoveredSize = RunPlanStep(view, PlanStep.RecoverSavedPinnedInfo);
+            nuint recoveredSize = RecoverSavedPinnedInfo(view);
             if (recoveredSize > 0)
             {
                 GenerationOf(heap, MaxGeneration)->FreeObjectSpace -= recoveredSize;
@@ -388,7 +389,7 @@ namespace System.Runtime
             if (heap->SpecialSweep == 0)
             {
                 RunPlanStep(view, PlanStep.UpdateFinalizerGenerations, null, 1);
-                RunPlanStep(view, PlanStep.ClearGen1Cards);
+                ClearGen1Cards(view);
             }
         }
 

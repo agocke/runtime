@@ -1273,6 +1273,7 @@ void gc_heap::copy_brick_card_table_on_growth ()
 
 #endif //!USE_REGIONS
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::clear_gen1_cards()
 {
 #if defined(_DEBUG) && !defined(USE_REGIONS)
@@ -1305,6 +1306,7 @@ void gc_heap::clear_gen1_cards()
 #endif //_DEBUG
     }
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 void gc_heap::clear_gen0_bricks()
 {

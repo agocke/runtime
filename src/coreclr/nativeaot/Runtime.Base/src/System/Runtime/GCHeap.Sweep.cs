@@ -67,8 +67,7 @@ namespace System.Runtime
             internal uint DoublyLinkedFreeList;
         }
 
-        [RuntimeExport("RhpGCHeapMakeFreeListsInRegion")]
-        internal static unsafe nuint RhpGCHeapMakeFreeListsInRegion(
+        private static unsafe nuint MakeFreeListsInRegion(
             ThreadGapView* view,
             nuint currentBrick,
             nuint endBrick)

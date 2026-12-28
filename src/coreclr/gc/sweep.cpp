@@ -162,11 +162,6 @@ namespace WKS
 #endif // SERVER_GC
 
 #ifdef RELOCATE_COMPACT_IN_CSHARP
-extern "C" size_t F_CALL_CONV RhpGCHeapMakeFreeListsInRegion(
-    thread_gap_view* view,
-    size_t current_brick,
-    size_t end_brick);
-
 static_assert(offsetof(thread_gap_view, free_object_method_table) == sizeof(size_t) * 7);
 static_assert(offsetof(thread_gap_view, reset_count) == sizeof(size_t) * 16);
 static_assert(offsetof(thread_gap_view, doubly_linked_free_list) == sizeof(size_t) * 16 + sizeof(uint32_t) * 7);
@@ -260,6 +255,7 @@ void gc_heap::init_thread_gap_view (thread_gap_view* view, generation* gen)
 }
 #endif // RELOCATE_COMPACT_IN_CSHARP
 
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::make_free_lists (int condemned_gen_number)
 {
     //Promotion has to happen in sweep case.
@@ -309,42 +305,6 @@ void gc_heap::make_free_lists (int condemned_gen_number)
         }
 #endif //!USE_REGIONS
 
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-        const uint32_t reset_capacity = 32;
-        reset_memory_request resets[reset_capacity];
-        thread_gap_view view{};
-        init_thread_gap_view (&view, args.free_list_gen);
-        if (args.free_list_gen_number == max_generation
-#ifdef BGC_SERVO_TUNING
-            && !(bgc_tuning::enable_fl_tuning && bgc_tuning::fl_tuning_triggered)
-#endif //BGC_SERVO_TUNING
-            )
-        {
-            view.resets = resets;
-            view.reset_capacity = reset_capacity;
-        }
-
-        while (true)
-        {
-            // Returns early, at the brick to resume from, when the reset requests need draining.
-            while (current_brick <= end_brick)
-            {
-                current_brick = RhpGCHeapMakeFreeListsInRegion (&view, current_brick, end_brick);
-                for (uint32_t reset_index = 0; reset_index < view.reset_count; reset_index++)
-                {
-                    reset_memory (resets[reset_index].address, resets[reset_index].size);
-                }
-                view.reset_count = 0;
-            }
-
-            current_heap_segment = heap_segment_next_non_sip (current_heap_segment);
-            if (current_heap_segment == nullptr)
-                break;
-
-            current_brick = brick_of (heap_segment_mem (current_heap_segment));
-            end_brick = brick_of (heap_segment_allocated (current_heap_segment) - 1);
-        }
-#else // RELOCATE_COMPACT_IN_CSHARP
         while (1)
         {
             if ((current_brick > end_brick))
@@ -413,7 +373,6 @@ void gc_heap::make_free_lists (int condemned_gen_number)
             }
             current_brick++;
         }
-#endif // RELOCATE_COMPACT_IN_CSHARP
     }
 
     {
@@ -449,6 +408,7 @@ void gc_heap::make_free_lists (int condemned_gen_number)
 #endif //USE_REGIONS
     }
 }
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 void gc_heap::make_free_list_in_brick (uint8_t* tree, make_free_args* args)
 {

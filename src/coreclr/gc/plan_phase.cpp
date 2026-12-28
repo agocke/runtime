@@ -5008,14 +5008,6 @@ size_t gc_heap::run_plan_step (plan_step step, int condemned_gen_number, void* p
         GCToEEInterface::DiagWalkSurvivors(__this, value != 0);
         break;
 
-    case plan_step_relocate:
-        relocate_phase (condemned_gen_number, static_cast<uint8_t*>(pointer));
-        break;
-
-    case plan_step_compact:
-        compact_phase (condemned_gen_number, static_cast<uint8_t*>(pointer), (BOOL)value);
-        break;
-
     case plan_step_fix_generation_bounds:
         fix_generation_bounds (condemned_gen_number, generation_of (condemned_gen_number));
         break;
@@ -5049,16 +5041,9 @@ size_t gc_heap::run_plan_step (plan_step step, int condemned_gen_number, void* p
         break;
     }
 
-    case plan_step_clear_gen1_cards:
-        clear_gen1_cards();
+    case plan_step_thread_swept_regions:
+        thread_final_regions (false);
         break;
-
-    case plan_step_make_free_lists:
-        make_free_lists (condemned_gen_number);
-        break;
-
-    case plan_step_recover_saved_pinned_info:
-        return recover_saved_pinned_info();
 
     case plan_step_verify_region_generations:
         verify_region_to_generation_map ();
@@ -5069,7 +5054,7 @@ size_t gc_heap::run_plan_step (plan_step step, int condemned_gen_number, void* p
         break;
 
     default:
-        FATAL_GC_ERROR();
+        return run_relocate_step (step, condemned_gen_number, pointer, value);
     }
 
     return 0;

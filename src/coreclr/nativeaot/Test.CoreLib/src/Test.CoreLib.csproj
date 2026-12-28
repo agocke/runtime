@@ -108,6 +108,9 @@
     <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.GCDesc.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.GCDesc.cs</Link>
     </Compile>
+    <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.CompactDriver.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.CompactDriver.cs</Link>
+    </Compile>
     <Compile Include="..\..\Runtime.Base\src\System\Runtime\GCHeap.GCThread.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.GCThread.cs</Link>
     </Compile>

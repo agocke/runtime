@@ -1969,18 +1969,26 @@ enum plan_step
     plan_step_plan_loh = 9,
     plan_step_fire_bucket_info = 10,
     plan_step_walk_survivors = 11,
-    plan_step_relocate = 12,
-    plan_step_compact = 13,
-    plan_step_fix_generation_bounds = 14,
-    plan_step_verify_committed_bytes = 15,
-    plan_step_update_finalizer_generations = 16,
-    plan_step_grant_promotions = 17,
-    plan_step_demote = 18,
-    plan_step_clear_gen1_cards = 19,
-    plan_step_make_free_lists = 20,
-    plan_step_recover_saved_pinned_info = 21,
-    plan_step_verify_region_generations = 22,
-    plan_step_log_generations = 23
+    plan_step_begin_relocation = 12,
+    plan_step_init_relocation_view = 13,
+    plan_step_relocate_roots = 14,
+    plan_step_relocate_background_roots = 15,
+    plan_step_relocate_finalization_data = 16,
+    plan_step_relocate_handles = 17,
+    plan_step_relocate_cards_soh = 18,
+    plan_step_relocate_cards_uoh = 19,
+    plan_step_init_compaction_view = 20,
+    plan_step_init_loh_gap_view = 21,
+    plan_step_decommit_region_pages = 22,
+    plan_step_verify_regions = 23,
+    plan_step_fix_generation_bounds = 24,
+    plan_step_verify_committed_bytes = 25,
+    plan_step_update_finalizer_generations = 26,
+    plan_step_grant_promotions = 27,
+    plan_step_demote = 28,
+    plan_step_thread_swept_regions = 29,
+    plan_step_verify_region_generations = 30,
+    plan_step_log_generations = 31
 };
 #endif // FEATURE_NATIVEAOT
 
@@ -3550,6 +3558,8 @@ private:
     PER_HEAP_METHOD void relocate_survivors_in_brick (uint8_t* tree, relocate_args* args);
 #ifdef RELOCATE_COMPACT_IN_CSHARP
     PER_HEAP_METHOD void init_relocation_view (struct relocate_survivors_view* view);
+    PER_HEAP_METHOD void init_root_relocation_view();
+    PER_HEAP_METHOD size_t run_relocate_step (plan_step step, int condemned_gen_number, void* pointer, size_t value);
     PER_HEAP_METHOD void init_compact_region_view (compact_region_view* view, bool copy_cards_p);
     PER_HEAP_METHOD void init_thread_gap_view (thread_gap_view* view, generation* gen);
     // Relocates the references that set cards of the older SOH generations, or of one UOH generation, cover.
