@@ -160,6 +160,9 @@
 // dynamic_data and region_free_list.
 #define HEAP_SEGMENT_SIZE 184
 
+// The size of mark without the field that only debug builds have. This is PinnedPlug in GCHeap.State.cs.
+#define PINNED_PLUG_SIZE 144
+
 // The state that all of the heaps share. gc_heap declares global_state with these fields, and references to them. This
 // is GlobalState in GCHeap.State.cs. Both GC flavors start with the same values.
 #define GC_GLOBAL_STATE_SIZE 1024

@@ -14,8 +14,8 @@ namespace System.Runtime
         [StructLayout(LayoutKind.Sequential)]
         internal unsafe struct RelocateSurvivorsView
         {
-            internal byte* PinnedPlugEntry;
-            internal byte* MarkStackArray;
+            internal PinnedPlug* PinnedPlugEntry;
+            internal PinnedPlug* MarkStackArray;
             internal nuint* MarkStackBottom;
             internal nuint MarkStackTop;
             internal byte** OldestPinnedPlug;
@@ -26,14 +26,6 @@ namespace System.Runtime
             internal byte* RegionGenerationMap;
             internal short* BrickTable;
             internal uint* CardTable;
-            internal nuint MarkSize;
-            internal nuint OffsetMarkFirst;
-            internal nuint OffsetSavedPrePlugInfo;
-            internal nuint OffsetSavedPostPlugInfo;
-            internal nuint OffsetSavedPrePlugRelocation;
-            internal nuint OffsetSavedPostPlugRelocation;
-            internal nuint OffsetSavedPrePlugRelocationStart;
-            internal nuint OffsetSavedPostPlugInfoStart;
             internal nuint ObjectAlignment;
             internal nuint PlugAndGapSize;
             internal nuint GapRelocationPairSize;
@@ -51,8 +43,6 @@ namespace System.Runtime
             internal uint LohCompaction;
             internal byte* SegmentMappingTable;
             internal nuint SegmentMappingEntrySize;
-            internal nuint OffsetRegionHeap;
-            internal nint OffsetHeapLohCompacted;
             internal int* LohCompacted;
         }
 
@@ -63,17 +53,10 @@ namespace System.Runtime
             internal byte* LowestAddress;
             internal uint* CardTable;
             internal uint* CardBundleTable;
-            internal byte* MarkStackArray;
+            internal PinnedPlug* MarkStackArray;
             internal nuint* MarkStackBottom;
             internal nuint MarkStackTop;
             internal byte** OldestPinnedPlug;
-            internal nuint MarkSize;
-            internal nuint OffsetMarkFirst;
-            internal nuint OffsetSavedPrePlugInfo;
-            internal nuint OffsetSavedPostPlugInfo;
-            internal nuint OffsetSavedPrePlugRelocation;
-            internal nuint OffsetSavedPostPlugRelocation;
-            internal nuint OffsetSavedPostPlugInfoStart;
             internal nuint AlignedMinObjectSize;
             internal nuint MinFreeItemSizeNoPrev;
             internal nuint FreeObjectMethodTable;
@@ -84,7 +67,7 @@ namespace System.Runtime
             internal nuint FreeListPrevEmpty;
             internal byte* BeforeLastPlug;
             internal nuint CurrentCompactedBrick;
-            internal byte* PinnedPlugEntry;
+            internal PinnedPlug* PinnedPlugEntry;
             internal uint HeapVerifyGc;
             internal uint DoublyLinkedFreeList;
             internal int CopyCards;
@@ -135,9 +118,8 @@ namespace System.Runtime
             ThreadGapView* gapView,
             byte* objectAddress,
             byte* endAddress,
-            byte* pinnedQueue,
+            PinnedPlug* pinnedQueue,
             nuint* pinnedQueueBottom,
-            nuint offsetMarkLength,
             nuint paddingSize)
         {
             const nuint Marked = 1;
@@ -156,10 +138,10 @@ namespace System.Runtime
                     if ((*syncBlockValue & PinnedBit) != 0)
                     {
                         // Pinned objects are visited in the same order in the plan and compact phases.
-                        byte* entry = pinnedQueue + (nint)(*pinnedQueueBottom * view->MarkSize);
+                        PinnedPlug* entry = pinnedQueue + *pinnedQueueBottom;
                         (*pinnedQueueBottom)++;
-                        Debug.Assert(*(byte**)(entry + (nint)view->OffsetMarkFirst) == objectAddress);
-                        gapSize = *(nuint*)(entry + (nint)offsetMarkLength);
+                        Debug.Assert(entry->First == objectAddress);
+                        gapSize = entry->Length;
                         *syncBlockValue &= ~PinnedBit;
                     }
                     else
@@ -195,14 +177,14 @@ namespace System.Runtime
             {
                 nuint markIndex = *view->MarkStackBottom;
                 Debug.Assert(markIndex < view->MarkStackTop);
-                byte* entry = view->MarkStackArray + (nint)(markIndex * view->MarkSize);
-                Debug.Assert(*(byte**)(entry + (nint)view->OffsetMarkFirst) == tree);
-                hasPrePlugInfo = *(int*)(entry + (nint)view->OffsetSavedPrePlugInfo) != 0;
-                hasPostPlugInfo = *(int*)(entry + (nint)view->OffsetSavedPostPlugInfo) != 0;
+                PinnedPlug* entry = view->MarkStackArray + markIndex;
+                Debug.Assert(entry->First == tree);
+                hasPrePlugInfo = entry->SavedPrePlugInfo != 0;
+                hasPostPlugInfo = entry->SavedPostPlugInfo != 0;
                 view->PinnedPlugEntry = entry;
                 *view->MarkStackBottom = markIndex + 1;
                 *view->OldestPinnedPlug = markIndex + 1 < view->MarkStackTop
-                    ? *(byte**)(entry + (nint)(view->MarkSize + view->OffsetMarkFirst))
+                    ? entry[1].First
                     : null;
             }
 
@@ -313,12 +295,12 @@ namespace System.Runtime
 
         private static unsafe void SwapCompactionPlugAndSaved(CompactRegionView* view, bool postPlug)
         {
-            byte* entry = view->PinnedPlugEntry;
-            Debug.Assert(*(int*)(entry + (nint)(postPlug ? view->OffsetSavedPostPlugInfo : view->OffsetSavedPrePlugInfo)) != 0);
-            nuint* saved = (nuint*)(entry + (nint)(postPlug ? view->OffsetSavedPostPlugRelocation : view->OffsetSavedPrePlugRelocation));
+            PinnedPlug* entry = view->PinnedPlugEntry;
+            Debug.Assert((postPlug ? entry->SavedPostPlugInfo : entry->SavedPrePlugInfo) != 0);
+            nuint* saved = (nuint*)(postPlug ? &entry->SavedPostPlugRelocation : &entry->SavedPrePlugRelocation);
             nuint* plugInfo = (nuint*)(postPlug
-                ? *(byte**)(entry + (nint)view->OffsetSavedPostPlugInfoStart)
-                : *(byte**)(entry + (nint)view->OffsetMarkFirst) - 4 * sizeof(nuint));
+                ? entry->SavedPostPlugInfoStart
+                : entry->First - 4 * sizeof(nuint));
 
             for (int i = 0; i < 3; i++)
             {
@@ -531,7 +513,6 @@ namespace System.Runtime
             nuint endBrick,
             byte* endAddress)
         {
-            Debug.Assert(view->MarkSize != 0);
             Debug.Assert(view->ObjectAlignment != 0);
             Debug.Assert(view->CardSize != 0);
             Debug.Assert(view->BrickSize != 0);
@@ -675,14 +656,14 @@ namespace System.Runtime
             {
                 nuint markIndex = *view->MarkStackBottom;
                 Debug.Assert(markIndex < view->MarkStackTop);
-                byte* markEntry = view->MarkStackArray + (nint)(markIndex * view->MarkSize);
-                Debug.Assert(*(byte**)(markEntry + (nint)view->OffsetMarkFirst) == tree);
-                hasPrePlugInfo = *(int*)(markEntry + (nint)view->OffsetSavedPrePlugInfo) != 0;
-                hasPostPlugInfo = *(int*)(markEntry + (nint)view->OffsetSavedPostPlugInfo) != 0;
+                PinnedPlug* markEntry = view->MarkStackArray + markIndex;
+                Debug.Assert(markEntry->First == tree);
+                hasPrePlugInfo = markEntry->SavedPrePlugInfo != 0;
+                hasPostPlugInfo = markEntry->SavedPostPlugInfo != 0;
                 view->PinnedPlugEntry = markEntry;
                 *view->MarkStackBottom = markIndex + 1;
                 *view->OldestPinnedPlug = markIndex + 1 < view->MarkStackTop
-                    ? *(byte**)(view->MarkStackArray + (nint)((markIndex + 1) * view->MarkSize + view->OffsetMarkFirst))
+                    ? markEntry[1].First
                     : null;
             }
 
@@ -742,11 +723,11 @@ namespace System.Runtime
             byte* plug,
             byte* plugEnd)
         {
-            byte* pinnedPlugEntry = view->PinnedPlugEntry;
+            PinnedPlug* pinnedPlugEntry = view->PinnedPlugEntry;
             Debug.Assert(pinnedPlugEntry is not null);
-            byte* pinnedPlug = *(byte**)(pinnedPlugEntry + (nint)view->OffsetMarkFirst);
-            int prePlugInfo = *(int*)(pinnedPlugEntry + (nint)view->OffsetSavedPrePlugInfo);
-            int postPlugInfo = *(int*)(pinnedPlugEntry + (nint)view->OffsetSavedPostPlugInfo);
+            byte* pinnedPlug = pinnedPlugEntry->First;
+            int prePlugInfo = pinnedPlugEntry->SavedPrePlugInfo;
+            int postPlugInfo = pinnedPlugEntry->SavedPostPlugInfo;
             bool isPinned = plug == pinnedPlug;
             bool checkShortObject = isPinned
                 ? (postPlugInfo & (1 << (sizeof(int) * 8 - 1))) != 0
@@ -761,15 +742,15 @@ namespace System.Runtime
                 {
                     if (isPinned)
                     {
-                        byte* savedPlugInfoStart = *(byte**)(pinnedPlugEntry + (nint)view->OffsetSavedPostPlugInfoStart);
-                        byte* savedInfoToRelocate = pinnedPlugEntry + (nint)view->OffsetSavedPostPlugRelocation;
+                        byte* savedPlugInfoStart = pinnedPlugEntry->SavedPostPlugInfoStart;
+                        byte* savedInfoToRelocate = (byte*)&pinnedPlugEntry->SavedPostPlugRelocation;
                         RelocateSavedShortReferences(view, postPlugInfo, savedPlugInfoStart, savedInfoToRelocate);
                     }
                     else
                     {
                         RelocatePrePlugInfo(view, pinnedPlugEntry, pinnedPlug);
                         byte* savedPlugInfoStart = pinnedPlug - (nint)view->PlugAndGapSize;
-                        byte* savedInfoToRelocate = pinnedPlugEntry + (nint)view->OffsetSavedPrePlugRelocation;
+                        byte* savedInfoToRelocate = (byte*)&pinnedPlugEntry->SavedPrePlugRelocation;
                         RelocateSavedShortReferences(view, prePlugInfo, savedPlugInfoStart, savedInfoToRelocate);
                     }
 
@@ -799,21 +780,21 @@ namespace System.Runtime
             byte* objectAddress,
             nuint objectSize,
             byte* shortenedEnd,
-            byte* pinnedPlugEntry,
+            PinnedPlug* pinnedPlugEntry,
             bool isPinned)
         {
-            byte* pinnedPlug = *(byte**)(pinnedPlugEntry + (nint)view->OffsetMarkFirst);
+            byte* pinnedPlug = pinnedPlugEntry->First;
             if (!isPinned)
             {
                 RelocatePrePlugInfo(view, pinnedPlugEntry, pinnedPlug);
             }
 
             byte* savedPlugInfoStart = isPinned
-                ? *(byte**)(pinnedPlugEntry + (nint)view->OffsetSavedPostPlugInfoStart)
+                ? pinnedPlugEntry->SavedPostPlugInfoStart
                 : pinnedPlug - (nint)view->PlugAndGapSize;
             byte* savedInfoToRelocate = isPinned
-                ? pinnedPlugEntry + (nint)view->OffsetSavedPostPlugRelocation
-                : pinnedPlugEntry + (nint)view->OffsetSavedPrePlugRelocation;
+                ? (byte*)&pinnedPlugEntry->SavedPostPlugRelocation
+                : (byte*)&pinnedPlugEntry->SavedPrePlugRelocation;
 
             if (!ContainsGCPointers(objectAddress))
             {
@@ -865,12 +846,12 @@ namespace System.Runtime
 
         private static unsafe void RelocatePrePlugInfo(
             RelocateSurvivorsView* view,
-            byte* pinnedPlugEntry,
+            PinnedPlug* pinnedPlugEntry,
             byte* pinnedPlug)
         {
             byte* prePlugStart = pinnedPlug - (nint)view->PlugAndGapSize + sizeof(byte*);
             prePlugStart = RelocateSurvivorAddress(view, prePlugStart);
-            *(byte**)(pinnedPlugEntry + (nint)view->OffsetSavedPrePlugRelocationStart) = prePlugStart - sizeof(byte*);
+            pinnedPlugEntry->SavedPrePlugInfoRelocationStart = prePlugStart - sizeof(byte*);
         }
 
         private static unsafe void RelocateObject(RelocateSurvivorsView* view, byte* objectAddress, nuint objectSize)
@@ -959,7 +940,7 @@ namespace System.Runtime
 
             int* lohCompacted = view->LohCompacted is not null
                 ? view->LohCompacted
-                : (int*)(*(byte**)((byte*)region + (nint)view->OffsetRegionHeap) + view->OffsetHeapLohCompacted);
+                : &region->Heap->LohCompacted;
             if (*lohCompacted == 0)
             {
                 return oldAddress;

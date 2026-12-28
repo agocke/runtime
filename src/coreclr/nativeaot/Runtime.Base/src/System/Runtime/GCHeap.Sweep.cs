@@ -44,11 +44,8 @@ namespace System.Runtime
             internal short* BrickTable;
             internal byte* LowestAddress;
             internal uint* CardTable;
-            internal byte* FirstBucket;
-            internal byte* OtherBuckets;
-            internal nuint BucketSize;
-            internal nuint OffsetBucketHead;
-            internal nuint OffsetBucketTail;
+            internal AllocationList* FirstBucket;
+            internal AllocationList* OtherBuckets;
             internal nuint* FreeListSpace;
             internal nuint* FreeObjectSpace;
             internal nuint FreeObjectMethodTable;
@@ -187,16 +184,16 @@ namespace System.Runtime
             return bucketIndex;
         }
 
-        private static unsafe byte* FreeListBucketAddress(ThreadGapView* view, uint bucketIndex) =>
+        private static unsafe AllocationList* FreeListBucketAddress(ThreadGapView* view, uint bucketIndex) =>
             bucketIndex == 0
                 ? view->FirstBucket
-                : view->OtherBuckets + (nint)((bucketIndex - 1) * view->BucketSize);
+                : view->OtherBuckets + (bucketIndex - 1);
 
         private static unsafe void ThreadFreeListItem(ThreadGapView* view, byte* item, nuint size)
         {
-            byte* bucket = FreeListBucketAddress(view, FirstSuitableBucket(view, size));
-            byte** head = (byte**)(bucket + (nint)view->OffsetBucketHead);
-            byte** tail = (byte**)(bucket + (nint)view->OffsetBucketTail);
+            AllocationList* bucket = FreeListBucketAddress(view, FirstSuitableBucket(view, size));
+            byte** head = &bucket->Head;
+            byte** tail = &bucket->Tail;
 
             byte** itemSlots = (byte**)item;
             itemSlots[2] = null;

@@ -26,14 +26,6 @@ struct relocate_survivors_view
     uint8_t* region_generation_map;
     short* brick_table;
     uint32_t* card_table;
-    size_t mark_size;
-    size_t offset_mark_first;
-    size_t offset_saved_pre_plug_info;
-    size_t offset_saved_post_plug_info;
-    size_t offset_saved_pre_plug_relocation;
-    size_t offset_saved_post_plug_relocation;
-    size_t offset_saved_pre_plug_relocation_start;
-    size_t offset_saved_post_plug_info_start;
     size_t object_alignment;
     size_t plug_and_gap_size;
     size_t gap_relocation_pair_size;
@@ -53,9 +45,7 @@ struct relocate_survivors_view
     uint32_t loh_compaction;
     uint8_t* seg_mapping_table;
     size_t seg_mapping_entry_size;
-    // Server GC decides LOH compaction per heap, so the flag is found through the region's owner.
-    size_t offset_region_heap;
-    ptrdiff_t offset_heap_loh_compacted;
+    // Null in server GC, which decides LOH compaction per heap, so the flag is found through the region's owner.
     BOOL* loh_compacted;
 };
 
@@ -75,7 +65,6 @@ struct card_walk_view
     uint8_t* background_saved_lowest_address;
     uint8_t* background_saved_highest_address;
     uint8_t* current_sweep_pos;
-    size_t offset_background_allocated;
     int generation_number;
     int region_plan_generation_shift;
     uint32_t is_uoh;
@@ -86,8 +75,8 @@ struct card_walk_view
     size_t condemned_references;
 };
 
-static_assert(offsetof(card_walk_view, generation_number) == sizeof(void*) * 12);
-static_assert(offsetof(card_walk_view, cross_generation_references) == sizeof(void*) * 12 + sizeof(int) * 6);
+static_assert(offsetof(card_walk_view, generation_number) == sizeof(void*) * 11);
+static_assert(offsetof(card_walk_view, cross_generation_references) == sizeof(void*) * 11 + sizeof(int) * 6);
 static_assert(heap_segment_flags_swept == 16);
 #ifdef FEATURE_CARD_MARKING_STEALING
 static_assert(CARD_MARKING_STEALING_GRANULARITY == 2 * 1024 * 1024);
@@ -100,8 +89,8 @@ extern "C" void F_CALL_CONV RhpGCHeapRelocateRoot(relocate_survivors_view* view,
 extern "C" void F_CALL_CONV RhpGCHeapWalkThroughCards(card_walk_view* view);
 
 static_assert(sizeof(BOOL) == sizeof(int));
-static_assert(offsetof(relocate_survivors_view, mark_size) == sizeof(void*) * 12);
-static_assert(offsetof(relocate_survivors_view, segment_shift) == sizeof(void*) * 26);
+static_assert(offsetof(relocate_survivors_view, object_alignment) == sizeof(void*) * 12);
+static_assert(offsetof(relocate_survivors_view, segment_shift) == sizeof(void*) * 18);
 #ifdef FEATURE_LOH_COMPACTION
 // Managed code reads the LOH relocation distance two words before the object.
 static_assert(sizeof(loh_obj_and_pad) == sizeof(void*) * 2);
@@ -143,13 +132,6 @@ struct compact_region_view
     size_t* mark_stack_bos;
     size_t mark_stack_tos;
     uint8_t** oldest_pinned_plug;
-    size_t mark_size;
-    size_t offset_mark_first;
-    size_t offset_saved_pre_plug_info;
-    size_t offset_saved_post_plug_info;
-    size_t offset_saved_pre_plug_relocation;
-    size_t offset_saved_post_plug_relocation;
-    size_t offset_saved_post_plug_info_start;
     size_t aligned_min_object_size;
     size_t min_free_item_size_no_prev;
     size_t free_object_method_table;
@@ -175,10 +157,10 @@ struct compact_region_view
     uint32_t copy_mark_bits;
 };
 
-static_assert(offsetof(compact_region_view, mark_size) == sizeof(void*) * 8);
-static_assert(offsetof(compact_region_view, before_last_plug) == sizeof(void*) * 23);
-static_assert(offsetof(compact_region_view, heap_verify_gc) == sizeof(void*) * 26);
-static_assert(offsetof(compact_region_view, mark_array) == sizeof(void*) * 26 + sizeof(uint32_t) * 4);
+static_assert(offsetof(compact_region_view, aligned_min_object_size) == sizeof(void*) * 8);
+static_assert(offsetof(compact_region_view, before_last_plug) == sizeof(void*) * 16);
+static_assert(offsetof(compact_region_view, heap_verify_gc) == sizeof(void*) * 19);
+static_assert(offsetof(compact_region_view, mark_array) == sizeof(void*) * 19 + sizeof(uint32_t) * 4);
 #ifdef BACKGROUND_GC
 static_assert(mark_word_width == 32 && mark_bit_pitch == 2 * sizeof(void*));
 #endif // BACKGROUND_GC
@@ -210,9 +192,8 @@ extern "C" void F_CALL_CONV RhpGCHeapCompactLohRegion(
     thread_gap_view* gap_view,
     uint8_t* first_object,
     uint8_t* end_address,
-    uint8_t* pinned_queue,
+    mark* pinned_queue,
     size_t* pinned_queue_bos,
-    size_t offset_mark_len,
     size_t loh_padding_size);
 
 void gc_heap::init_compact_region_view (compact_region_view* view, bool copy_cards_p)
@@ -227,13 +208,6 @@ void gc_heap::init_compact_region_view (compact_region_view* view, bool copy_car
     view->mark_stack_bos = &mark_stack_bos;
     view->mark_stack_tos = mark_stack_tos;
     view->oldest_pinned_plug = &oldest_pinned_plug;
-    view->mark_size = sizeof(mark);
-    view->offset_mark_first = offsetof(mark, first);
-    view->offset_saved_pre_plug_info = offsetof(mark, saved_pre_p);
-    view->offset_saved_post_plug_info = offsetof(mark, saved_post_p);
-    view->offset_saved_pre_plug_relocation = offsetof(mark, saved_pre_plug_reloc);
-    view->offset_saved_post_plug_relocation = offsetof(mark, saved_post_plug_reloc);
-    view->offset_saved_post_plug_info_start = offsetof(mark, saved_post_plug_info_start);
     view->aligned_min_object_size = Align (min_obj_size);
     view->min_free_item_size_no_prev = min_free_item_no_prev;
     view->free_object_method_table = reinterpret_cast<size_t>(g_gc_pFreeObjectMethodTable);
@@ -438,8 +412,8 @@ void gc_heap::compact_loh()
 
 #ifdef RELOCATE_COMPACT_IN_CSHARP
         RhpGCHeapCompactLohRegion (&view, &gap_view, o, heap_segment_allocated (seg),
-                                   reinterpret_cast<uint8_t*>(loh_pinned_queue), &loh_pinned_queue_bos,
-                                   offsetof(mark, len), AlignQword (loh_padding_obj_size));
+                                   loh_pinned_queue, &loh_pinned_queue_bos,
+                                   AlignQword (loh_padding_obj_size));
         o = heap_segment_allocated (seg);
 #else // RELOCATE_COMPACT_IN_CSHARP
         if (marked (o))
@@ -1399,12 +1373,9 @@ void gc_heap::init_relocation_view (relocate_survivors_view* view)
     view->loh_compaction = settings.loh_compaction ? 1 : 0;
     view->seg_mapping_table = reinterpret_cast<uint8_t*>(seg_mapping_table);
     view->seg_mapping_entry_size = sizeof(seg_mapping);
-#ifdef MULTIPLE_HEAPS
-    view->offset_region_heap = offsetof(heap_segment, heap);
-    view->offset_heap_loh_compacted = reinterpret_cast<uint8_t*>(&loh_compacted_p) - reinterpret_cast<uint8_t*>(this);
-#else // MULTIPLE_HEAPS
+#ifndef MULTIPLE_HEAPS
     view->loh_compacted = &loh_compacted_p;
-#endif // MULTIPLE_HEAPS
+#endif // !MULTIPLE_HEAPS
 #endif // FEATURE_LOH_COMPACTION
 }
 
@@ -1440,7 +1411,6 @@ void gc_heap::walk_through_cards (int gen_number, void* mark_view, size_t* n_eph
     view.background_saved_lowest_address = background_saved_lowest_address;
     view.background_saved_highest_address = background_saved_highest_address;
     view.current_sweep_pos = current_sweep_pos;
-    view.offset_background_allocated = offsetof(heap_segment, background_allocated);
     view.background_planning = (current_c_gc_state == c_gc_state_planning) ? 1 : 0;
 #endif // BACKGROUND_GC
 
@@ -1492,14 +1462,6 @@ void gc_heap::relocate_survivors (int condemned_gen_number,
     view.mark_stack_bos = &mark_stack_bos;
     view.mark_stack_tos = mark_stack_tos;
     view.oldest_pinned_plug = &oldest_pinned_plug;
-    view.mark_size = sizeof(mark);
-    view.offset_mark_first = offsetof(mark, first);
-    view.offset_saved_pre_plug_info = offsetof(mark, saved_pre_p);
-    view.offset_saved_post_plug_info = offsetof(mark, saved_post_p);
-    view.offset_saved_pre_plug_relocation = offsetof(mark, saved_pre_plug_reloc);
-    view.offset_saved_post_plug_relocation = offsetof(mark, saved_post_plug_reloc);
-    view.offset_saved_pre_plug_relocation_start = offsetof(mark, saved_pre_plug_info_reloc_start);
-    view.offset_saved_post_plug_info_start = offsetof(mark, saved_post_plug_info_start);
     view.plug_and_gap_size = sizeof(plug_and_gap);
     view.gap_relocation_pair_size = sizeof(gap_reloc_pair);
     view.minimum_pre_pin_object_size = min_pre_pin_obj_size;

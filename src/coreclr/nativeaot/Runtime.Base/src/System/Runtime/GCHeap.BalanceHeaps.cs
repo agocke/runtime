@@ -14,10 +14,7 @@ namespace System.Runtime
         [StructLayout(LayoutKind.Sequential)]
         internal unsafe struct BalanceHeapsView
         {
-            internal byte** Heaps;
-            // The offset in the heap of the dynamic data of the generation.
-            internal nuint OffsetDynamicData;
-            internal nuint OffsetAllocContextCount;
+            internal HeapState** Heaps;
             // How much more space another heap needs to have for a thread to move to it.
             internal nuint Delta;
             internal int HeapCount;
@@ -27,6 +24,8 @@ namespace System.Runtime
             internal int Start;
             internal int End;
             internal int AllocCount;
+            // Only used for UOH.
+            internal int Generation;
         }
 
         // Returns the number of the heap that a thread should allocate its small objects on. Other threads can change the
@@ -184,13 +183,13 @@ namespace System.Runtime
         private static unsafe DynamicData* BalanceDynamicData(BalanceHeapsView* view, int heap)
         {
             Debug.Assert(heap >= 0);
-            return (DynamicData*)(view->Heaps[heap] + (nint)view->OffsetDynamicData);
+            return (DynamicData*)&view->Heaps[heap]->DynamicData + view->Generation;
         }
 
         private static unsafe nint BalanceNewAllocation(BalanceHeapsView* view, int heap) =>
             Volatile.Read(ref BalanceDynamicData(view, heap)->NewAllocation);
 
         private static unsafe int AllocContextCount(BalanceHeapsView* view, int heap) =>
-            Volatile.Read(ref *(int*)(view->Heaps[heap] + (nint)view->OffsetAllocContextCount));
+            Volatile.Read(ref view->Heaps[heap]->AllocationContextCount);
     }
 }

@@ -14,13 +14,6 @@ namespace System.Runtime
         internal unsafe struct PlanOlderView
         {
             internal ThreadGapView FreeLists;
-            internal nuint OffsetBucketDamageCount;
-            internal nuint OffsetBucketAddedHead;
-            internal nuint OffsetBucketAddedTail;
-            internal nuint OffsetGenerationFreeListAllocated;
-            internal nuint OffsetGenerationEndSegmentAllocated;
-            internal nuint OffsetGenerationAllocateEndSegment;
-            internal nuint OffsetGenerationSetBackgroundMarkBit;
 
             // The size of the free items that aren't restored if this GC ends up sweeping.
             internal nuint* RemovedWithoutUndo;
@@ -32,7 +25,6 @@ namespace System.Runtime
             internal byte* BackgroundSavedHighestAddress;
             internal byte* SegmentMappingTable;
             internal nuint SegmentMappingEntrySize;
-            internal nuint OffsetRegionBackgroundAllocated;
             internal nuint SweptRegionFlag;
             internal int SegmentShift;
             internal int IsBackgroundSweeping;
@@ -52,8 +44,8 @@ namespace System.Runtime
             // Plugs in the ephemeral generations get padding, so that they can be moved separately later on.
             nuint paddingSize = view->AlignedMinObjectSize;
             bool padFront = fromGeneration + 1 != view->MaxGeneration;
-            byte** pointer = (byte**)OlderField(view, view->OffsetGenerationAllocationPointer);
-            byte** limit = (byte**)OlderField(view, view->OffsetGenerationAllocationLimit);
+            byte** pointer = &view->OlderGeneration->AllocationContext.Pointer;
+            byte** limit = &view->OlderGeneration->AllocationContext.Limit;
             if (!PlugFits(view, size, *pointer, *limit, padFront, padTail: true) &&
                 !UseOlderFreeItem(view, older, size, padFront) &&
                 !UseEndOfOlderRegion(view, older, size, padFront))
@@ -62,7 +54,7 @@ namespace System.Runtime
             }
 
             byte* result = *pointer;
-            byte** contextStart = (byte**)OlderField(view, view->OffsetGenerationContextStartRegion);
+            byte** contextStart = &view->OlderGeneration->AllocationContextStartRegion;
             nint contextLength = (nint)(result - *contextStart);
             nuint padding = 0;
             if (padFront && (contextLength == 0 || contextLength >= DesiredPlugLength))
@@ -74,24 +66,24 @@ namespace System.Runtime
 
             *pointer = result + (nint)(size + padding);
             Debug.Assert(*pointer <= *limit);
-            *OlderField(view, view->OffsetGenerationFreeObjectSpace) += padding;
+            view->OlderGeneration->FreeObjectSpace += padding;
 
-            if (*(int*)OlderField(view, older->OffsetGenerationAllocateEndSegment) != 0)
+            if (view->OlderGeneration->AllocateEndSegment != 0)
             {
-                *OlderField(view, older->OffsetGenerationEndSegmentAllocated) += size;
+                view->OlderGeneration->EndSegmentAllocated += size;
             }
             else
             {
-                if (*(int*)OlderField(view, older->OffsetGenerationSetBackgroundMarkBit) != 0)
+                if (view->OlderGeneration->SetBackgroundMarkBit != 0)
                 {
                     *(nuint*)oldAddress |= PlanBackgroundMarkedBit;
                 }
 
-                *(byte**)OlderField(view, view->OffsetGenerationLastFreeListAllocated) = oldAddress;
-                *OlderField(view, older->OffsetGenerationFreeListAllocated) += size;
+                view->OlderGeneration->LastFreeListAllocated = oldAddress;
+                view->OlderGeneration->FreeListAllocated += size;
             }
 
-            *OlderField(view, view->OffsetGenerationAllocationSize) += size;
+            view->OlderGeneration->AllocationSize += size;
             return result + (nint)padding;
         }
 
@@ -118,13 +110,13 @@ namespace System.Runtime
             PlanPlugsView* view, PlanOlderView* older, uint bucketIndex, nuint size, bool padFront, bool isAddedList)
         {
             ThreadGapView* freeLists = &older->FreeLists;
-            byte* bucket = FreeListBucketAddress(freeLists, bucketIndex);
+            AllocationList* bucket = FreeListBucketAddress(freeLists, bucketIndex);
             bool discardIfNoFit = view->OlderDiscardsIfNoFit != 0;
 
             // The first bucket is not guaranteed to have an item that fits, so items that don't fit are dropped from it.
             bool isFirstBucket = bucketIndex == 0;
             bool dropIfNoFit = isFirstBucket || (discardIfNoFit && !isAddedList);
-            byte* item = *(byte**)(bucket + (nint)(isAddedList ? older->OffsetBucketAddedHead : freeLists->OffsetBucketHead));
+            byte* item = isAddedList ? bucket->AddedHead : bucket->Head;
             byte* previous = null;
             for (; item is not null; item = ((byte**)item)[2])
             {
@@ -161,12 +153,12 @@ namespace System.Runtime
 
                 if (older->IsBackgroundSweeping != 0 && freeLists->LinkPrevious != 0)
                 {
-                    *(int*)OlderField(view, older->OffsetGenerationSetBackgroundMarkBit) =
+                    view->OlderGeneration->SetBackgroundMarkBit =
                         NeedsBackgroundMarkBit(older, item) ? 1 : 0;
                 }
 
                 AdjustOlderLimit(view, older, item, itemSize);
-                *(int*)OlderField(view, older->OffsetGenerationAllocateEndSegment) = 0;
+                view->OlderGeneration->AllocateEndSegment = 0;
                 return true;
             }
 
@@ -176,7 +168,7 @@ namespace System.Runtime
         private static unsafe bool UseEndOfOlderRegion(PlanPlugsView* view, PlanOlderView* older, nuint size, bool padFront)
         {
             HeapSegment** allocationRegion =
-                (HeapSegment**)OlderField(view, view->OffsetGenerationAllocationSegment);
+                &view->OlderGeneration->AllocationSegment;
             while (true)
             {
                 HeapSegment* region = *allocationRegion;
@@ -189,7 +181,7 @@ namespace System.Runtime
                         *planAllocated + (nint)(size + (padFront ? view->AlignedMinObjectSize : 0))) != 0))
                 {
                     AdjustOlderLimit(view, older, *planAllocated, (nuint)(region->Committed - *planAllocated));
-                    *(int*)OlderField(view, older->OffsetGenerationAllocateEndSegment) = 1;
+                    view->OlderGeneration->AllocateEndSegment = 1;
                     *planAllocated = region->Committed;
                     return true;
                 }
@@ -203,17 +195,17 @@ namespace System.Runtime
                 }
 
                 *allocationRegion = nextRegion;
-                *(byte**)OlderField(view, view->OffsetGenerationAllocationPointer) = nextRegion->Mem;
-                *(byte**)OlderField(view, view->OffsetGenerationAllocationLimit) = nextRegion->Mem;
+                view->OlderGeneration->AllocationContext.Pointer = nextRegion->Mem;
+                view->OlderGeneration->AllocationContext.Limit = nextRegion->Mem;
             }
         }
 
         // Moves the allocation context of the older generation, and gives back what wasn't used of the previous one.
         private static unsafe void AdjustOlderLimit(PlanPlugsView* view, PlanOlderView* older, byte* start, nuint limitSize)
         {
-            byte** pointer = (byte**)OlderField(view, view->OffsetGenerationAllocationPointer);
-            byte** limit = (byte**)OlderField(view, view->OffsetGenerationAllocationLimit);
-            HeapSegment* region = *(HeapSegment**)OlderField(view, view->OffsetGenerationAllocationSegment);
+            byte** pointer = &view->OlderGeneration->AllocationContext.Pointer;
+            byte** limit = &view->OlderGeneration->AllocationContext.Limit;
+            HeapSegment* region = view->OlderGeneration->AllocationSegment;
             byte** planAllocated = RegionPlanAllocated(view, region);
             if (*limit != start || start != *planAllocated)
             {
@@ -229,7 +221,7 @@ namespace System.Runtime
                 }
 
                 *pointer = start;
-                *(byte**)OlderField(view, view->OffsetGenerationContextStartRegion) = start;
+                view->OlderGeneration->AllocationContextStartRegion = start;
             }
 
             *limit = start + (nint)limitSize;
@@ -238,7 +230,7 @@ namespace System.Runtime
         private static unsafe void FreeRestOfOlderContext(PlanPlugsView* view, PlanOlderView* older, byte* hole, nuint size)
         {
             ThreadGapView* freeLists = &older->FreeLists;
-            byte* contextStart = *(byte**)OlderField(view, view->OffsetGenerationContextStartRegion);
+            byte* contextStart = view->OlderGeneration->AllocationContextStartRegion;
             nuint allocatedSize = (nuint)(hole - contextStart);
             nuint minObjectSize = view->AlignedMinObjectSize;
 
@@ -288,7 +280,7 @@ namespace System.Runtime
             // Record the size of the filler. Compaction makes it a free object after it moved the plug.
             *freeLists->FreeObjectSpace += fillerSize;
             *(nuint*)(contextStart + (nint)minFreeItemWithoutPrevious) = fillerSize;
-            MarkFreeObjectInCompact(view, *(byte**)OlderField(view, view->OffsetGenerationLastFreeListAllocated));
+            MarkFreeObjectInCompact(view, view->OlderGeneration->LastFreeListAllocated);
         }
 
         private static unsafe void MarkFreeObjectInCompact(PlanPlugsView* view, byte* oldAddress)
@@ -298,13 +290,13 @@ namespace System.Runtime
             nuint pinIndex = *view->SavedPinnedPlugIndex;
             if (pinIndex != ~(nuint)0)
             {
-                byte* entry = PinnedPlugEntry(view, pinIndex);
-                byte* savedPlugAndGap = *(byte**)(entry + (nint)view->OffsetMarkFirst) - (nint)PlanPlugAndGapSize;
+                PinnedPlug* entry = PinnedPlugEntry(view, pinIndex);
+                byte* savedPlugAndGap = entry->First - (nint)PlanPlugAndGapSize;
                 nuint offset = unchecked((nuint)(oldAddress - savedPlugAndGap));
                 if (offset < PlanGapRelocationPairSize)
                 {
                     Debug.Assert(offset <= PlanPlugAndGapSize - view->AlignedMinObjectSize);
-                    header = entry + (nint)(view->OffsetSavedPrePlugRelocation + offset);
+                    header = (byte*)&entry->SavedPrePlugRelocation + (nint)offset;
                 }
             }
 
@@ -325,9 +317,9 @@ namespace System.Runtime
             *freeLists->FreeListSpace += size;
 
             bool isDoublyLinked = freeLists->LinkPrevious != 0;
-            byte* bucket = FreeListBucketAddress(freeLists, FirstSuitableBucket(freeLists, size));
-            byte** head = (byte**)(bucket + (nint)(isDoublyLinked ? older->OffsetBucketAddedHead : freeLists->OffsetBucketHead));
-            byte** tail = (byte**)(bucket + (nint)(isDoublyLinked ? older->OffsetBucketAddedTail : freeLists->OffsetBucketTail));
+            AllocationList* bucket = FreeListBucketAddress(freeLists, FirstSuitableBucket(freeLists, size));
+            byte** head = isDoublyLinked ? &bucket->AddedHead : &bucket->Head;
+            byte** tail = isDoublyLinked ? &bucket->AddedTail : &bucket->Tail;
             byte** links = (byte**)item;
             links[2] = *head;
             links[-1] = (byte*)FreeListEmpty;
@@ -349,10 +341,10 @@ namespace System.Runtime
 
         // With undo, the previous item records what it was linked to. The list is repaired from that if this GC sweeps.
         private static unsafe void UnlinkFreeItem(
-            PlanOlderView* older, byte* bucket, byte* item, byte* previous, bool useUndo, bool repairLinks)
+            PlanOlderView* older, AllocationList* bucket, byte* item, byte* previous, bool useUndo, bool repairLinks)
         {
-            byte** head = (byte**)(bucket + (nint)older->FreeLists.OffsetBucketHead);
-            byte** tail = (byte**)(bucket + (nint)older->FreeLists.OffsetBucketTail);
+            byte** head = &bucket->Head;
+            byte** tail = &bucket->Tail;
             byte* next = ((byte**)item)[2];
             if (previous is not null)
             {
@@ -361,7 +353,7 @@ namespace System.Runtime
                 {
                     Debug.Assert(previousLinks[2] == item);
                     previousLinks[-1] = item;
-                    (*(nuint*)(bucket + (nint)older->OffsetBucketDamageCount))++;
+                    bucket->DamageCount++;
                 }
 
                 previousLinks[2] = next;
@@ -384,10 +376,10 @@ namespace System.Runtime
             Debug.Assert(*head is not null || *tail is null);
         }
 
-        private static unsafe void UnlinkAddedFreeItem(PlanOlderView* older, byte* bucket, byte* item, byte* previous)
+        private static unsafe void UnlinkAddedFreeItem(PlanOlderView* older, AllocationList* bucket, byte* item, byte* previous)
         {
             byte** links = (byte**)item;
-            byte** tail = (byte**)(bucket + (nint)older->OffsetBucketAddedTail);
+            byte** tail = &bucket->AddedTail;
             byte* next = links[2];
             Debug.Assert(links[3] == previous);
             if (previous is not null)
@@ -396,7 +388,7 @@ namespace System.Runtime
             }
             else
             {
-                *(byte**)(bucket + (nint)older->OffsetBucketAddedHead) = next;
+                bucket->AddedHead = next;
             }
 
             if (next is not null)
@@ -425,7 +417,7 @@ namespace System.Runtime
             {
                 // The region can have free space beyond its background allocated.
                 return address >= older->CurrentSweepPosition &&
-                    address < *(byte**)((byte*)sweepRegion + (nint)older->OffsetRegionBackgroundAllocated);
+                    address < sweepRegion->BackgroundAllocated;
             }
 
             // The mark array isn't committed for the regions that were allocated during the background mark.
@@ -437,13 +429,10 @@ namespace System.Runtime
             // This is null for regions that were allocated during the background sweep.
             HeapSegment* region = GetRegionInfoForAddress(
                 older->SegmentMappingTable, older->SegmentMappingEntrySize, older->SegmentShift, address);
-            byte* backgroundAllocated = *(byte**)((byte*)region + (nint)older->OffsetRegionBackgroundAllocated);
+            byte* backgroundAllocated = region->BackgroundAllocated;
             return backgroundAllocated is not null &&
                 address < backgroundAllocated &&
                 (region->Flags & older->SweptRegionFlag) == 0;
         }
-
-        private static unsafe nuint* OlderField(PlanPlugsView* view, nuint offset) =>
-            (nuint*)(view->OlderGeneration + (nint)offset);
     }
 }

@@ -5369,8 +5369,6 @@ allocation_state gc_heap::try_allocate_more_space (alloc_context* acontext, size
 struct balance_heaps_view
 {
     gc_heap** heaps;
-    size_t offset_dynamic_data;
-    size_t offset_alloc_context_count;
     size_t delta;
     int32_t heap_count;
     int32_t org_hp_num;
@@ -5378,10 +5376,12 @@ struct balance_heaps_view
     int32_t start;
     int32_t end;
     int32_t alloc_count;
+    // Only used for UOH.
+    int32_t generation;
 };
 
-static_assert(offsetof(balance_heaps_view, heap_count) == sizeof(size_t) * 4);
-static_assert(offsetof(balance_heaps_view, alloc_count) == sizeof(size_t) * 4 + sizeof(int32_t) * 5);
+static_assert(offsetof(balance_heaps_view, heap_count) == sizeof(size_t) * 2);
+static_assert(offsetof(balance_heaps_view, alloc_count) == sizeof(size_t) * 2 + sizeof(int32_t) * 5);
 static_assert(offsetof(dynamic_data, new_allocation) == 0);
 
 extern "C" int32_t F_CALL_CONV RhpGCHeapSelectAllocHeap(balance_heaps_view* view);
@@ -5515,8 +5515,6 @@ void gc_heap::balance_heaps (alloc_context* acontext)
 #ifdef BALANCE_HEAPS_IN_CSHARP
                 balance_heaps_view view{};
                 view.heaps = g_heaps;
-                view.offset_dynamic_data = offsetof(gc_heap, dynamic_data_table);
-                view.offset_alloc_context_count = offsetof(gc_heap, alloc_context_count);
                 view.delta = delta;
                 view.heap_count = n_heaps;
                 view.org_hp_num = org_hp_num;
@@ -5746,7 +5744,7 @@ gc_heap* gc_heap::balance_heaps_uoh (alloc_context* acontext, size_t alloc_size,
     UNREFERENCED_PARAMETER(alloc_size);
     balance_heaps_view view{};
     view.heaps = g_heaps;
-    view.offset_dynamic_data = offsetof(gc_heap, dynamic_data_table) + sizeof (dynamic_data) * generation_num;
+    view.generation = generation_num;
     view.heap_count = n_heaps;
     view.home_hp_num = heap_select::select_heap (acontext);
     heap_select::get_heap_range_for_heap (view.home_hp_num, &view.start, &view.end);

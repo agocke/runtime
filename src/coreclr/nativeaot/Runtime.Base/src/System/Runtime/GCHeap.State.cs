@@ -15,7 +15,39 @@ namespace System.Runtime
         private const int GlobalStateSize = 1024;
         // HEAP_SEGMENT_SIZE in gcstate.h
         private const int HeapSegmentSize = 184;
+        // PINNED_PLUG_SIZE in gcstate.h
+        private const int PinnedPlugSize = 144;
 #endif
+
+        // Corresponds to gap_reloc_pair, the memory in front of a plug that the plan phase uses.
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct GapRelocationPair
+        {
+            internal nuint Gap;
+            internal nint Relocation;
+            internal short Left;
+            internal short Right;
+        }
+
+        // Corresponds to mark.
+        [StructLayout(LayoutKind.Sequential)]
+        internal unsafe struct PinnedPlug
+        {
+            internal byte* First;
+            internal nuint Length;
+            internal GapRelocationPair SavedPrePlug;
+            internal GapRelocationPair SavedPrePlugRelocation;
+            internal GapRelocationPair SavedPostPlug;
+            internal GapRelocationPair SavedPostPlugRelocation;
+            internal byte* SavedPrePlugInfoRelocationStart;
+            internal byte* SavedPostPlugInfoStart;
+            internal byte* AllocationContextStartRegion;
+            internal int SavedPrePlugInfo;
+            internal int SavedPostPlugInfo;
+#if DEBUG
+            internal GapRelocationPair SavedPostPlugDebug;
+#endif
+        }
 
         // A bucket of a free list. Corresponds to alloc_list.
         [StructLayout(LayoutKind.Sequential)]
@@ -183,7 +215,7 @@ namespace System.Runtime
             internal int DecidePromoteGen1Pins;
             internal byte NoGCOutOfMemory;
             internal HeapSegment* SavedLohSegmentNoGC;
-            internal byte* MinFreeListList; // Server GC only.
+            internal FreeItemList* MinFreeListList; // Server GC only.
             internal nuint FreeListItemsRethreadedInStage2; // Server GC only.
             internal nuint* FreeListSpacePerHeap; // Server GC only.
             internal int CurrentBackgroundGCState;
@@ -224,7 +256,7 @@ namespace System.Runtime
             internal nuint BackgroundSohAllocationCount;
             internal int UohAllocationThreadCount;
             internal nuint MarkStackArrayLength;
-            internal byte* MarkStackArray;
+            internal PinnedPlug* MarkStackArray;
             internal int GenerationSkipRatio;
             internal int Gen0MustClearBricks;
             internal HeapSegment* FreeableUohSegment;
@@ -238,7 +270,7 @@ namespace System.Runtime
             internal HeapSegment* FreeableSohSegment;
             internal nuint LohPinnedQueueLength;
             internal int LohPinnedQueueDecay;
-            internal byte* LohPinnedQueue;
+            internal PinnedPlug* LohPinnedQueue;
             internal int Gen0BricksCleared;
             internal byte* AllocAllocated;
             internal HeapSegment* EphemeralHeapSegment;

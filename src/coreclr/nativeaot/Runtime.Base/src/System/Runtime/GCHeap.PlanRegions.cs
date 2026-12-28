@@ -30,7 +30,7 @@ namespace System.Runtime
         private static unsafe void ProcessLastUnpinnedRegion(PlanPlugsView* view, int planGeneration, int nextPlanGeneration)
         {
             HeapSegment* region = *AllocationRegion(view);
-            byte* pointer = *ConsingField(view, view->OffsetGenerationAllocationPointer);
+            byte* pointer = view->ConsingGeneration->AllocationContext.Pointer;
             Debug.Assert(pointer >= region->Mem && pointer <= region->Reserved);
 
             // An unused region can be used for the next generation.
@@ -62,7 +62,7 @@ namespace System.Runtime
         private static unsafe void SkipPinsInAllocationRegion(PlanPlugsView* view, int planGeneration)
         {
             HeapSegment* region = *AllocationRegion(view);
-            byte** pointer = ConsingField(view, view->OffsetGenerationAllocationPointer);
+            byte** pointer = &view->ConsingGeneration->AllocationContext.Pointer;
             nuint skippedLength = 0;
             while (*view->MarkStackBottom != *view->MarkStackTop)
             {
@@ -90,7 +90,7 @@ namespace System.Runtime
             Debug.Assert(planGeneration == 0 || (view->Promotion == 0 && planGeneration == -1));
             Debug.Assert(*view->SpecialSweep == 0 || *view->MarkStackBottom == *view->MarkStackTop);
 
-            byte** pointer = ConsingField(view, view->OffsetGenerationAllocationPointer);
+            byte** pointer = &view->ConsingGeneration->AllocationContext.Pointer;
             if (planGeneration == -1)
             {
                 planGeneration = 0;
@@ -108,7 +108,7 @@ namespace System.Runtime
                         Debug.Assert(*view->MarkStackBottom == *view->MarkStackTop);
                         *AllocationRegion(view) = null;
                         *pointer = null;
-                        *ConsingField(view, view->OffsetGenerationAllocationLimit) = null;
+                        view->ConsingGeneration->AllocationContext.Limit = null;
                     }
                 }
             }
@@ -128,13 +128,13 @@ namespace System.Runtime
                     Debug.Assert(*view->MarkStackBottom == *view->MarkStackTop);
                     *AllocationRegion(view) = null;
                     *pointer = null;
-                    *ConsingField(view, view->OffsetGenerationAllocationLimit) = null;
+                    view->ConsingGeneration->AllocationContext.Limit = null;
                 }
             }
 
             bool promoteGen1Pins = view->DecidePromoteGen1Pins != 0 && ShouldPromoteGen1Pins(view);
             *view->OldestPinnedCompactBeforeAdvance =
-                *PlanGenerationField(view, view->MaxGeneration, view->OffsetGenerationPinnedCompactSize);
+                view->GenerationTable[view->MaxGeneration].PinnedAllocationCompactSize;
 
             int emptyRegions = 0;
             bool hasLargePin = false;
@@ -160,7 +160,7 @@ namespace System.Runtime
                 nuint plugLength = SkipPinnedPlug(view, out nuint freeSize);
                 hasLargePin |= plugLength >= DemotionPlugLengthThreshold;
                 AddPlannedGen0FreeSpace(view, freeSize);
-                *ConsingField(view, view->OffsetGenerationAllocationLimit) = *pointer;
+                view->ConsingGeneration->AllocationContext.Limit = *pointer;
             }
 
             HeapSegment* currentRegion = *AllocationRegion(view);
@@ -251,7 +251,7 @@ namespace System.Runtime
                 }
             }
 
-            nuint survivedSize = *DynamicDataField(view, view->MaxGeneration - 1, view->OffsetSurvivedSize);
+            nuint survivedSize = view->DynamicDataTable[view->MaxGeneration - 1].SurvivedSize;
             if (totalSize == 0 || survivedSize == 0)
             {
                 return false;
@@ -294,10 +294,10 @@ namespace System.Runtime
                 return;
             }
 
-            *PlanGenerationField(view, fromGeneration + 1, view->OffsetGenerationPinnedSweepSize) += length;
+            view->GenerationTable[fromGeneration + 1].PinnedAllocationSweepSize += length;
             if (fromGeneration < toGeneration)
             {
-                *PlanGenerationField(view, toGeneration, view->OffsetGenerationPinnedCompactSize) += length;
+                view->GenerationTable[toGeneration].PinnedAllocationCompactSize += length;
             }
         }
 
@@ -305,16 +305,16 @@ namespace System.Runtime
         // the size of the free space in front of the plug.
         private static unsafe nuint SkipPinnedPlug(PlanPlugsView* view, out nuint freeSize)
         {
-            byte** pointer = ConsingField(view, view->OffsetGenerationAllocationPointer);
-            byte* entry = PinnedPlugEntry(view, (*view->MarkStackBottom)++);
-            byte* plug = *(byte**)(entry + (nint)view->OffsetMarkFirst);
-            nuint* entryLength = (nuint*)(entry + (nint)view->OffsetMarkLength);
+            byte** pointer = &view->ConsingGeneration->AllocationContext.Pointer;
+            PinnedPlug* entry = PinnedPlugEntry(view, (*view->MarkStackBottom)++);
+            byte* plug = entry->First;
+            nuint* entryLength = &entry->Length;
             nuint plugLength = *entryLength;
 
             freeSize = (nuint)(plug - *pointer);
             Debug.Assert(freeSize == 0 || freeSize >= view->AlignedMinObjectSize);
             *entryLength = freeSize;
-            *(byte**)(entry + (nint)view->OffsetMarkContextStartRegion) = *pointer;
+            entry->AllocationContextStartRegion = *pointer;
             *pointer = plug + (nint)plugLength;
             return plugLength;
         }
@@ -356,15 +356,15 @@ namespace System.Runtime
         }
 
         private static unsafe bool IsSweptInPlan(PlanPlugsView* view, HeapSegment* region) =>
-            *((byte*)region + (nint)view->OffsetRegionSweptInPlan) != 0;
+            region->SweptInPlan != 0;
 
         private static unsafe int RegionPinnedSurvived(PlanPlugsView* view, HeapSegment* region) =>
-            *(int*)((byte*)region + (nint)view->OffsetRegionPinnedSurvived);
+            region->PinnedSurvived;
 
         private static unsafe byte** RegionPlanAllocated(PlanPlugsView* view, HeapSegment* region) =>
-            (byte**)((byte*)region + (nint)view->OffsetRegionPlanAllocated);
+            &region->PlanAllocated;
 
         private static unsafe HeapSegment** AllocationRegion(PlanPlugsView* view) =>
-            (HeapSegment**)ConsingField(view, view->OffsetGenerationAllocationSegment);
+            &view->ConsingGeneration->AllocationSegment;
     }
 }

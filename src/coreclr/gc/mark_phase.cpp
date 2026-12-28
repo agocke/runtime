@@ -101,14 +101,12 @@ struct survived_bytes_view
     size_t** survived_per_region;
     size_t** old_card_survived_per_region;
     uint8_t* lowest_address;
-    size_t offset_survived;
-    size_t offset_old_card_survived;
     int heap_count;
     int segment_shift;
 };
 
 static_assert(offsetof(mark_list_pieces_view, segment_shift) == sizeof(void*) * 8);
-static_assert(offsetof(survived_bytes_view, segment_shift) == sizeof(void*) * 5 + sizeof(int));
+static_assert(offsetof(survived_bytes_view, segment_shift) == sizeof(void*) * 3 + sizeof(int));
 
 extern "C" uint8_t** F_CALL_CONV RhpGCHeapEqualizeMarkLists(
     uint8_t** first_mark_list,
@@ -1435,8 +1433,6 @@ void gc_heap::sync_promoted_bytes()
     view.survived_per_region = survived;
     view.old_card_survived_per_region = old_card_survived;
     view.lowest_address = g_gc_lowest_address;
-    view.offset_survived = offsetof(heap_segment, survived);
-    view.offset_old_card_survived = offsetof(heap_segment, old_card_survived);
     view.heap_count = n_heaps;
     view.segment_shift = min_segment_size_shr;
 #endif // RELOCATE_COMPACT_IN_CSHARP
@@ -1507,17 +1503,12 @@ struct equalize_regions_view
     int* next_heap_in_size_class;
     uint8_t* seg_mapping_table;
     size_t seg_mapping_entry_size;
-    size_t offset_start_segment;
-    size_t offset_tail_region;
-    size_t offset_tail_ro_region;
-    size_t offset_heap;
-    size_t offset_survived;
     size_t region_header_size;
     int heap_count;
     int segment_shift;
 };
 
-static_assert(offsetof(equalize_regions_view, segment_shift) == sizeof(void*) * 13 + sizeof(int));
+static_assert(offsetof(equalize_regions_view, segment_shift) == sizeof(void*) * 8 + sizeof(int));
 
 extern "C" void F_CALL_CONV RhpGCHeapEqualizePromotedBytes(equalize_regions_view* view);
 extern "C" void F_CALL_CONV RhpGCHeapSetAllocatedAsSurvived(equalize_regions_view* view);
@@ -1541,11 +1532,6 @@ void gc_heap::init_equalize_regions_view (equalize_regions_view* view, equalize_
     view->generations = heaps->generations;
     view->seg_mapping_table = reinterpret_cast<uint8_t*>(seg_mapping_table);
     view->seg_mapping_entry_size = sizeof(seg_mapping);
-    view->offset_start_segment = offsetof(generation, start_segment);
-    view->offset_tail_region = offsetof(generation, tail_region);
-    view->offset_tail_ro_region = offsetof(generation, tail_ro_region);
-    view->offset_heap = offsetof(heap_segment, heap);
-    view->offset_survived = offsetof(heap_segment, survived);
     view->region_header_size = sizeof(aligned_plug_and_gap);
     view->heap_count = heap_count;
     view->segment_shift = min_segment_size_shr;

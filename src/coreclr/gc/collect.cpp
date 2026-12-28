@@ -62,8 +62,6 @@ wait_full_gc_status gc_heap::full_gc_wait (GCEvent *event, int time_out_ms)
 struct desired_allocation_view
 {
     uint8_t** heaps;
-    size_t offset_dynamic_data;
-    size_t offset_last_alloc;
     size_t* smoothed_desired_total;
     size_t collection_count;
     size_t alignment_constant;
@@ -71,15 +69,14 @@ struct desired_allocation_view
     size_t already_consumed_per_heap;
     int32_t n_heaps;
     int32_t adjust_for_consumed_p;
+    int32_t gen_number;
+    int32_t set_last_alloc_p;
 };
 
 struct ephemeral_range_view
 {
     uint8_t** heaps;
     uint8_t* generations;
-    size_t offset_generations;
-    size_t generation_size;
-    size_t offset_start_segment;
     size_t region_header_size;
     uint8_t* lowest_address;
     uint8_t* highest_address;
@@ -106,9 +103,6 @@ static_assert(sizeof(gc_generation_data) == sizeof(size_t) * 10);
 struct condemn_decisions_view
 {
     uint8_t** heaps;
-    size_t offset_condemned_generation_num;
-    size_t offset_elevation_requested;
-    size_t offset_blocking_collection;
     int32_t heap_count;
     int32_t condemned_generation;
     int32_t evaluate_elevation_p;
@@ -139,10 +133,6 @@ struct provisional_mode_view
     uint8_t** heaps;
     uint8_t* generations;
     dynamic_data* dynamic_data_table;
-    size_t offset_generation_table;
-    size_t offset_dynamic_data;
-    size_t generation_size;
-    size_t offset_start_segment;
     size_t total_heap_size;
     size_t full_compacting_gc_count;
     size_t triggered_gc_count;
@@ -174,9 +164,9 @@ static_assert(offsetof(last_recorded_gc_info, heap_size) ==
     sizeof(size_t) * 8 + sizeof(recorded_generation_info) * total_generation_count);
 static_assert(offsetof(last_recorded_gc_info, concurrent) ==
     offsetof(last_recorded_gc_info, heap_size) + sizeof(size_t) * 2 + sizeof(uint32_t) + 2);
-static_assert(offsetof(condemn_decisions_view, blocking_collection_p) == sizeof(size_t) * 4 + sizeof(int32_t) * 3);
+static_assert(offsetof(condemn_decisions_view, blocking_collection_p) == sizeof(size_t) + sizeof(int32_t) * 3);
 static_assert(offsetof(gc_info_view, bgc_initialized_p) == sizeof(size_t) * 13);
-static_assert(offsetof(provisional_mode_view, provisional_mode_p) == sizeof(size_t) * 14 + sizeof(int32_t) * 3);
+static_assert(offsetof(provisional_mode_view, provisional_mode_p) == sizeof(size_t) * 10 + sizeof(int32_t) * 3);
 static_assert(gc_type_blocking == 1);
 static_assert(gc_type_background == 2);
 static_assert(reason_oos_soh == 5);
@@ -207,13 +197,6 @@ void gc_heap::init_generation_accounting_view (generation_accounting_view* view)
     view->dynamic_data_table = dynamic_data_table;
     view->records = get_gc_data_per_heap()->gen_data;
     view->generations = reinterpret_cast<uint8_t*>(generation_table);
-    view->generation_size = sizeof (generation);
-    view->offset_start_segment = offsetof(generation, start_segment);
-    view->offset_free_list_space = offsetof(generation, free_list_space);
-    view->offset_free_obj_space = offsetof(generation, free_obj_space);
-    view->offset_allocation_size = offsetof(generation, allocation_size);
-    view->offset_pinned_allocation_compact_size = offsetof(generation, pinned_allocation_compact_size);
-    view->offset_pinned_allocation_sweep_size = offsetof(generation, pinned_allocation_sweep_size);
 }
 
 #ifdef MULTIPLE_HEAPS
@@ -222,7 +205,7 @@ void gc_heap::equalize_desired_allocation (int gen, bool end_of_bgc_p)
 {
     desired_allocation_view view{};
     view.heaps = reinterpret_cast<uint8_t**>(g_heaps);
-    view.offset_dynamic_data = offsetof(gc_heap, dynamic_data_table) + sizeof (dynamic_data) * gen;
+    view.gen_number = gen;
     view.alignment_constant = get_alignment_constant (!end_of_bgc_p && (gen <= max_generation));
     view.n_heaps = n_heaps;
     // for gen 1 and gen 2, there may have been some incoming size
@@ -236,7 +219,7 @@ void gc_heap::equalize_desired_allocation (int gen, bool end_of_bgc_p)
 
     if (gen == 0)
     {
-        view.offset_last_alloc = offsetof(gc_heap, fgn_last_alloc);
+        view.set_last_alloc_p = TRUE;
         if (!heap_hard_limit
 #ifdef DYNAMIC_HEAP_COUNT
             && (dynamic_adaptation_mode != dynamic_adaptation_to_application_sizes)
@@ -1156,9 +1139,6 @@ void gc_heap::garbage_collect (int n)
 #ifdef RELOCATE_COMPACT_IN_CSHARP
         condemn_decisions_view decisions{};
         decisions.heaps = reinterpret_cast<uint8_t**>(g_heaps);
-        decisions.offset_condemned_generation_num = offsetof(gc_heap, condemned_generation_num);
-        decisions.offset_elevation_requested = offsetof(gc_heap, elevation_requested);
-        decisions.offset_blocking_collection = offsetof(gc_heap, blocking_collection);
         decisions.heap_count = n_heaps;
         RhpGCHeapMergeCondemnDecisions (&decisions);
         settings.condemned_generation = decisions.condemned_generation;
@@ -1580,14 +1560,11 @@ void gc_heap::compute_gc_and_ephemeral_range (int condemned_gen_number, bool end
     ephemeral_range_view view{};
 #ifdef MULTIPLE_HEAPS
     view.heaps = reinterpret_cast<uint8_t**>(g_heaps);
-    view.offset_generations = offsetof(gc_heap, generation_table);
     view.n_heaps = n_heaps;
 #else //MULTIPLE_HEAPS
     view.generations = reinterpret_cast<uint8_t*>(generation_table);
     view.n_heaps = 1;
 #endif //MULTIPLE_HEAPS
-    view.generation_size = sizeof (generation);
-    view.offset_start_segment = offsetof(generation, start_segment);
     view.region_header_size = sizeof (aligned_plug_and_gap);
     view.lowest_address = g_gc_lowest_address;
     view.highest_address = g_gc_highest_address;
@@ -1949,16 +1926,12 @@ void gc_heap::do_post_gc()
         pm_view.settings = &settings;
 #ifdef MULTIPLE_HEAPS
         pm_view.heaps = reinterpret_cast<uint8_t**>(g_heaps);
-        pm_view.offset_generation_table = offsetof(gc_heap, generation_table);
-        pm_view.offset_dynamic_data = offsetof(gc_heap, dynamic_data_table);
         pm_view.heap_count = n_heaps;
 #else //MULTIPLE_HEAPS
         pm_view.generations = reinterpret_cast<uint8_t*>(generation_table);
         pm_view.dynamic_data_table = dynamic_data_table;
         pm_view.heap_count = 1;
 #endif //MULTIPLE_HEAPS
-        pm_view.generation_size = sizeof (generation);
-        pm_view.offset_start_segment = offsetof(generation, start_segment);
         pm_view.total_heap_size = last_gc_info->heap_size;
         pm_view.full_compacting_gc_count = full_gc_counts[gc_type_compacting];
         pm_view.triggered_gc_count = provisional_triggered_gc_count;

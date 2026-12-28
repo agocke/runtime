@@ -17,17 +17,17 @@ namespace System.Runtime
         internal unsafe struct PlanPlugsView
         {
             internal byte* Heap;
-            internal byte* GenerationTable;
-            internal byte* DynamicDataTable;
-            internal byte* ConsingGeneration;
+            internal Generation* GenerationTable;
+            internal DynamicData* DynamicDataTable;
+            internal Generation* ConsingGeneration;
 
             // Null when the oldest generation is condemned.
-            internal byte* OlderGeneration;
+            internal Generation* OlderGeneration;
             internal PlanOlderView* Older;
             internal PlanEnterView* Enter;
             internal PlanStartView* Start;
             internal PlanUndoView* Undo;
-            internal byte** MarkStackArray;
+            internal PinnedPlug** MarkStackArray;
             internal nuint* MarkStackLength;
             internal nuint* MarkStackTop;
             internal nuint* MarkStackBottom;
@@ -44,34 +44,6 @@ namespace System.Runtime
             // Null in builds that don't verify the pinned queue.
             internal int* VerifyPinnedQueue;
 
-            internal nuint GenerationSize;
-            internal nuint DynamicDataSize;
-            internal nuint MarkSize;
-            internal nuint OffsetMarkFirst;
-            internal nuint OffsetMarkLength;
-            internal nuint OffsetSavedPrePlug;
-            internal nuint OffsetSavedPrePlugRelocation;
-            internal nuint OffsetSavedPostPlug;
-            internal nuint OffsetSavedPostPlugRelocation;
-            internal nuint OffsetSavedPostPlugInfoStart;
-            internal nuint OffsetSavedPrePlugInfo;
-            internal nuint OffsetSavedPostPlugInfo;
-
-            // Zero in builds that don't verify the pinned queue.
-            internal nuint OffsetSavedPostPlugDebug;
-            internal nuint OffsetRegionSavedAllocated;
-            internal nuint OffsetRegionSurvived;
-            internal nuint OffsetRegionPinnedSurvived;
-            internal nuint OffsetRegionSweptInPlan;
-            internal nuint OffsetGenerationStartSegment;
-            internal nuint OffsetGenerationAllocationPointer;
-            internal nuint OffsetGenerationAllocationLimit;
-            internal nuint OffsetGenerationLastFreeListAllocated;
-            internal nuint OffsetSurvivedSize;
-            internal nuint OffsetPinnedSurvivedSize;
-            internal nuint OffsetArtificialPinnedSurvivedSize;
-            internal nuint OffsetAddedPinnedSize;
-            internal nuint OffsetPaddingSize;
             internal nuint AlignedMinObjectSize;
             internal nuint MinimumPrePinObjectSize;
             internal nuint PageSize;
@@ -79,16 +51,6 @@ namespace System.Runtime
             internal byte* Gen0LargeChunkFound;
             internal nuint Gen0LargeChunkSize;
             internal nuint MaximumPaddedPlugSize;
-            internal nuint OffsetMarkContextStartRegion;
-            internal nuint OffsetRegionPlanAllocated;
-            internal nuint OffsetRegionGenerationNumber;
-            internal nuint OffsetGenerationAllocationSegment;
-            internal nuint OffsetGenerationContextStartRegion;
-            internal nuint OffsetGenerationCondemnedAllocated;
-            internal nuint OffsetGenerationAllocationSize;
-            internal nuint OffsetGenerationFreeObjectSpace;
-            internal nuint OffsetGenerationPinnedSweepSize;
-            internal nuint OffsetGenerationPinnedCompactSize;
             internal int* RegionsPerGeneration;
             internal int* PlannedRegionsPerGeneration;
             internal int* NewGen0RegionsInPlugPlanning;
@@ -185,9 +147,7 @@ namespace System.Runtime
         }
 
         private static unsafe HeapSegment* FirstPlanRegion(PlanPlugsView* view, int generation) =>
-            HeapSegmentReadWrite(*(HeapSegment**)(
-                GenerationAddress(view->GenerationTable, view->GenerationSize, generation) +
-                (nint)view->OffsetGenerationStartSegment));
+            HeapSegmentReadWrite(view->GenerationTable[generation].StartSegment);
 
         private static unsafe void EnterPlanRegion(PlanPlugsView* view, PlanPlugsState* state, HeapSegment* region)
         {
@@ -218,8 +178,8 @@ namespace System.Runtime
             HeapSegment* region = state->Region;
             if (IsSweptInPlan(view, region))
             {
-                *DynamicDataField(view, state->OldGeneration, view->OffsetSurvivedSize) +=
-                    *(nuint*)((byte*)region + (nint)view->OffsetRegionSurvived);
+                view->DynamicDataTable[state->OldGeneration].SurvivedSize +=
+                    region->Survived;
             }
             else
             {
@@ -231,7 +191,7 @@ namespace System.Runtime
                 state->Tree = null;
             }
 
-            *(int*)((byte*)region + (nint)view->OffsetRegionPinnedSurvived) = state->PinnedSurvivedInRegion;
+            region->PinnedSurvived = state->PinnedSurvivedInRegion;
             state->PinnedSurvivedInRegion = 0;
             if (region->Mem == region->Allocated)
             {
@@ -285,7 +245,7 @@ namespace System.Runtime
                 view->CondemnedGeneration == view->MaxGeneration &&
                 plugSize > 8 * view->PageSize)
             {
-                nint relocation = (nint)(plugStart - *ConsingField(view, view->OffsetGenerationAllocationPointer));
+                nint relocation = (nint)(plugStart - view->ConsingGeneration->AllocationContext.Pointer);
                 if (relocation > 0 && (nuint)relocation < plugSize / 16)
                 {
                     // Unpinned plugs always end at a gap or a pinned plug.
@@ -305,7 +265,7 @@ namespace System.Runtime
                 }
             }
 
-            *DynamicDataField(view, state->OldGeneration, view->OffsetSurvivedSize) += plugSize;
+            view->DynamicDataTable[state->OldGeneration].SurvivedSize += plugSize;
 
             byte* newAddress = null;
             if (!state->IsPinned)
@@ -323,7 +283,7 @@ namespace System.Runtime
                 else if (newAddress is not null && IsPlanMarked(plugStart))
                 {
                     // The allocators set the mark bit of a plug that has padding in front of it.
-                    *DynamicDataField(view, state->OldGeneration, view->OffsetPaddingSize) += view->AlignedMinObjectSize;
+                    view->DynamicDataTable[state->OldGeneration].PaddingSize += view->AlignedMinObjectSize;
                 }
             }
 
@@ -347,9 +307,9 @@ namespace System.Runtime
 
                 newAddress = plugStart;
                 state->PinnedSurvivedInRegion += (int)plugSize;
-                *DynamicDataField(view, state->OldGeneration, view->OffsetPinnedSurvivedSize) += plugSize;
-                *DynamicDataField(view, state->OldGeneration, view->OffsetAddedPinnedSize) += addedPinningSize;
-                *DynamicDataField(view, state->OldGeneration, view->OffsetArtificialPinnedSurvivedSize) += artificialPinnedSize;
+                view->DynamicDataTable[state->OldGeneration].PinnedSurvivedSize += plugSize;
+                view->DynamicDataTable[state->OldGeneration].AddedPinnedSize += addedPinningSize;
+                view->DynamicDataTable[state->OldGeneration].ArtificialPinnedSurvivedSize += artificialPinnedSize;
             }
 
             // A plug never moves up within its region.
@@ -387,10 +347,7 @@ namespace System.Runtime
                 EnqueuePinnedPlug(view, plugStart, savePrePlugInfo, state->LastObjectInPlug);
                 if (savePrePlugInfo)
                 {
-                    byte* oldestGeneration = GenerationAddress(
-                        view->GenerationTable, view->GenerationSize, view->MaxGeneration);
-                    if (state->LastObjectInPlug ==
-                        *(byte**)(oldestGeneration + (nint)view->OffsetGenerationLastFreeListAllocated))
+                    if (state->LastObjectInPlug == view->GenerationTable[view->MaxGeneration].LastFreeListAllocated)
                     {
                         *view->SavedPinnedPlugIndex = *view->MarkStackTop;
                     }
@@ -481,7 +438,7 @@ namespace System.Runtime
                 view, state, plugStart, plugSize, nextPinnedPlug, out convertToPinned);
             if (view->RecordFreeListInfo != 0)
             {
-                InternalCalls.RhpGCHeapPlanRecordCondemnedPlug(view->Heap, view->OlderGeneration, plugSize);
+                InternalCalls.RhpGCHeapPlanRecordCondemnedPlug(view->Heap, (byte*)view->OlderGeneration, plugSize);
                 view->RecordedFreeListInfoSize += plugSize;
             }
 
@@ -504,8 +461,8 @@ namespace System.Runtime
                 InternalCalls.RhpGCHeapPlanGrowMarkStack(view->Heap);
             }
 
-            byte* entry = PinnedPlugEntry(view, *view->MarkStackTop);
-            *(byte**)(entry + (nint)view->OffsetMarkFirst) = plug;
+            PinnedPlug* entry = PinnedPlugEntry(view, *view->MarkStackTop);
+            entry->First = plug;
             int flags = savePrePlugInfo ? 1 : 0;
             if (savePrePlugInfo)
             {
@@ -513,35 +470,34 @@ namespace System.Runtime
                 SavePlugInfo(
                     infoStart,
                     lastObjectInLastPlug,
-                    entry + (nint)view->OffsetSavedPrePlug,
-                    entry + (nint)view->OffsetSavedPrePlugRelocation);
+                    (byte*)&entry->SavedPrePlug,
+                    (byte*)&entry->SavedPrePlugRelocation);
                 flags |= GetShortObjectFlags(view, lastObjectInLastPlug, plug, infoStart);
             }
 
-            *(int*)(entry + (nint)view->OffsetSavedPrePlugInfo) = flags;
-            *(int*)(entry + (nint)view->OffsetSavedPostPlugInfo) = 0;
+            entry->SavedPrePlugInfo = flags;
+            entry->SavedPostPlugInfo = 0;
         }
 
         private static unsafe void SavePostPlugInfo(
             PlanPlugsView* view, byte* lastPinnedPlug, byte* lastObjectInLastPlug, byte* postPlug)
         {
-            byte* entry = PinnedPlugEntry(view, *view->MarkStackTop - 1);
-            Debug.Assert(lastPinnedPlug == *(byte**)(entry + (nint)view->OffsetMarkFirst));
+            PinnedPlug* entry = PinnedPlugEntry(view, *view->MarkStackTop - 1);
+            Debug.Assert(lastPinnedPlug == entry->First);
 
             byte* infoStart = postPlug - (nint)PlanPlugAndGapSize;
-            *(byte**)(entry + (nint)view->OffsetSavedPostPlugInfoStart) = infoStart;
+            entry->SavedPostPlugInfoStart = infoStart;
             SavePlugInfo(
                 infoStart,
                 lastObjectInLastPlug,
-                entry + (nint)view->OffsetSavedPostPlug,
-                entry + (nint)view->OffsetSavedPostPlugRelocation);
-            if (view->OffsetSavedPostPlugDebug != 0)
-            {
-                *(nuint*)(entry + (nint)view->OffsetSavedPostPlugDebug) = 1;
-            }
+                (byte*)&entry->SavedPostPlug,
+                (byte*)&entry->SavedPostPlugRelocation);
+#if DEBUG
+            entry->SavedPostPlugDebug.Gap = 1;
+#endif
 
             int shortFlags = GetShortObjectFlags(view, lastObjectInLastPlug, postPlug, infoStart);
-            *(int*)(entry + (nint)view->OffsetSavedPostPlugInfo) = 1 | shortFlags;
+            entry->SavedPostPlugInfo = 1 | shortFlags;
             if (shortFlags != 0 && view->VerifyPinnedQueue is not null)
             {
                 *view->VerifyPinnedQueue = 1;
@@ -599,17 +555,17 @@ namespace System.Runtime
                 return;
             }
 
-            byte* entry = PinnedPlugEntry(view, *view->MarkStackTop - 1);
-            Debug.Assert(lastPinnedPlug == *(byte**)(entry + (nint)view->OffsetMarkFirst));
-            nuint* length = (nuint*)(entry + (nint)view->OffsetMarkLength);
-            int* savedPostPlugInfo = (int*)(entry + (nint)view->OffsetSavedPostPlugInfo);
+            PinnedPlug* entry = PinnedPlugEntry(view, *view->MarkStackTop - 1);
+            Debug.Assert(lastPinnedPlug == entry->First);
+            nuint* length = &entry->Length;
+            int* savedPostPlugInfo = &entry->SavedPostPlugInfo;
             if (*savedPostPlugInfo != 0)
             {
                 // The plug that overwrote this is now part of the pinned one.
                 *savedPostPlugInfo = 0;
                 CopyGapRelocationPair(
                     lastPinnedPlug + (nint)(*length - PlanPlugAndGapSize),
-                    entry + (nint)view->OffsetSavedPostPlug);
+                    (byte*)&entry->SavedPostPlug);
             }
 
             *length += plugSize;
@@ -617,9 +573,9 @@ namespace System.Runtime
 
         private static unsafe void SetPinnedInfo(PlanPlugsView* view, byte* pinnedPlug, nuint plugSize)
         {
-            byte* entry = PinnedPlugEntry(view, *view->MarkStackTop);
-            Debug.Assert(pinnedPlug == *(byte**)(entry + (nint)view->OffsetMarkFirst));
-            *(nuint*)(entry + (nint)view->OffsetMarkLength) = plugSize;
+            PinnedPlug* entry = PinnedPlugEntry(view, *view->MarkStackTop);
+            Debug.Assert(pinnedPlug == entry->First);
+            entry->Length = plugSize;
             (*view->MarkStackTop)++;
             LimitAllocationToNextPin(view);
         }
@@ -654,17 +610,19 @@ namespace System.Runtime
             state->Tree = InsertNode(plugStart, ++state->SequenceNumber, state->Tree, lastNode);
             state->LastNode = plugStart;
 
-            if (view->OffsetSavedPostPlugDebug != 0 && !state->IsPinned && *view->MarkStackTop > 0)
+#if DEBUG
+            if (!state->IsPinned && *view->MarkStackTop > 0)
             {
                 // Keep a copy of the plug header, to verify that nothing changes it.
-                byte* entry = PinnedPlugEntry(view, *view->MarkStackTop - 1);
+                PinnedPlug* entry = PinnedPlugEntry(view, *view->MarkStackTop - 1);
                 byte* infoStart = plugStart - (nint)PlanPlugAndGapSize;
-                if (*(int*)(entry + (nint)view->OffsetSavedPostPlugInfo) != 0 &&
-                    *(byte**)(entry + (nint)view->OffsetSavedPostPlugInfoStart) == infoStart)
+                if (entry->SavedPostPlugInfo != 0 &&
+                    entry->SavedPostPlugInfoStart == infoStart)
                 {
-                    CopyGapRelocationPair(entry + (nint)view->OffsetSavedPostPlugDebug, infoStart);
+                    CopyGapRelocationPair((byte*)&entry->SavedPostPlugDebug, infoStart);
                 }
             }
+#endif
         }
 
         // Adds a node that is higher than all the others while keeping the tree balanced. The position in the
@@ -836,14 +794,8 @@ namespace System.Runtime
         private static unsafe byte* PlanBrickAddress(PlanPlugsView* view, nuint brick) =>
             view->LowestAddress + (nint)(brick * WalkBrickSize);
 
-        private static unsafe byte* PinnedPlugEntry(PlanPlugsView* view, nuint index) =>
-            *view->MarkStackArray + (nint)(index * view->MarkSize);
-
-        private static unsafe byte** ConsingField(PlanPlugsView* view, nuint offset) =>
-            (byte**)(view->ConsingGeneration + (nint)offset);
-
-        private static unsafe nuint* DynamicDataField(PlanPlugsView* view, int generation, nuint offset) =>
-            (nuint*)(view->DynamicDataTable + (nint)((nuint)generation * view->DynamicDataSize + offset));
+        private static unsafe PinnedPlug* PinnedPlugEntry(PlanPlugsView* view, nuint index) =>
+            *view->MarkStackArray + index;
 
         private static unsafe void SetGapSize(byte* plug, nuint size)
         {

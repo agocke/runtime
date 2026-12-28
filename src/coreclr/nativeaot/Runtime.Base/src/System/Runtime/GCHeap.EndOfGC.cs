@@ -58,14 +58,7 @@ namespace System.Runtime
         {
             internal DynamicData* DynamicData;
             internal GenerationRecord* Records;
-            internal byte* Generations;
-            internal nuint GenerationSize;
-            internal nuint OffsetStartRegion;
-            internal nuint OffsetFreeListSpace;
-            internal nuint OffsetFreeObjectSpace;
-            internal nuint OffsetAllocationSize;
-            internal nuint OffsetPinnedAllocationCompactSize;
-            internal nuint OffsetPinnedAllocationSweepSize;
+            internal Generation* Generations;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -74,9 +67,6 @@ namespace System.Runtime
             internal GenerationAccountingView* Accounting;
             internal byte* Heap;
             internal nuint* EndUohSize;
-            internal nuint OffsetFreeListAllocated;
-            internal nuint OffsetEndRegionAllocated;
-            internal nuint OffsetCondemnedAllocated;
             internal nuint FinalizationPromotedBytes;
             internal nuint LowLatencyAllocation;
             internal nuint AlignmentConstantLarge;
@@ -90,11 +80,7 @@ namespace System.Runtime
         [StructLayout(LayoutKind.Sequential)]
         internal unsafe struct DesiredAllocationView
         {
-            internal byte** Heaps;
-            // The offset in the heap of the dynamic data of the generation.
-            internal nuint OffsetDynamicData;
-            // The offset of fgn_last_alloc, or 0 if that isn't to be updated.
-            internal nuint OffsetLastAllocation;
+            internal HeapState** Heaps;
             // Null if the desired allocation isn't to be smoothed.
             internal nuint* SmoothedDesiredTotal;
             internal nuint CollectionCount;
@@ -104,17 +90,17 @@ namespace System.Runtime
             internal nuint AlreadyConsumedPerHeap;
             internal int HeapCount;
             internal int AdjustForConsumed;
+            internal int Generation;
+            // Set if this is also the budget that the full GC notification is based on.
+            internal int SetLastAllocation;
         }
 
         [StructLayout(LayoutKind.Sequential)]
         internal unsafe struct EphemeralRangeView
         {
-            internal byte** Heaps;
+            internal HeapState** Heaps;
             // Null if the generations are in the heaps.
-            internal byte* Generations;
-            internal nuint OffsetGenerations;
-            internal nuint GenerationSize;
-            internal nuint OffsetStartRegion;
+            internal Generation* Generations;
             // How far the start of the region is before its first object.
             internal nuint RegionHeaderSize;
             internal byte* LowestAddress;
@@ -170,9 +156,9 @@ namespace System.Runtime
         {
             for (int i = 0; i <= lastGeneration; i++)
             {
-                nuint* compactSize = GenerationField(view, i, view->OffsetPinnedAllocationCompactSize);
-                nuint* sweepSize = GenerationField(view, i, view->OffsetPinnedAllocationSweepSize);
-                *GenerationField(view, i, view->OffsetAllocationSize) += compaction != 0 ? *compactSize : *sweepSize;
+                nuint* compactSize = &view->Generations[i].PinnedAllocationCompactSize;
+                nuint* sweepSize = &view->Generations[i].PinnedAllocationSweepSize;
+                view->Generations[i].AllocationSize += compaction != 0 ? *compactSize : *sweepSize;
                 *sweepSize = 0;
                 *compactSize = 0;
             }
@@ -187,8 +173,8 @@ namespace System.Runtime
             {
                 GenerationRecord* record = view->Records + i;
                 record->SizeAfter = RegionsSize(view, i);
-                record->FreeListSpaceAfter = *GenerationField(view, i, view->OffsetFreeListSpace);
-                record->FreeObjectSpaceAfter = *GenerationField(view, i, view->OffsetFreeObjectSpace);
+                record->FreeListSpaceAfter = view->Generations[i].FreeListSpace;
+                record->FreeObjectSpaceAfter = view->Generations[i].FreeObjectSpace;
             }
         }
 
@@ -205,8 +191,8 @@ namespace System.Runtime
                 // The background GC is changing the free list space while it sweeps.
                 if (promotion != 0 && (i != maxGeneration || backgroundSweeping == 0))
                 {
-                    dd->Fragmentation = *GenerationField(view, i, view->OffsetFreeListSpace) +
-                        *GenerationField(view, i, view->OffsetFreeObjectSpace);
+                    dd->Fragmentation = view->Generations[i].FreeListSpace +
+                        view->Generations[i].FreeObjectSpace;
                 }
             }
         }
@@ -224,17 +210,17 @@ namespace System.Runtime
 
             // The allocations into this generation during the GC that condemned it don't take part in calculating the
             // free list efficiency, because the free list hasn't been built at that point.
-            *GenerationField(accounting, generation, view->OffsetCondemnedAllocated) = 0;
+            accounting->Generations[generation].CondemnedAllocated = 0;
             if (view->Concurrent != 0)
             {
                 // These can be non-zero for a background GC because of foreground GCs, start anew.
-                *GenerationField(accounting, generation, view->OffsetFreeListAllocated) = 0;
-                *GenerationField(accounting, generation, view->OffsetEndRegionAllocated) = 0;
+                accounting->Generations[generation].FreeListAllocated = 0;
+                accounting->Generations[generation].EndSegmentAllocated = 0;
             }
             else
             {
-                Debug.Assert(*GenerationField(accounting, generation, view->OffsetFreeListAllocated) == 0);
-                Debug.Assert(*GenerationField(accounting, generation, view->OffsetEndRegionAllocated) == 0);
+                Debug.Assert(accounting->Generations[generation].FreeListAllocated == 0);
+                Debug.Assert(accounting->Generations[generation].EndSegmentAllocated == 0);
             }
 
             dd->CurrentSize = dd->Fragmentation <= size ? size - dd->Fragmentation : 0;
@@ -325,8 +311,8 @@ namespace System.Runtime
         // Returns the size of the generation.
         private static unsafe nuint RecordFragmentationAndSize(GenerationAccountingView* view, int generation)
         {
-            nuint freeListSpace = *GenerationField(view, generation, view->OffsetFreeListSpace);
-            nuint freeObjectSpace = *GenerationField(view, generation, view->OffsetFreeObjectSpace);
+            nuint freeListSpace = view->Generations[generation].FreeListSpace;
+            nuint freeObjectSpace = view->Generations[generation].FreeObjectSpace;
             nuint size = RegionsSize(view, generation);
             view->DynamicData[generation].Fragmentation = freeListSpace + freeObjectSpace;
 
@@ -341,7 +327,7 @@ namespace System.Runtime
         private static unsafe nuint ComputeIn(GenerationAccountingView* view, int generation)
         {
             DynamicData* dd = view->DynamicData + generation;
-            nuint* allocationSize = GenerationField(view, generation, view->OffsetAllocationSize);
+            nuint* allocationSize = &view->Generations[generation].AllocationSize;
             nuint allocatedIn = *allocationSize;
             dd->GcNewAllocation -= (nint)allocatedIn;
             dd->NewAllocation = dd->GcNewAllocation;
@@ -351,15 +337,19 @@ namespace System.Runtime
         }
 
         private static unsafe nuint RegionsSize(GenerationAccountingView* view, int generation) =>
-            GenerationSize(
-                generation,
-                view->Generations,
-                view->GenerationSize,
-                ephemeralHeapSegmentLocation: null,
-                alignedMinObjectSize: 0,
-                useRegions: 1,
-                view->OffsetStartRegion,
-                generationAllocationStartOffset: 0);
+            RegionsSize(view->Generations + generation);
+
+        // generation_size
+        private static unsafe nuint RegionsSize(Generation* generation)
+        {
+            nuint size = 0;
+            for (HeapSegment* region = HeapSegmentReadWrite(generation->StartSegment); region is not null; region = region->Next)
+            {
+                size += (nuint)(region->Allocated - region->Mem);
+            }
+
+            return size;
+        }
 
         // Determines the desired allocation of a generation, which is the same for all heaps.
         [RuntimeExport("RhpGCHeapComputeDesiredPerHeap")]
@@ -416,9 +406,9 @@ namespace System.Runtime
 
                 // There may have been some incoming objects during this GC, adjust the consumed budget for these.
                 dd->NewAllocation = (nint)unchecked(desiredPerHeap - view->AlreadyConsumedPerHeap);
-                if (view->OffsetLastAllocation != 0)
+                if (view->SetLastAllocation != 0)
                 {
-                    *(nuint*)(view->Heaps[i] + (nint)view->OffsetLastAllocation) = desiredPerHeap;
+                    view->Heaps[i]->FullGCNotificationLastAllocation = desiredPerHeap;
                 }
             }
         }
@@ -465,11 +455,10 @@ namespace System.Runtime
             {
                 for (int i = 0; i < view->HeapCount; i++)
                 {
-                    byte* generations = view->Generations is not null
+                    Generation* generations = view->Generations is not null
                         ? view->Generations
-                        : view->Heaps[i] + (nint)view->OffsetGenerations;
-                    byte* address = GenerationAddress(generations, view->GenerationSize, generation);
-                    for (HeapSegment* region = *(HeapSegment**)(address + (nint)view->OffsetStartRegion);
+                        : (Generation*)&view->Heaps[i]->Generations;
+                    for (HeapSegment* region = generations[generation].StartSegment;
                         region is not null;
                         region = region->Next)
                     {
@@ -489,9 +478,6 @@ namespace System.Runtime
         private static unsafe byte* Max(byte* left, byte* right) => left > right ? left : right;
 
         private static unsafe DynamicData* HeapDynamicData(DesiredAllocationView* view, int heap) =>
-            (DynamicData*)(view->Heaps[heap] + (nint)view->OffsetDynamicData);
-
-        private static unsafe nuint* GenerationField(GenerationAccountingView* view, int generation, nuint offset) =>
-            (nuint*)(GenerationAddress(view->Generations, view->GenerationSize, generation) + (nint)offset);
+            (DynamicData*)&view->Heaps[heap]->DynamicData + view->Generation;
     }
 }

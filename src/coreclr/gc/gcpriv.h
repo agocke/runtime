@@ -425,9 +425,6 @@ struct thread_gap_view
     uint32_t* card_table;
     uint8_t* first_bucket;
     uint8_t* other_buckets;
-    size_t bucket_size;
-    size_t offset_bucket_head;
-    size_t offset_bucket_tail;
     size_t* free_list_space;
     size_t* free_obj_space;
     size_t free_object_method_table;
@@ -458,13 +455,6 @@ struct generation_accounting_view
     dynamic_data* dynamic_data_table;
     gc_generation_data* records;
     uint8_t* generations;
-    size_t generation_size;
-    size_t offset_start_segment;
-    size_t offset_free_list_space;
-    size_t offset_free_obj_space;
-    size_t offset_allocation_size;
-    size_t offset_pinned_allocation_compact_size;
-    size_t offset_pinned_allocation_sweep_size;
 };
 
 struct compact_region_view;
@@ -1215,26 +1205,6 @@ class allocator
 public:
     allocator (unsigned int num_b, int fbb, alloc_list* b, int gen=-1);
 
-    static size_t offset_of_damage_count()
-    {
-        alloc_list al;
-        return reinterpret_cast<uint8_t*>(&al.alloc_list_damage_count()) - reinterpret_cast<uint8_t*>(&al);
-    }
-
-#ifdef DOUBLY_LINKED_FL
-    static size_t offset_of_added_head()
-    {
-        alloc_list al;
-        return reinterpret_cast<uint8_t*>(&al.added_alloc_list_head()) - reinterpret_cast<uint8_t*>(&al);
-    }
-
-    static size_t offset_of_added_tail()
-    {
-        alloc_list al;
-        return reinterpret_cast<uint8_t*>(&al.added_alloc_list_tail()) - reinterpret_cast<uint8_t*>(&al);
-    }
-#endif //DOUBLY_LINKED_FL
-
     allocator()
     {
         num_buckets = 1;
@@ -1333,9 +1303,6 @@ public:
     {
         view->first_bucket = reinterpret_cast<uint8_t*>(&first_bucket);
         view->other_buckets = reinterpret_cast<uint8_t*>(buckets);
-        view->bucket_size = sizeof (alloc_list);
-        view->offset_bucket_head = reinterpret_cast<uint8_t*>(&first_bucket.alloc_list_head()) - view->first_bucket;
-        view->offset_bucket_tail = reinterpret_cast<uint8_t*>(&first_bucket.alloc_list_tail()) - view->first_bucket;
         view->first_bucket_bits = static_cast<uint32_t>(first_bucket_bits);
         view->bucket_count = num_buckets;
 #ifdef DOUBLY_LINKED_FL
@@ -1847,9 +1814,6 @@ enum free_region_kind
 // Has to match RegionLayout in GCHeap.RegionLists.cs.
 struct region_layout
 {
-    size_t offset_age_in_free;
-    size_t offset_prev_free_region;
-    size_t offset_containing_free_list;
     size_t region_header_size;
     size_t basic_region_size;
     size_t large_region_size;

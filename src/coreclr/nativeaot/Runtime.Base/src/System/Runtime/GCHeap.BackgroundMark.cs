@@ -34,10 +34,9 @@ namespace System.Runtime
             internal int* SuspensionPending;
             internal byte* LowestAddress;
             internal byte* HighestAddress;
-            internal byte* FirstHeap;
+            internal HeapState* FirstHeap;
             internal byte* SegmentMappingTable;
             internal nuint SegmentMappingEntrySize;
-            internal nuint OffsetRegionHeap;
             internal nuint FreeObjectMethodTable;
             internal nuint UnusedArrayBaseSize;
             internal int SegmentShift;
@@ -313,12 +312,12 @@ namespace System.Runtime
         {
             // Like in heap_of, what is outside of the GC heap, for example an object in a frozen segment, counts as
             // being on the first heap.
-            byte* heap = null;
+            HeapState* heap = null;
             if (objectAddress >= view->LowestAddress && objectAddress < view->HighestAddress)
             {
-                byte* entry = view->SegmentMappingTable +
-                    (nint)(((nuint)objectAddress >> view->SegmentShift) * view->SegmentMappingEntrySize);
-                heap = *(byte**)(entry + (nint)view->OffsetRegionHeap);
+                HeapSegment* region = (HeapSegment*)(view->SegmentMappingTable +
+                    (nint)(((nuint)objectAddress >> view->SegmentShift) * view->SegmentMappingEntrySize));
+                heap = region->Heap;
             }
 
             if (heap is null)
@@ -326,9 +325,8 @@ namespace System.Runtime
                 heap = view->FirstHeap;
             }
 
-            HeapState* state = (HeapState*)heap;
-            return objectAddress >= state->BackgroundSavedLowestAddress &&
-                objectAddress < state->BackgroundSavedHighestAddress;
+            return objectAddress >= heap->BackgroundSavedLowestAddress &&
+                objectAddress < heap->BackgroundSavedHighestAddress;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

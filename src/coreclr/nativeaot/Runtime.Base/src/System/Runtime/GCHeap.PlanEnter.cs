@@ -22,21 +22,13 @@ namespace System.Runtime
 
             // Where the pieces from different heaps are merged. This and Heaps are null with a single heap.
             internal byte** MarkListCopy;
-            internal byte** Heaps;
+            internal HeapState** Heaps;
             internal byte* RegionToGeneration;
             internal HeapSegment** ReservedFreeRegions;
             internal int* RegionsSweptIntoOldestGeneration;
             internal nuint MarkListLength;
             internal nuint FirstRegionIndex;
             internal nuint BasicRegionSize;
-            internal nuint OffsetMarkListPieceStart;
-            internal nuint OffsetMarkListPieceEnd;
-            internal nuint OffsetRegionOldCardSurvived;
-            internal nuint OffsetRegionPlanGenerationNumber;
-            internal nuint OffsetRegionFreeListHead;
-            internal nuint OffsetRegionFreeListTail;
-            internal nuint OffsetRegionFreeListSize;
-            internal nuint OffsetRegionFreeObjectSize;
             internal int HeapCount;
             internal int SegmentShift;
             internal int CanSweepInPlan;
@@ -90,9 +82,9 @@ namespace System.Runtime
             int sourceCount = 0;
             for (int i = 0; i < enter->HeapCount; i++)
             {
-                byte* heap = enter->Heaps[i];
-                byte** pieceStart = (*(byte****)(heap + (nint)enter->OffsetMarkListPieceStart))[regionIndex];
-                byte** pieceEnd = (*(byte****)(heap + (nint)enter->OffsetMarkListPieceEnd))[regionIndex];
+                HeapState* heap = enter->Heaps[i];
+                byte** pieceStart = heap->MarkListPieceStart[regionIndex];
+                byte** pieceEnd = heap->MarkListPieceEnd[regionIndex];
                 if (pieceStart < pieceEnd)
                 {
                     AssertMarkListIsSorted(pieceStart, pieceEnd);
@@ -205,9 +197,9 @@ namespace System.Runtime
                 return false;
             }
 
-            *((byte*)region + (nint)view->OffsetRegionSweptInPlan) = 0;
+            region->SweptInPlan = 0;
             int generation = RegionGeneration(view, region);
-            int* planGeneration = (int*)((byte*)region + (nint)enter->OffsetRegionPlanGenerationNumber);
+            int* planGeneration = &region->PlanGeneration;
             Debug.Assert(generation == *planGeneration);
             int newGeneration = generation;
             if (view->Promotion != 0 && generation < view->MaxGeneration)
@@ -216,7 +208,7 @@ namespace System.Runtime
             }
 
             bool shouldSweep = false;
-            nuint survived = *(nuint*)((byte*)region + (nint)view->OffsetRegionSurvived);
+            nuint survived = region->Survived;
             if ((byte)((double)survived * 100.0 / (double)enter->BasicRegionSize) >= SweepInPlanSurvivalPercent)
             {
                 InternalCalls.RhpGCHeapPlanSetRegionGeneration(view->Heap, region, newGeneration);
@@ -224,7 +216,7 @@ namespace System.Runtime
             }
 
             // If old objects keep nearly all of the region alive, it goes to the oldest generation right away.
-            int oldCardSurvived = *(int*)((byte*)region + (nint)enter->OffsetRegionOldCardSurvived);
+            int oldCardSurvived = region->OldCardSurvived;
             int* sweptIntoOldest = &enter->RegionsSweptIntoOldestGeneration[generation];
             if (view->Promotion != 0 &&
                 newGeneration < view->MaxGeneration &&
@@ -265,13 +257,13 @@ namespace System.Runtime
         {
             PlanEnterView* enter = view->Enter;
             HeapSegment* region = state->Region;
-            *((byte*)region + (nint)view->OffsetRegionSweptInPlan) = 1;
+            region->SweptInPlan = 1;
             enter->RegionToGeneration[(nuint)region->Mem >> enter->SegmentShift] |= (byte)enter->SweptInPlanFlag;
 
-            *(byte**)((byte*)region + (nint)enter->OffsetRegionFreeListHead) = null;
-            *(byte**)((byte*)region + (nint)enter->OffsetRegionFreeListTail) = null;
-            *(nuint*)((byte*)region + (nint)enter->OffsetRegionFreeListSize) = 0;
-            *(nuint*)((byte*)region + (nint)enter->OffsetRegionFreeObjectSize) = 0;
+            region->FreeListHead = null;
+            region->FreeListTail = null;
+            region->FreeListSize = 0;
+            region->FreeObjectSize = 0;
 
             byte* objectAddress = region->Mem;
             byte* lastMarkedObject = null;
@@ -332,16 +324,16 @@ namespace System.Runtime
                         : (nint)startBrick - (nint)endBrick);
             }
 
-            nuint recordedSurvived = *(nuint*)((byte*)region + (nint)view->OffsetRegionSurvived);
+            nuint recordedSurvived = region->Survived;
             Debug.Assert(view->MultipleHeaps != 0 ? survived <= recordedSurvived : survived == recordedSurvived);
             SaveRegionAllocated(view, region);
             region->Allocated = lastMarkedObjectEnd;
             *RegionPlanAllocated(view, region) = lastMarkedObjectEnd;
 
-            int planGeneration = *(int*)((byte*)region + (nint)enter->OffsetRegionPlanGenerationNumber);
+            int planGeneration = region->PlanGeneration;
             if (planGeneration < RegionGeneration(view, region))
             {
-                *PlanGenerationField(view, planGeneration, view->OffsetGenerationAllocationSize) += recordedSurvived;
+                view->GenerationTable[planGeneration].AllocationSize += recordedSurvived;
             }
         }
 
@@ -350,12 +342,12 @@ namespace System.Runtime
         {
             if (size < enter->FreeObjects.MinFreeListSize)
             {
-                *(nuint*)((byte*)region + (nint)enter->OffsetRegionFreeObjectSize) += size;
+                region->FreeObjectSize += size;
                 return;
             }
 
-            byte** head = (byte**)((byte*)region + (nint)enter->OffsetRegionFreeListHead);
-            byte** tail = (byte**)((byte*)region + (nint)enter->OffsetRegionFreeListTail);
+            byte** head = &region->FreeListHead;
+            byte** tail = &region->FreeListTail;
             ((byte**)freeObject)[2] = null;
             if (*head is not null)
             {
@@ -368,12 +360,12 @@ namespace System.Runtime
             }
 
             *tail = freeObject;
-            *(nuint*)((byte*)region + (nint)enter->OffsetRegionFreeListSize) += size;
+            region->FreeListSize += size;
         }
 
         private static unsafe void SaveRegionAllocated(PlanPlugsView* view, HeapSegment* region)
         {
-            byte** savedAllocated = (byte**)((byte*)region + (nint)view->OffsetRegionSavedAllocated);
+            byte** savedAllocated = &region->SavedAllocated;
             if (view->MultipleHeaps != 0 || *savedAllocated is null)
             {
                 *savedAllocated = region->Allocated;

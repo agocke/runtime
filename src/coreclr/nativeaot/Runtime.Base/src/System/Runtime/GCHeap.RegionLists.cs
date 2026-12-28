@@ -32,9 +32,6 @@ namespace System.Runtime
         [StructLayout(LayoutKind.Sequential)]
         internal unsafe struct RegionLayout
         {
-            internal nuint OffsetAgeInFree;
-            internal nuint OffsetPreviousFree;
-            internal nuint OffsetContainingList;
             // The distance from the start of a region to its first object.
             internal nuint RegionHeaderSize;
             internal nuint BasicRegionSize;
@@ -47,19 +44,19 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe ref int AgeInFree(RegionLayout* layout, HeapSegment* region)
         {
-            return ref *(int*)((byte*)region + layout->OffsetAgeInFree);
+            return ref region->AgeInFree;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe HeapSegment** PreviousFree(RegionLayout* layout, HeapSegment* region)
         {
-            return (HeapSegment**)((byte*)region + layout->OffsetPreviousFree);
+            return &region->PreviousFreeRegion;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe RegionFreeList** ContainingList(RegionLayout* layout, HeapSegment* region)
         {
-            return (RegionFreeList**)((byte*)region + layout->OffsetContainingList);
+            return &region->ContainingFreeList;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

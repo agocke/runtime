@@ -25,17 +25,17 @@ namespace System.Runtime
             if (fromGeneration != view->MaxGeneration && view->Promotion != 0)
             {
                 toGeneration++;
-                *PlanGenerationField(view, toGeneration, view->OffsetGenerationCondemnedAllocated) += size;
-                *PlanGenerationField(view, toGeneration, view->OffsetGenerationAllocationSize) += size;
+                view->GenerationTable[toGeneration].CondemnedAllocated += size;
+                view->GenerationTable[toGeneration].AllocationSize += size;
             }
 
             // Plugs in the ephemeral generations get padding, so that they can be moved separately later on.
             nuint paddingSize = view->AlignedMinObjectSize;
             bool padFront = toGeneration != view->MaxGeneration && size + paddingSize <= view->MaximumPaddedPlugSize;
 
-            byte** allocationPointer = ConsingField(view, view->OffsetGenerationAllocationPointer);
-            byte** allocationLimit = ConsingField(view, view->OffsetGenerationAllocationLimit);
-            byte** contextStart = ConsingField(view, view->OffsetGenerationContextStartRegion);
+            byte** allocationPointer = &view->ConsingGeneration->AllocationContext.Pointer;
+            byte** allocationLimit = &view->ConsingGeneration->AllocationContext.Limit;
+            byte** contextStart = &view->ConsingGeneration->AllocationContextStartRegion;
             while (true)
             {
                 HeapSegment* region = GetNextAllocationRegion(view);
@@ -134,7 +134,7 @@ namespace System.Runtime
             if (padding != 0)
             {
                 *contextStart = result;
-                *PlanGenerationField(view, toGeneration, view->OffsetGenerationFreeObjectSpace) += padding;
+                view->GenerationTable[toGeneration].FreeObjectSpace += padding;
             }
 
             *allocationPointer = result + (nint)(size + padding);
@@ -189,9 +189,9 @@ namespace System.Runtime
         private static unsafe void InitializeAllocationContext(PlanPlugsView* view, HeapSegment* region)
         {
             *AllocationRegion(view) = region;
-            *ConsingField(view, view->OffsetGenerationAllocationPointer) = region->Mem;
-            *ConsingField(view, view->OffsetGenerationAllocationLimit) = region->Mem;
-            *ConsingField(view, view->OffsetGenerationContextStartRegion) = region->Mem;
+            view->ConsingGeneration->AllocationContext.Pointer = region->Mem;
+            view->ConsingGeneration->AllocationContext.Limit = region->Mem;
+            view->ConsingGeneration->AllocationContextStartRegion = region->Mem;
         }
 
         // Skips the pinned plug that the allocation context ends at.
@@ -205,9 +205,9 @@ namespace System.Runtime
                 AddPlannedGen0FreeSpace(view, freeSize);
             }
 
-            byte* plugEnd = *ConsingField(view, view->OffsetGenerationAllocationPointer);
-            *ConsingField(view, view->OffsetGenerationContextStartRegion) = plugEnd;
-            *ConsingField(view, view->OffsetGenerationAllocationLimit) = planAllocated;
+            byte* plugEnd = view->ConsingGeneration->AllocationContext.Pointer;
+            view->ConsingGeneration->AllocationContextStartRegion = plugEnd;
+            view->ConsingGeneration->AllocationContext.Limit = planAllocated;
             LimitAllocationToNextPin(view);
             AttributePinnedAllocation(view, RegionGeneration(view, region), toGeneration, plugLength);
         }
@@ -221,8 +221,8 @@ namespace System.Runtime
             }
 
             byte* plug = OldestPinnedPlug(view);
-            byte** limit = ConsingField(view, view->OffsetGenerationAllocationLimit);
-            byte* pointer = *ConsingField(view, view->OffsetGenerationAllocationPointer);
+            byte** limit = &view->ConsingGeneration->AllocationContext.Limit;
+            byte* pointer = view->ConsingGeneration->AllocationContext.Pointer;
             if (plug >= pointer && plug < *limit)
             {
                 *limit = plug;
@@ -235,15 +235,12 @@ namespace System.Runtime
         }
 
         private static unsafe byte* OldestPinnedPlug(PlanPlugsView* view) =>
-            *(byte**)(PinnedPlugEntry(view, *view->MarkStackBottom) + (nint)view->OffsetMarkFirst);
+            PinnedPlugEntry(view, *view->MarkStackBottom)->First;
 
         private static unsafe int RegionGeneration(PlanPlugsView* view, HeapSegment* region) =>
-            *((byte*)region + (nint)view->OffsetRegionGenerationNumber);
+            region->Generation;
 
         private static unsafe HeapSegment* PlanGenerationStart(PlanPlugsView* view, int generation) =>
-            *(HeapSegment**)PlanGenerationField(view, generation, view->OffsetGenerationStartSegment);
-
-        private static unsafe nuint* PlanGenerationField(PlanPlugsView* view, int generation, nuint offset) =>
-            (nuint*)(GenerationAddress(view->GenerationTable, view->GenerationSize, generation) + (nint)offset);
+            view->GenerationTable[generation].StartSegment;
     }
 }

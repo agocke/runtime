@@ -25,7 +25,6 @@ namespace System.Runtime
             internal BackgroundMarkView* Mark;
             internal ThreadGapView* FreeLists;
             internal nuint* SurvivedSize;
-            internal nuint OffsetRegionBackgroundAllocated;
             internal int Generation;
             internal int MaxGeneration;
             internal int LargeObjectGeneration;
@@ -282,7 +281,7 @@ namespace System.Runtime
         // allocator::unlink_item_no_undo. The item stays part of the free object space until the gap is threaded.
         private static unsafe void UnlinkSweptFreeItem(ThreadGapView* freeLists, byte* item, nuint size)
         {
-            byte* bucket = FreeListBucketAddress(freeLists, FirstSuitableBucket(freeLists, size));
+            AllocationList* bucket = FreeListBucketAddress(freeLists, FirstSuitableBucket(freeLists, size));
             byte** links = (byte**)item;
             byte* next = links[2];
             byte* previous = links[3];
@@ -292,8 +291,8 @@ namespace System.Runtime
             }
             else
             {
-                Debug.Assert(*(byte**)(bucket + (nint)freeLists->OffsetBucketHead) == item);
-                *(byte**)(bucket + (nint)freeLists->OffsetBucketHead) = next;
+                Debug.Assert(bucket->Head == item);
+                bucket->Head = next;
             }
 
             if (next is not null)
@@ -301,7 +300,7 @@ namespace System.Runtime
                 ((byte**)next)[3] = previous;
             }
 
-            byte** tail = (byte**)(bucket + (nint)freeLists->OffsetBucketTail);
+            byte** tail = &bucket->Tail;
             if (*tail == item)
             {
                 *tail = previous;
@@ -336,7 +335,7 @@ namespace System.Runtime
             objectAddress + (nint)AlignObjectSize(GetObjectSize(objectAddress), (nuint)view->AlignmentConstant);
 
         private static unsafe byte** RegionBackgroundAllocated(BackgroundSweepView* view, HeapSegment* region) =>
-            (byte**)((byte*)region + (nint)view->OffsetRegionBackgroundAllocated);
+            &region->BackgroundAllocated;
 
         // fix_brick_to_highest. Points the brick of the object at it, and the ones up to the next object back at that.
         private static unsafe void FixBricksToHighest(BackgroundSweepView* view, byte* objectAddress, byte* nextObject)

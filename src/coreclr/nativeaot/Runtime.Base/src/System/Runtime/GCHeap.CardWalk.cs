@@ -38,7 +38,6 @@ namespace System.Runtime
             internal byte* BackgroundSavedLowestAddress;
             internal byte* BackgroundSavedHighestAddress;
             internal byte* CurrentSweepPosition;
-            internal nuint OffsetBackgroundAllocated;
             internal int Generation;
             internal int RegionPlanGenerationShift;
             internal uint IsUoh;
@@ -356,7 +355,7 @@ namespace System.Runtime
             if (view->BackgroundPlanning != 0 &&
                 (segment->Flags & HeapSegmentFlagsSwept) == 0 &&
                 view->CurrentSweepPosition != segment->Reserved &&
-                SegmentField(segment, view->OffsetBackgroundAllocated) is not null)
+                segment->BackgroundAllocated is not null)
             {
                 state->ConsiderBackgroundMark = true;
                 state->CheckCurrentSweep = InRangeForSegment(view->CurrentSweepPosition, segment);
@@ -369,7 +368,7 @@ namespace System.Runtime
         {
             if (!state->ConsiderBackgroundMark ||
                 (state->CheckCurrentSweep && objectAddress < view->CurrentSweepPosition) ||
-                objectAddress >= SegmentField(state->Segment, view->OffsetBackgroundAllocated) ||
+                objectAddress >= state->Segment->BackgroundAllocated ||
                 objectAddress < view->BackgroundSavedLowestAddress ||
                 objectAddress >= view->BackgroundSavedHighestAddress)
             {

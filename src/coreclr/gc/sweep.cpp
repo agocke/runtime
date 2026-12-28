@@ -167,9 +167,9 @@ extern "C" size_t F_CALL_CONV RhpGCHeapMakeFreeListsInRegion(
     size_t current_brick,
     size_t end_brick);
 
-static_assert(offsetof(thread_gap_view, free_object_method_table) == sizeof(size_t) * 10);
-static_assert(offsetof(thread_gap_view, reset_count) == sizeof(size_t) * 19);
-static_assert(offsetof(thread_gap_view, doubly_linked_free_list) == sizeof(size_t) * 19 + sizeof(uint32_t) * 7);
+static_assert(offsetof(thread_gap_view, free_object_method_table) == sizeof(size_t) * 7);
+static_assert(offsetof(thread_gap_view, reset_count) == sizeof(size_t) * 16);
+static_assert(offsetof(thread_gap_view, doubly_linked_free_list) == sizeof(size_t) * 16 + sizeof(uint32_t) * 7);
 #endif // RELOCATE_COMPACT_IN_CSHARP
 
 

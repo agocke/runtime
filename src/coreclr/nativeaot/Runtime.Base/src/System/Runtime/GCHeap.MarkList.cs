@@ -35,8 +35,6 @@ namespace System.Runtime
             internal nuint** SurvivedPerRegion;
             internal nuint** OldCardSurvivedPerRegion;
             internal byte* LowestAddress;
-            internal nuint OffsetSurvived;
-            internal nuint OffsetOldCardSurvived;
             internal int HeapCount;
             internal int SegmentShift;
         }
@@ -205,8 +203,8 @@ namespace System.Runtime
                     oldCardSurvived += view->OldCardSurvivedPerRegion[heap][regionIndex];
                 }
 
-                *(nuint*)((byte*)region + (nint)view->OffsetSurvived) = survived;
-                *(int*)((byte*)region + (nint)view->OffsetOldCardSurvived) = unchecked((int)oldCardSurvived);
+                region->Survived = survived;
+                region->OldCardSurvived = unchecked((int)oldCardSurvived);
             }
         }
 

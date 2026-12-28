@@ -106,6 +106,9 @@ namespace System.Runtime
             Debug.Assert(sizeof(HeapState) == HeapStateSize);
             Debug.Assert(sizeof(GlobalState) == GlobalStateSize);
             Debug.Assert(sizeof(HeapSegment) == HeapSegmentSize);
+#if DEBUG
+            Debug.Assert(sizeof(PinnedPlug) == PinnedPlugSize + sizeof(GapRelocationPair));
+#endif
 #endif
 
             DrainMarkQueue(view, &view->Heaps[view->CurrentHeapNumber]);

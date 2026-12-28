@@ -15,8 +15,8 @@ namespace System.Runtime
         internal unsafe struct EqualizeRegionsView
         {
             // Per heap: the gc_heap and its generation that is being balanced.
-            internal byte** Heaps;
-            internal byte** Generations;
+            internal HeapState** Heaps;
+            internal Generation** Generations;
 
             // Per heap: the committed bytes per object heap. Null unless they are tracked.
             internal nuint** CommittedByObjectHeap;
@@ -26,11 +26,6 @@ namespace System.Runtime
             internal int* NextHeapInSizeClass;
             internal byte* SegmentMappingTable;
             internal nuint SegmentMappingEntrySize;
-            internal nuint OffsetStartSegment;
-            internal nuint OffsetTailRegion;
-            internal nuint OffsetTailReadOnlyRegion;
-            internal nuint OffsetHeap;
-            internal nuint OffsetSurvived;
 
             // The distance from the start of a region to its first object.
             internal nuint RegionHeaderSize;
@@ -272,7 +267,7 @@ namespace System.Runtime
 
         private static unsafe void AssignRegionToHeap(EqualizeRegionsView* view, int heap, HeapSegment* region)
         {
-            Debug.Assert(SegmentField(region, view->OffsetHeap) is null);
+            Debug.Assert(region->Heap is null);
             if (view->CommittedByObjectHeap is not null)
             {
                 view->CommittedByObjectHeap[heap][RegionObjectHeap(region)] +=
@@ -285,16 +280,16 @@ namespace System.Runtime
         private static unsafe void SetHeapForContainedBasicRegions(
             EqualizeRegionsView* view,
             HeapSegment* region,
-            byte* heap)
+            HeapState* heap)
         {
             byte* start = RegionStart(view, region);
             nuint basicRegionCount = (nuint)(region->Reserved - start) >> view->SegmentShift;
-            byte* entry = view->SegmentMappingTable +
-                (nint)(((nuint)start >> view->SegmentShift) * view->SegmentMappingEntrySize);
+            HeapSegment* entry = (HeapSegment*)(view->SegmentMappingTable +
+                (nint)(((nuint)start >> view->SegmentShift) * view->SegmentMappingEntrySize));
             for (nuint i = 0; i < basicRegionCount; i++)
             {
-                *(byte**)(entry + (nint)view->OffsetHeap) = heap;
-                entry += (nint)view->SegmentMappingEntrySize;
+                entry->Heap = heap;
+                entry = (HeapSegment*)((byte*)entry + (nint)view->SegmentMappingEntrySize);
             }
         }
 
@@ -302,19 +297,19 @@ namespace System.Runtime
             region->Mem - (nint)view->RegionHeaderSize;
 
         private static unsafe nuint RegionSurvived(EqualizeRegionsView* view, HeapSegment* region) =>
-            *(nuint*)((byte*)region + (nint)view->OffsetSurvived);
+            region->Survived;
 
         // The index of the object heap: SOH, LOH or POH.
         private static unsafe int RegionObjectHeap(HeapSegment* region) =>
             (region->Flags & HeapSegmentFlagsLoh) != 0 ? 1 : (region->Flags & HeapSegmentFlagsPoh) != 0 ? 2 : 0;
 
         private static unsafe HeapSegment** GenerationStartSegment(EqualizeRegionsView* view, int heap) =>
-            (HeapSegment**)(view->Generations[heap] + (nint)view->OffsetStartSegment);
+            &view->Generations[heap]->StartSegment;
 
         private static unsafe HeapSegment** GenerationTailRegion(EqualizeRegionsView* view, int heap) =>
-            (HeapSegment**)(view->Generations[heap] + (nint)view->OffsetTailRegion);
+            &view->Generations[heap]->TailRegion;
 
         private static unsafe HeapSegment** GenerationTailReadOnlyRegion(EqualizeRegionsView* view, int heap) =>
-            (HeapSegment**)(view->Generations[heap] + (nint)view->OffsetTailReadOnlyRegion);
+            &view->Generations[heap]->TailReadOnlyRegion;
     }
 }

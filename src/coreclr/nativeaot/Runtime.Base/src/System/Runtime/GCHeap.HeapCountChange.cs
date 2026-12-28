@@ -10,7 +10,8 @@ namespace System.Runtime
     // Redistributes the regions, free list items and budgets when the number of heaps changes, see change_heap_count.
     internal static partial class RuntimeExports
     {
-        // Corresponds to min_fl_list_info: the items of one bucket that have to move to one heap.
+        // Corresponds to min_fl_list_info: the items of one bucket that have to move to one heap. A heap has a list for
+        // each heap of the first bucket, then for each heap of the next bucket and so on.
         [StructLayout(LayoutKind.Sequential)]
         internal unsafe struct FreeItemList
         {
@@ -22,20 +23,14 @@ namespace System.Runtime
         internal unsafe struct MoveFreeItemsView
         {
             internal ThreadGapView FreeLists;
-            internal byte** Heaps;
-            internal byte* Heap;
+            internal HeapState** Heaps;
+            internal HeapState* Heap;
 
             // Null if the free list space doesn't have to be covered by the fragmentation.
             internal nuint* Fragmentation;
             internal byte* SegmentMappingTable;
             internal nuint SegmentMappingEntrySize;
-            internal nuint OffsetRegionHeap;
-            internal nuint OffsetHeapNumber;
 
-            // The offsets in a heap of the pointers to the items and to the sizes of the items it gives to other heaps.
-            // There's an item list for each heap of the first bucket, then for each heap of the next bucket and so on.
-            internal nuint OffsetItemsForHeaps;
-            internal nuint OffsetSpaceForHeaps;
             internal int HeapNumber;
             internal int SegmentShift;
         }
@@ -43,12 +38,7 @@ namespace System.Runtime
         [StructLayout(LayoutKind.Sequential)]
         internal unsafe struct HeapCountBudgetView
         {
-            internal byte** Heaps;
-            internal nuint OffsetDynamicData;
-            internal nuint OffsetGenerations;
-            internal nuint GenerationSize;
-            internal nuint OffsetStartSegment;
-            internal nuint OffsetFreeListSpace;
+            internal HeapState** Heaps;
             internal nuint AlignmentConstant;
             internal nuint AlignmentConstantLarge;
             internal int OldHeapCount;
@@ -67,7 +57,7 @@ namespace System.Runtime
                      region is not null;
                      region = region->Next)
                 {
-                    *(nuint*)((byte*)region + (nint)view->OffsetSurvived) = (nuint)(region->Allocated - region->Mem);
+                    region->Survived = (nuint)(region->Allocated - region->Mem);
                 }
             }
         }
@@ -127,23 +117,23 @@ namespace System.Runtime
         internal static unsafe nuint RhpGCHeapCollectFreeItemsForHeaps(MoveFreeItemsView* view, int heapCount)
         {
             ThreadGapView* freeLists = &view->FreeLists;
-            FreeItemList* itemsForHeaps = ItemsForHeaps(view, view->Heap);
-            nuint* spaceForHeaps = SpaceForHeaps(view, view->Heap);
+            FreeItemList* itemsForHeaps = view->Heap->MinFreeListList;
+            nuint* spaceForHeaps = view->Heap->FreeListSpacePerHeap;
             nuint movedCount = 0;
             for (uint i = 0; i < freeLists->BucketCount; i++)
             {
-                byte* bucket = FreeListBucketAddress(freeLists, i);
+                AllocationList* bucket = FreeListBucketAddress(freeLists, i);
                 byte* previous = null;
-                byte* item = *(byte**)(bucket + (nint)freeLists->OffsetBucketHead);
+                byte* item = bucket->Head;
                 while (item is not null)
                 {
                     Debug.Assert((nuint)GetMethodTable(item) == freeLists->FreeObjectMethodTable);
                     byte* next = ((byte**)item)[2];
 
                     // An item can be in any basic region of a large region, and all of those have the heap.
-                    byte* region = view->SegmentMappingTable +
-                        (nint)(((nuint)item >> view->SegmentShift) * view->SegmentMappingEntrySize);
-                    byte* heap = *(byte**)(region + (nint)view->OffsetRegionHeap);
+                    HeapSegment* region = (HeapSegment*)(view->SegmentMappingTable +
+                        (nint)(((nuint)item >> view->SegmentShift) * view->SegmentMappingEntrySize));
+                    HeapState* heap = region->Heap;
                     if (heap == view->Heap)
                     {
                         previous = item;
@@ -157,7 +147,7 @@ namespace System.Runtime
                     Debug.Assert(freeLists->LinkPrevious == 0 || ((byte**)item)[3] == previous);
                     UnlinkMovedItem(freeLists, bucket, item, previous);
 
-                    int heapNumber = *(int*)(heap + (nint)view->OffsetHeapNumber);
+                    int heapNumber = heap->HeapNumber;
                     Debug.Assert((uint)heapNumber < (uint)heapCount);
                     AppendFreeItem(&itemsForHeaps[i * (nuint)heapCount + (nuint)heapNumber], item, freeLists->LinkPrevious != 0);
                     spaceForHeaps[heapNumber] += size;
@@ -176,12 +166,12 @@ namespace System.Runtime
             int heapNumber = view->HeapNumber;
             for (uint i = 0; i < freeLists->BucketCount; i++)
             {
-                byte* bucket = FreeListBucketAddress(freeLists, i);
-                byte** head = (byte**)(bucket + (nint)freeLists->OffsetBucketHead);
-                byte** tail = (byte**)(bucket + (nint)freeLists->OffsetBucketTail);
+                AllocationList* bucket = FreeListBucketAddress(freeLists, i);
+                byte** head = &bucket->Head;
+                byte** tail = &bucket->Tail;
                 for (int oldHeap = 0; oldHeap < oldHeapCount; oldHeap++)
                 {
-                    FreeItemList* items = ItemsForHeaps(view, view->Heaps[oldHeap]) +
+                    FreeItemList* items = view->Heaps[oldHeap]->MinFreeListList +
                         (nint)(i * (nuint)newHeapCount + (nuint)heapNumber);
                     if (items->Head is null)
                     {
@@ -210,7 +200,7 @@ namespace System.Runtime
             if (heapNumber < oldHeapCount)
             {
                 // The items that stay on the same heap aren't tracked.
-                nuint* spaceForHeaps = SpaceForHeaps(view, view->Heap);
+                nuint* spaceForHeaps = view->Heap->FreeListSpacePerHeap;
                 Debug.Assert(spaceForHeaps[heapNumber] == 0);
                 for (int newHeap = 0; newHeap < newHeapCount; newHeap++)
                 {
@@ -224,7 +214,7 @@ namespace System.Runtime
             nuint receivedSpace = 0;
             for (int oldHeap = 0; oldHeap < oldHeapCount; oldHeap++)
             {
-                receivedSpace += SpaceForHeaps(view, view->Heaps[oldHeap])[heapNumber];
+                receivedSpace += view->Heaps[oldHeap]->FreeListSpacePerHeap[heapNumber];
             }
 
             *freeLists->FreeListSpace = *freeLists->FreeListSpace - givenSpace + receivedSpace;
@@ -257,9 +247,8 @@ namespace System.Runtime
                     dynamicData->NewAllocation = newAllocation;
                     dynamicData->DesiredAllocation = Max(desiredAllocation, dynamicData->MinSize);
 
-                    byte* generationAddress = view->Heaps[heap] +
-                        (nint)(view->OffsetGenerations + (nuint)generation * view->GenerationSize);
-                    nuint freeListSpace = *(nuint*)(generationAddress + (nint)view->OffsetFreeListSpace);
+                    Generation* generationData = (Generation*)&view->Heaps[heap]->Generations + generation;
+                    nuint freeListSpace = generationData->FreeListSpace;
                     dynamicData->Fragmentation = freeListSpace;
                     if (generation == view->MaxGeneration)
                     {
@@ -270,8 +259,7 @@ namespace System.Runtime
                     }
 
                     nuint generationSize = 0;
-                    for (HeapSegment* region = HeapSegmentReadWrite(
-                             *(HeapSegment**)(generationAddress + (nint)view->OffsetStartSegment));
+                    for (HeapSegment* region = HeapSegmentReadWrite(generationData->StartSegment);
                          region is not null;
                          region = region->Next)
                     {
@@ -284,10 +272,10 @@ namespace System.Runtime
             }
         }
 
-        private static unsafe void UnlinkMovedItem(ThreadGapView* freeLists, byte* bucket, byte* item, byte* previous)
+        private static unsafe void UnlinkMovedItem(ThreadGapView* freeLists, AllocationList* bucket, byte* item, byte* previous)
         {
-            byte** head = (byte**)(bucket + (nint)freeLists->OffsetBucketHead);
-            byte** tail = (byte**)(bucket + (nint)freeLists->OffsetBucketTail);
+            byte** head = &bucket->Head;
+            byte** tail = &bucket->Tail;
             byte* next = ((byte**)item)[2];
             if (previous is not null)
             {
@@ -344,13 +332,7 @@ namespace System.Runtime
             list->Tail = item;
         }
 
-        private static unsafe FreeItemList* ItemsForHeaps(MoveFreeItemsView* view, byte* heap) =>
-            *(FreeItemList**)(heap + (nint)view->OffsetItemsForHeaps);
-
-        private static unsafe nuint* SpaceForHeaps(MoveFreeItemsView* view, byte* heap) =>
-            *(nuint**)(heap + (nint)view->OffsetSpaceForHeaps);
-
         private static unsafe DynamicData* HeapDynamicData(HeapCountBudgetView* view, int heap, int generation) =>
-            (DynamicData*)(view->Heaps[heap] + (nint)view->OffsetDynamicData) + generation;
+            (DynamicData*)&view->Heaps[heap]->DynamicData + generation;
     }
 }

@@ -25,14 +25,10 @@ namespace System.Runtime
             internal byte** AllocationPointer;
             internal byte** AllocationLimit;
             internal HeapSegment** AllocationSegment;
-            internal byte** PinnedQueue;
+            internal PinnedPlug** PinnedQueue;
             internal nuint* PinnedQueueLength;
             internal nuint* PinnedQueueTop;
             internal nuint* PinnedQueueBottom;
-            internal nuint MarkSize;
-            internal nuint OffsetMarkFirst;
-            internal nuint OffsetMarkLength;
-            internal nuint OffsetPlanAllocated;
 
             // The size of the free object that precedes each object.
             internal nuint PaddingSize;
@@ -50,7 +46,7 @@ namespace System.Runtime
             HeapSegment* segment = view->FirstSegment;
             for (HeapSegment* current = segment; current is not null; current = current->Next)
             {
-                PlanAllocated(view, current) = current->Mem;
+                current->PlanAllocated = current->Mem;
             }
 
             byte* objectAddress = segment->Mem;
@@ -105,7 +101,7 @@ namespace System.Runtime
             }
 
             FinishPinnedLohObjects(view);
-            PlanAllocated(view, *view->AllocationSegment) = *view->AllocationPointer;
+            (*view->AllocationSegment)->PlanAllocated = *view->AllocationPointer;
             *view->AllocationPointer = null;
             *view->AllocationLimit = null;
             return PlanLohSucceeded;
@@ -116,9 +112,9 @@ namespace System.Runtime
         {
             while (*view->PinnedQueueBottom != *view->PinnedQueueTop)
             {
-                byte* entry = PinnedLohEntry(view, (*view->PinnedQueueBottom)++);
-                byte* plug = *(byte**)(entry + (nint)view->OffsetMarkFirst);
-                nuint length = *(nuint*)(entry + (nint)view->OffsetMarkLength);
+                PinnedPlug* entry = PinnedLohEntry(view, (*view->PinnedQueueBottom)++);
+                byte* plug = entry->First;
+                nuint length = entry->Length;
 
                 // The pinned object can be in a later region than the allocation context.
                 HeapSegment* segment = HeapSegmentReadWrite(*view->AllocationSegment);
@@ -127,13 +123,13 @@ namespace System.Runtime
                     Debug.Assert(plug < segment->Mem || plug > segment->Reserved);
                     Debug.Assert(*view->AllocationPointer >= segment->Mem);
                     Debug.Assert(*view->AllocationPointer <= segment->Committed);
-                    PlanAllocated(view, segment) = *view->AllocationPointer;
+                    segment->PlanAllocated = *view->AllocationPointer;
                     segment = HeapSegmentNextReadWrite(segment);
                     *view->AllocationSegment = segment;
                     *view->AllocationPointer = segment->Mem;
                 }
 
-                *(nuint*)(entry + (nint)view->OffsetMarkLength) = (nuint)(plug - *view->AllocationPointer);
+                entry->Length = (nuint)(plug - *view->AllocationPointer);
                 *view->AllocationPointer = plug + (nint)length;
             }
         }
@@ -146,9 +142,9 @@ namespace System.Runtime
                 return false;
             }
 
-            byte* entry = PinnedLohEntry(view, *view->PinnedQueueTop);
-            *(byte**)(entry + (nint)view->OffsetMarkFirst) = plug;
-            *(nuint*)(entry + (nint)view->OffsetMarkLength) = length;
+            PinnedPlug* entry = PinnedLohEntry(view, *view->PinnedQueueTop);
+            entry->First = plug;
+            entry->Length = length;
             (*view->PinnedQueueTop)++;
             LimitLohAllocationToNextPin(view);
             return true;
@@ -179,7 +175,7 @@ namespace System.Runtime
             while (true)
             {
                 HeapSegment* segment = *view->AllocationSegment;
-                ref byte* planAllocated = ref PlanAllocated(view, segment);
+                ref byte* planAllocated = ref segment->PlanAllocated;
                 byte* pointer = *view->AllocationPointer;
                 byte* limit = *view->AllocationLimit;
                 if (LohSizeFits(view, size, pointer, limit, limit == planAllocated))
@@ -195,9 +191,9 @@ namespace System.Runtime
                 if (hasPins && limit == OldestPinnedLohObject(view))
                 {
                     // Continue after the pinned object.
-                    byte* entry = PinnedLohEntry(view, (*view->PinnedQueueBottom)++);
-                    nuint length = *(nuint*)(entry + (nint)view->OffsetMarkLength);
-                    *(nuint*)(entry + (nint)view->OffsetMarkLength) = (nuint)(limit - pointer);
+                    PinnedPlug* entry = PinnedLohEntry(view, (*view->PinnedQueueBottom)++);
+                    nuint length = entry->Length;
+                    entry->Length = (nuint)(limit - pointer);
                     *view->AllocationPointer = limit + (nint)length;
                     *view->AllocationLimit = planAllocated;
                 }
@@ -253,13 +249,10 @@ namespace System.Runtime
             return pointer + (nint)(padding + size) <= limit;
         }
 
-        private static unsafe byte* PinnedLohEntry(PlanLohView* view, nuint index) =>
-            *view->PinnedQueue + (nint)(index * view->MarkSize);
+        private static unsafe PinnedPlug* PinnedLohEntry(PlanLohView* view, nuint index) =>
+            *view->PinnedQueue + index;
 
         private static unsafe byte* OldestPinnedLohObject(PlanLohView* view) =>
-            *(byte**)(PinnedLohEntry(view, *view->PinnedQueueBottom) + (nint)view->OffsetMarkFirst);
-
-        private static unsafe ref byte* PlanAllocated(PlanLohView* view, HeapSegment* segment) =>
-            ref *(byte**)((byte*)segment + (nint)view->OffsetPlanAllocated);
+            PinnedLohEntry(view, *view->PinnedQueueBottom)->First;
     }
 }

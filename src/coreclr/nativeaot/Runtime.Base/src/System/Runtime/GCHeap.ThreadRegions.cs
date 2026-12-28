@@ -14,7 +14,7 @@ namespace System.Runtime
         internal unsafe struct ThreadRegionsView
         {
             internal byte* Heap;
-            internal byte* GenerationTable;
+            internal Generation* Generations;
 
             // One entry for each ephemeral generation. These weren't needed if they are still here.
             internal HeapSegment** ReservedFreeRegions;
@@ -22,17 +22,6 @@ namespace System.Runtime
             // Null unless regions that are added to the oldest generation count for the running background GC.
             internal nuint* BackgroundSizeAtEndOfMark;
             internal int* NewRegionsInThreading;
-            internal nuint GenerationSize;
-            internal nuint OffsetGenerationStartSegment;
-            internal nuint OffsetGenerationTailRegion;
-            internal nuint OffsetGenerationTailReadOnlyRegion;
-            internal nuint OffsetGenerationAllocationPointer;
-            internal nuint OffsetGenerationAllocationLimit;
-            internal nuint OffsetGenerationAllocationSegment;
-            internal nuint OffsetRegionPlanAllocated;
-            internal nuint OffsetRegionGenerationNumber;
-            internal nuint OffsetRegionPlanGenerationNumber;
-            internal nuint OffsetRegionSweptInPlan;
             internal int CondemnedGeneration;
             internal int MaxGeneration;
             internal int Promotion;
@@ -73,7 +62,7 @@ namespace System.Runtime
                 HeapSegment* region = HeapSegmentReadWrite(*GenerationStartSegment(view, generation));
                 while ((region = FinishFirstUsedRegion(view, region, &returnedRegions)) is not null)
                 {
-                    int newGeneration = *(int*)((byte*)region + (nint)view->OffsetRegionPlanGenerationNumber);
+                    int newGeneration = region->PlanGeneration;
                     Debug.Assert(view->IsCompacting == 0 || newGeneration == RegionGeneration(view, region));
                     HeapSegment* nextRegion = region->Next;
                     if (heads[newGeneration] is not null)
@@ -120,11 +109,11 @@ namespace System.Runtime
         private static unsafe void SetAllocatedOfOlderRegions(ThreadRegionsView* view)
         {
             int generation = view->CondemnedGeneration + 1;
-            HeapSegment* lastRegion = *GenerationRegionField(view, generation, view->OffsetGenerationAllocationSegment);
+            HeapSegment* lastRegion = view->Generations[generation].AllocationSegment;
             HeapSegment* region = HeapSegmentReadWrite(*GenerationStartSegment(view, generation));
             for (; region is not null; region = region->Next)
             {
-                region->Allocated = *(byte**)((byte*)region + (nint)view->OffsetRegionPlanAllocated);
+                region->Allocated = region->PlanAllocated;
                 if (region == lastRegion)
                 {
                     break;
@@ -139,7 +128,7 @@ namespace System.Runtime
         {
             while (region is not null)
             {
-                byte* planAllocated = *(byte**)((byte*)region + (nint)view->OffsetRegionPlanAllocated);
+                byte* planAllocated = region->PlanAllocated;
                 if (region->Mem != (view->IsCompacting != 0 ? planAllocated : region->Allocated))
                 {
                     break;
@@ -160,9 +149,9 @@ namespace System.Runtime
             int newGeneration;
             if (view->IsCompacting != 0)
             {
-                byte* planAllocated = *(byte**)((byte*)region + (nint)view->OffsetRegionPlanAllocated);
-                newGeneration = *(int*)((byte*)region + (nint)view->OffsetRegionPlanGenerationNumber);
-                Debug.Assert(*((byte*)region + (nint)view->OffsetRegionSweptInPlan) == 0 || region->Allocated == planAllocated);
+                byte* planAllocated = region->PlanAllocated;
+                newGeneration = region->PlanGeneration;
+                Debug.Assert(region->SweptInPlan == 0 || region->Allocated == planAllocated);
                 region->Allocated = planAllocated;
             }
             else
@@ -211,7 +200,7 @@ namespace System.Runtime
                 {
                     // The read-only regions always come first.
                     HeapSegment* readOnlyTail =
-                        *GenerationRegionField(view, generation, view->OffsetGenerationTailReadOnlyRegion);
+                        view->Generations[generation].TailReadOnlyRegion;
                     if (readOnlyTail is not null)
                     {
                         readOnlyTail->Next = heads[generation];
@@ -221,9 +210,9 @@ namespace System.Runtime
                         *GenerationStartSegment(view, generation) = heads[generation];
                     }
 
-                    *GenerationRegionField(view, generation, view->OffsetGenerationAllocationPointer) = null;
-                    *GenerationRegionField(view, generation, view->OffsetGenerationAllocationLimit) = null;
-                    *GenerationRegionField(view, generation, view->OffsetGenerationAllocationSegment) = heads[generation];
+                    view->Generations[generation].AllocationContext.Pointer = null;
+                    view->Generations[generation].AllocationContext.Limit = null;
+                    view->Generations[generation].AllocationSegment = heads[generation];
                 }
 
                 *GenerationTailRegion(view, generation) = tails[generation];
@@ -233,15 +222,12 @@ namespace System.Runtime
         }
 
         private static unsafe int RegionGeneration(ThreadRegionsView* view, HeapSegment* region) =>
-            *((byte*)region + (nint)view->OffsetRegionGenerationNumber);
+            region->Generation;
 
         private static unsafe HeapSegment** GenerationStartSegment(ThreadRegionsView* view, int generation) =>
-            GenerationRegionField(view, generation, view->OffsetGenerationStartSegment);
+            &view->Generations[generation].StartSegment;
 
         private static unsafe HeapSegment** GenerationTailRegion(ThreadRegionsView* view, int generation) =>
-            GenerationRegionField(view, generation, view->OffsetGenerationTailRegion);
-
-        private static unsafe HeapSegment** GenerationRegionField(ThreadRegionsView* view, int generation, nuint offset) =>
-            (HeapSegment**)(GenerationAddress(view->GenerationTable, view->GenerationSize, generation) + (nint)offset);
+            &view->Generations[generation].TailRegion;
     }
 }

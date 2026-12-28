@@ -23,11 +23,6 @@ namespace WKS
 struct heap_count_budget_view
 {
     void* heaps;
-    size_t offset_dynamic_data;
-    size_t offset_generations;
-    size_t generation_size;
-    size_t offset_start_segment;
-    size_t offset_free_list_space;
     size_t alignment_constant;
     size_t alignment_constant_large;
     int32_t old_heap_count;
@@ -36,7 +31,7 @@ struct heap_count_budget_view
     int32_t total_generation_count;
 };
 
-static_assert(offsetof(heap_count_budget_view, total_generation_count) == sizeof(void*) * 8 + sizeof(int32_t) * 3);
+static_assert(offsetof(heap_count_budget_view, total_generation_count) == sizeof(void*) * 3 + sizeof(int32_t) * 3);
 
 extern "C" void F_CALL_CONV RhpGCHeapRedistributeBudgets (heap_count_budget_view* view);
 
@@ -44,11 +39,6 @@ void gc_heap::redistribute_budgets (int old_n_heaps, int new_n_heaps)
 {
     heap_count_budget_view view;
     view.heaps = g_heaps;
-    view.offset_dynamic_data = offsetof(gc_heap, dynamic_data_table);
-    view.offset_generations = offsetof(gc_heap, generation_table);
-    view.generation_size = sizeof(generation);
-    view.offset_start_segment = offsetof(generation, start_segment);
-    view.offset_free_list_space = offsetof(generation, free_list_space);
     view.alignment_constant = get_alignment_constant (TRUE);
     view.alignment_constant_large = get_alignment_constant (FALSE);
     view.old_heap_count = old_n_heaps;

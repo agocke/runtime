@@ -19,9 +19,6 @@ namespace System.Runtime
             // The range of the marked objects. Null if nothing is marked. Only used with a single heap.
             internal byte* LowestMarked;
             internal byte* HighestMarked;
-            internal nuint OffsetGenerationFreeListAllocated;
-            internal nuint OffsetGenerationEndSegmentAllocated;
-            internal nuint OffsetGenerationSweepAllocated;
         }
 
         private static unsafe void StartPlan(PlanPlugsView* view)
@@ -79,7 +76,7 @@ namespace System.Runtime
                 Debug.Assert(region is not null);
                 for (; region is not null; region = HeapSegmentNextReadWrite(region))
                 {
-                    *(byte**)((byte*)region + (nint)view->OffsetRegionSavedAllocated) = null;
+                    region->SavedAllocated = null;
                     if (highest is null)
                     {
                         TrimRegion(view, region, region->Mem);
@@ -130,26 +127,26 @@ namespace System.Runtime
             ThreadGapView* freeLists = &start->Generations[generation];
             for (uint bucketIndex = 0; bucketIndex < freeLists->BucketCount; bucketIndex++)
             {
-                byte* bucket = FreeListBucketAddress(freeLists, bucketIndex);
-                *(byte**)(bucket + (nint)freeLists->OffsetBucketHead) = null;
-                *(byte**)(bucket + (nint)freeLists->OffsetBucketTail) = null;
+                AllocationList* bucket = FreeListBucketAddress(freeLists, bucketIndex);
+                bucket->Head = null;
+                bucket->Tail = null;
             }
 
             *freeLists->FreeListSpace = 0;
             *freeLists->FreeObjectSpace = 0;
-            *PlanGenerationField(view, generation, view->OffsetGenerationAllocationSize) = 0;
-            *PlanGenerationField(view, generation, view->OffsetGenerationCondemnedAllocated) = 0;
-            *PlanGenerationField(view, generation, start->OffsetGenerationSweepAllocated) = 0;
-            *PlanGenerationField(view, generation, start->OffsetGenerationFreeListAllocated) = 0;
-            *PlanGenerationField(view, generation, start->OffsetGenerationEndSegmentAllocated) = 0;
-            *PlanGenerationField(view, generation, view->OffsetGenerationPinnedSweepSize) = 0;
-            *PlanGenerationField(view, generation, view->OffsetGenerationPinnedCompactSize) = 0;
+            view->GenerationTable[generation].AllocationSize = 0;
+            view->GenerationTable[generation].CondemnedAllocated = 0;
+            view->GenerationTable[generation].SweepAllocated = 0;
+            view->GenerationTable[generation].FreeListAllocated = 0;
+            view->GenerationTable[generation].EndSegmentAllocated = 0;
+            view->GenerationTable[generation].PinnedAllocationSweepSize = 0;
+            view->GenerationTable[generation].PinnedAllocationCompactSize = 0;
 
             HeapSegment* region = FirstPlanRegion(view, generation);
-            *PlanGenerationField(view, generation, view->OffsetGenerationAllocationSegment) = (nuint)region;
-            *PlanGenerationField(view, generation, view->OffsetGenerationAllocationPointer) = (nuint)region->Mem;
-            *PlanGenerationField(view, generation, view->OffsetGenerationAllocationLimit) = (nuint)region->Mem;
-            *PlanGenerationField(view, generation, view->OffsetGenerationContextStartRegion) = (nuint)region->Mem;
+            view->GenerationTable[generation].AllocationSegment = region;
+            view->GenerationTable[generation].AllocationContext.Pointer = region->Mem;
+            view->GenerationTable[generation].AllocationContext.Limit = region->Mem;
+            view->GenerationTable[generation].AllocationContextStartRegion = region->Mem;
         }
     }
 }

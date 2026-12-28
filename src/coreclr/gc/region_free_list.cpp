@@ -25,12 +25,9 @@ namespace WKS
 #endif // SERVER_GC
 
 #ifdef RELOCATE_COMPACT_IN_CSHARP
-static_assert(offsetof(region_layout, segment_shr) == sizeof(size_t) * 8);
+static_assert(offsetof(region_layout, segment_shr) == sizeof(size_t) * 5);
 
-region_layout::region_layout() : offset_age_in_free (offsetof(heap_segment, age_in_free)),
-                                 offset_prev_free_region (offsetof(heap_segment, prev_free_region)),
-                                 offset_containing_free_list (offsetof(heap_segment, containing_free_list)),
-                                 region_header_size (sizeof(aligned_plug_and_gap)),
+region_layout::region_layout() : region_header_size (sizeof(aligned_plug_and_gap)),
                                  basic_region_size (global_region_allocator.get_region_alignment()),
                                  large_region_size (global_region_allocator.get_large_region_alignment()),
                                  mapping_table ((uint8_t*)seg_mapping_table),

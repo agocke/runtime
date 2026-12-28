@@ -243,7 +243,6 @@ struct background_mark_view
     void* first_heap;
     seg_mapping* seg_mapping_table;
     size_t seg_mapping_entry_size;
-    size_t offset_region_heap;
     size_t free_object_method_table;
     size_t unused_array_base_size;
     int32_t segment_shift;
@@ -252,8 +251,8 @@ struct background_mark_view
     int32_t multiple_heaps;
 };
 
-static_assert(offsetof(background_mark_view, segment_shift) == sizeof(void*) * 12);
-static_assert(sizeof(background_mark_view) == sizeof(void*) * 12 + sizeof(int32_t) * 4);
+static_assert(offsetof(background_mark_view, segment_shift) == sizeof(void*) * 11);
+static_assert(sizeof(background_mark_view) == sizeof(void*) * 11 + sizeof(int32_t) * 4);
 static_assert(sizeof(BOOL) == sizeof(int32_t));
 static_assert(heap_segment_flags_overflow == 1024);
 
@@ -295,7 +294,6 @@ void gc_heap::init_background_mark_view (background_mark_view* view)
 #ifdef MULTIPLE_HEAPS
     view->heap = this;
     view->first_heap = g_heaps[0];
-    view->offset_region_heap = offsetof(heap_segment, heap);
     view->multiple_heaps = 1;
 #endif //MULTIPLE_HEAPS
     view->state = get_heap_state();
@@ -3563,7 +3561,6 @@ struct background_sweep_view
     background_mark_view* mark;
     thread_gap_view* free_lists;
     size_t* survived_size;
-    size_t offset_region_background_allocated;
     int32_t gen_number;
     int32_t max_gen_number;
     int32_t loh_gen_number;
@@ -3573,8 +3570,8 @@ struct background_sweep_view
     int32_t current_num_objs;
 };
 
-static_assert(offsetof(background_sweep_view, gen_number) == sizeof(void*) * 4);
-static_assert(offsetof(background_sweep_view, current_num_objs) == sizeof(void*) * 4 + sizeof(int32_t) * 6);
+static_assert(offsetof(background_sweep_view, gen_number) == sizeof(void*) * 3);
+static_assert(offsetof(background_sweep_view, current_num_objs) == sizeof(void*) * 3 + sizeof(int32_t) * 6);
 
 // What became of a region that was swept, has to match GCHeap.BackgroundSweep.cs.
 enum background_region_action
@@ -3596,7 +3593,6 @@ extern "C" void F_CALL_CONV RhpGCHeapBackgroundSweepGeneration(
 void gc_heap::init_background_sweep_view (background_sweep_view* view, generation* gen)
 {
     view->survived_size = &dd_survived_size (dynamic_data_of (max_generation));
-    view->offset_region_background_allocated = offsetof(heap_segment, background_allocated);
     view->gen_number = gen->gen_num;
     view->max_gen_number = max_generation;
     view->loh_gen_number = loh_generation;

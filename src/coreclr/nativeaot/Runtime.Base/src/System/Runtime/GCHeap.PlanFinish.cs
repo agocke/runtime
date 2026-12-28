@@ -15,7 +15,7 @@ namespace System.Runtime
         internal unsafe struct PlanUndoView
         {
             // Has room for all buckets of the older generation.
-            internal byte* SavedBuckets;
+            internal AllocationList* SavedBuckets;
 
             // Null unless the background GC is about to sweep and gen1 is condemned.
             internal nuint* BackgroundSizeAtEndOfMark;
@@ -28,10 +28,10 @@ namespace System.Runtime
             internal nuint FreeListAllocated;
             internal nuint EndSegmentAllocated;
             internal nuint CondemnedAllocated;
-            internal nuint AllocationPointer;
-            internal nuint AllocationLimit;
-            internal nuint ContextStartRegion;
-            internal nuint AllocationSegment;
+            internal byte* AllocationPointer;
+            internal byte* AllocationLimit;
+            internal byte* ContextStartRegion;
+            internal HeapSegment* AllocationSegment;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -57,29 +57,29 @@ namespace System.Runtime
             ThreadGapView* freeLists = &older->FreeLists;
             for (uint bucketIndex = 0; bucketIndex < freeLists->BucketCount; bucketIndex++)
             {
-                byte* bucket = FreeListBucketAddress(freeLists, bucketIndex);
-                Debug.Assert(*(nuint*)(bucket + (nint)older->OffsetBucketDamageCount) == 0);
-                CopyBucket(freeLists, bucket, undo->SavedBuckets + (nint)(bucketIndex * freeLists->BucketSize));
+                AllocationList* bucket = FreeListBucketAddress(freeLists, bucketIndex);
+                Debug.Assert(bucket->DamageCount == 0);
+                undo->SavedBuckets[bucketIndex] = *bucket;
             }
 
-            *(int*)OlderField(view, older->OffsetGenerationAllocateEndSegment) = 0;
+            view->OlderGeneration->AllocateEndSegment = 0;
             if (freeLists->LinkPrevious != 0)
             {
-                *(int*)OlderField(view, older->OffsetGenerationSetBackgroundMarkBit) = 0;
-                *OlderField(view, view->OffsetGenerationLastFreeListAllocated) = 0;
+                view->OlderGeneration->SetBackgroundMarkBit = 0;
+                view->OlderGeneration->LastFreeListAllocated = null;
             }
 
             undo->FreeListSpace = *freeLists->FreeListSpace;
             undo->FreeObjectSpace = *freeLists->FreeObjectSpace;
-            undo->FreeListAllocated = *OlderField(view, older->OffsetGenerationFreeListAllocated);
-            undo->EndSegmentAllocated = *OlderField(view, older->OffsetGenerationEndSegmentAllocated);
-            undo->CondemnedAllocated = *OlderField(view, view->OffsetGenerationCondemnedAllocated);
-            undo->AllocationPointer = *OlderField(view, view->OffsetGenerationAllocationPointer);
-            undo->AllocationLimit = *OlderField(view, view->OffsetGenerationAllocationLimit);
-            undo->ContextStartRegion = *OlderField(view, view->OffsetGenerationContextStartRegion);
-            undo->AllocationSegment = *OlderField(view, view->OffsetGenerationAllocationSegment);
-            Debug.Assert(undo->AllocationPointer == 0);
-            Debug.Assert(undo->AllocationLimit == 0);
+            undo->FreeListAllocated = view->OlderGeneration->FreeListAllocated;
+            undo->EndSegmentAllocated = view->OlderGeneration->EndSegmentAllocated;
+            undo->CondemnedAllocated = view->OlderGeneration->CondemnedAllocated;
+            undo->AllocationPointer = view->OlderGeneration->AllocationContext.Pointer;
+            undo->AllocationLimit = view->OlderGeneration->AllocationContext.Limit;
+            undo->ContextStartRegion = view->OlderGeneration->AllocationContextStartRegion;
+            undo->AllocationSegment = view->OlderGeneration->AllocationSegment;
+            Debug.Assert(undo->AllocationPointer is null);
+            Debug.Assert(undo->AllocationLimit is null);
         }
 
         // Records how much gen2 grew in a gen1 GC.
@@ -90,14 +90,14 @@ namespace System.Runtime
             OldestGenerationGrowth* growth = undo->Growth;
             growth->FreeListRejected = *older->FreeLists.FreeObjectSpace - undo->FreeObjectSpace;
             growth->FreeListAllocated =
-                *OlderField(view, older->OffsetGenerationFreeListAllocated) - undo->FreeListAllocated;
+                view->OlderGeneration->FreeListAllocated - undo->FreeListAllocated;
             growth->EndSegmentAllocated =
-                *OlderField(view, older->OffsetGenerationEndSegmentAllocated) - undo->EndSegmentAllocated;
+                view->OlderGeneration->EndSegmentAllocated - undo->EndSegmentAllocated;
             growth->CondemnedAllocated =
-                *OlderField(view, view->OffsetGenerationCondemnedAllocated) - undo->CondemnedAllocated;
+                view->OlderGeneration->CondemnedAllocated - undo->CondemnedAllocated;
             growth->PinnedAllocated = *view->OldestPinnedCompactBeforeAdvance;
             growth->PinnedAllocatedAdvance =
-                *OlderField(view, view->OffsetGenerationPinnedCompactSize) - *view->OldestPinnedCompactBeforeAdvance;
+                view->OlderGeneration->PinnedAllocationCompactSize - *view->OldestPinnedCompactBeforeAdvance;
             if (growth->EndSegmentAllocated + growth->CondemnedAllocated > 0)
             {
                 *undo->HasOldestGenerationGrown = 1;
@@ -140,11 +140,11 @@ namespace System.Runtime
             if (undo->BackgroundSizeAtEndOfMark is not null)
             {
                 *undo->BackgroundSizeAtEndOfMark +=
-                    *OlderField(view, view->Older->OffsetGenerationEndSegmentAllocated) - undo->EndSegmentAllocated;
+                    view->OlderGeneration->EndSegmentAllocated - undo->EndSegmentAllocated;
             }
 
-            *ConsingField(view, view->OffsetGenerationAllocationLimit) =
-                *ConsingField(view, view->OffsetGenerationAllocationPointer);
+            view->ConsingGeneration->AllocationContext.Limit =
+                view->ConsingGeneration->AllocationContext.Pointer;
             if (view->OlderGeneration is null)
             {
                 return;
@@ -174,29 +174,20 @@ namespace System.Runtime
                 *freeLists->FreeObjectSpace += *older->RemovedWithoutUndo;
             }
 
-            *OlderField(view, older->OffsetGenerationFreeListAllocated) = undo->FreeListAllocated;
-            *OlderField(view, older->OffsetGenerationEndSegmentAllocated) = undo->EndSegmentAllocated;
-            *OlderField(view, view->OffsetGenerationCondemnedAllocated) = undo->CondemnedAllocated;
-            *OlderField(view, view->Start->OffsetGenerationSweepAllocated) +=
-                *DynamicDataField(view, view->CondemnedGeneration, view->OffsetSurvivedSize);
-            *OlderField(view, view->OffsetGenerationAllocationLimit) = undo->AllocationLimit;
-            *OlderField(view, view->OffsetGenerationAllocationPointer) = undo->AllocationPointer;
-            *OlderField(view, view->OffsetGenerationContextStartRegion) = undo->ContextStartRegion;
-            *OlderField(view, view->OffsetGenerationAllocationSegment) = undo->AllocationSegment;
+            view->OlderGeneration->FreeListAllocated = undo->FreeListAllocated;
+            view->OlderGeneration->EndSegmentAllocated = undo->EndSegmentAllocated;
+            view->OlderGeneration->CondemnedAllocated = undo->CondemnedAllocated;
+            view->OlderGeneration->SweepAllocated +=
+                view->DynamicDataTable[view->CondemnedGeneration].SurvivedSize;
+            view->OlderGeneration->AllocationContext.Limit = undo->AllocationLimit;
+            view->OlderGeneration->AllocationContext.Pointer = undo->AllocationPointer;
+            view->OlderGeneration->AllocationContextStartRegion = undo->ContextStartRegion;
+            view->OlderGeneration->AllocationSegment = undo->AllocationSegment;
             FixOlderAllocationArea(view);
         }
 
-        private static unsafe void CopyBucket(ThreadGapView* freeLists, byte* source, byte* destination)
-        {
-            Debug.Assert(freeLists->BucketSize % (nuint)sizeof(nuint) == 0);
-            for (nuint i = 0; i < freeLists->BucketSize / (nuint)sizeof(nuint); i++)
-            {
-                ((nuint*)destination)[i] = ((nuint*)source)[i];
-            }
-        }
-
         // Only as many items as the damage count says have undo information.
-        private static unsafe void RestoreFreeLists(PlanOlderView* older, byte* savedBuckets)
+        private static unsafe void RestoreFreeLists(PlanOlderView* older, AllocationList* savedBuckets)
         {
             ThreadGapView* freeLists = &older->FreeLists;
             bool isDoublyLinked = freeLists->LinkPrevious != 0;
@@ -204,28 +195,28 @@ namespace System.Runtime
             if (isDoublyLinked)
             {
                 // Nothing is unlinked from the first bucket with undo, so what was removed from it is gone.
-                byte* bucket = freeLists->FirstBucket;
-                Debug.Assert(*(nuint*)(bucket + (nint)older->OffsetBucketDamageCount) == 0);
-                byte* head = *(byte**)(bucket + (nint)freeLists->OffsetBucketHead);
+                AllocationList* bucket = freeLists->FirstBucket;
+                Debug.Assert(bucket->DamageCount == 0);
+                byte* head = bucket->Head;
                 if (head is not null)
                 {
                     ((byte**)head)[3] = null;
                 }
 
-                *(byte**)(bucket + (nint)older->OffsetBucketAddedHead) = null;
-                *(byte**)(bucket + (nint)older->OffsetBucketAddedTail) = null;
+                bucket->AddedHead = null;
+                bucket->AddedTail = null;
                 firstBucketIndex = 1;
             }
 
             for (uint bucketIndex = firstBucketIndex; bucketIndex < freeLists->BucketCount; bucketIndex++)
             {
-                byte* bucket = FreeListBucketAddress(freeLists, bucketIndex);
-                nuint damageCount = *(nuint*)(bucket + (nint)older->OffsetBucketDamageCount);
-                CopyBucket(freeLists, savedBuckets + (nint)(bucketIndex * freeLists->BucketSize), bucket);
-                Debug.Assert(*(nuint*)(bucket + (nint)older->OffsetBucketDamageCount) == 0);
+                AllocationList* bucket = FreeListBucketAddress(freeLists, bucketIndex);
+                nuint damageCount = bucket->DamageCount;
+                *bucket = savedBuckets[bucketIndex];
+                Debug.Assert(bucket->DamageCount == 0);
                 if (freeLists->BucketCount > 1)
                 {
-                    byte** item = *(byte***)(bucket + (nint)freeLists->OffsetBucketHead);
+                    byte** item = (byte**)bucket->Head;
                     while (item is not null && damageCount != 0)
                     {
                         if (item[-1] != (byte*)FreeListEmpty)
@@ -240,12 +231,12 @@ namespace System.Runtime
 
                     if (isDoublyLinked)
                     {
-                        *(byte**)(bucket + (nint)older->OffsetBucketAddedHead) = null;
-                        *(byte**)(bucket + (nint)older->OffsetBucketAddedTail) = null;
+                        bucket->AddedHead = null;
+                        bucket->AddedTail = null;
                     }
                 }
 
-                byte** tail = *(byte***)(bucket + (nint)freeLists->OffsetBucketTail);
+                byte** tail = (byte**)bucket->Tail;
                 Debug.Assert(tail is null || tail[2] is null);
             }
         }
@@ -261,9 +252,9 @@ namespace System.Runtime
             bool isDoublyLinked = freeLists->LinkPrevious != 0;
             for (uint bucketIndex = 0; bucketIndex < freeLists->BucketCount; bucketIndex++)
             {
-                byte* bucket = FreeListBucketAddress(freeLists, bucketIndex);
-                byte** head = (byte**)(bucket + (nint)freeLists->OffsetBucketHead);
-                nuint* damageCount = (nuint*)(bucket + (nint)older->OffsetBucketDamageCount);
+                AllocationList* bucket = FreeListBucketAddress(freeLists, bucketIndex);
+                byte** head = &bucket->Head;
+                nuint* damageCount = &bucket->DamageCount;
                 byte* item = *head;
                 if (isDoublyLinked && item is not null)
                 {
@@ -294,12 +285,12 @@ namespace System.Runtime
         }
 
         // The free items that were added while planning are on their own list until now.
-        private static unsafe void PrependAddedFreeItems(PlanOlderView* older, byte* bucket)
+        private static unsafe void PrependAddedFreeItems(PlanOlderView* older, AllocationList* bucket)
         {
-            byte** head = (byte**)(bucket + (nint)older->FreeLists.OffsetBucketHead);
-            byte** tail = (byte**)(bucket + (nint)older->FreeLists.OffsetBucketTail);
-            byte** addedHead = (byte**)(bucket + (nint)older->OffsetBucketAddedHead);
-            byte** addedTail = (byte**)(bucket + (nint)older->OffsetBucketAddedTail);
+            byte** head = &bucket->Head;
+            byte** tail = &bucket->Tail;
+            byte** addedHead = &bucket->AddedHead;
+            byte** addedTail = &bucket->AddedTail;
             Debug.Assert((*addedHead is null) == (*addedTail is null));
             if (*addedHead is not null)
             {
@@ -324,9 +315,9 @@ namespace System.Runtime
         // Turns the rest of the allocation context into a free object.
         private static unsafe void FixOlderAllocationArea(PlanPlugsView* view)
         {
-            byte** pointer = (byte**)OlderField(view, view->OffsetGenerationAllocationPointer);
-            byte** limit = (byte**)OlderField(view, view->OffsetGenerationAllocationLimit);
-            HeapSegment* region = *(HeapSegment**)OlderField(view, view->OffsetGenerationAllocationSegment);
+            byte** pointer = &view->OlderGeneration->AllocationContext.Pointer;
+            byte** limit = &view->OlderGeneration->AllocationContext.Limit;
+            HeapSegment* region = view->OlderGeneration->AllocationSegment;
             byte** planAllocated = RegionPlanAllocated(view, region);
             if (*limit == *planAllocated)
             {
@@ -356,9 +347,9 @@ namespace System.Runtime
 
         private static unsafe void ThreadFreeListItemFront(ThreadGapView* freeLists, byte* item, nuint size)
         {
-            byte* bucket = FreeListBucketAddress(freeLists, FirstSuitableBucket(freeLists, size));
-            byte** head = (byte**)(bucket + (nint)freeLists->OffsetBucketHead);
-            byte** tail = (byte**)(bucket + (nint)freeLists->OffsetBucketTail);
+            AllocationList* bucket = FreeListBucketAddress(freeLists, FirstSuitableBucket(freeLists, size));
+            byte** head = &bucket->Head;
+            byte** tail = &bucket->Tail;
             Debug.Assert((*head is null) == (*tail is null));
             byte** links = (byte**)item;
             links[2] = *head;
@@ -385,14 +376,14 @@ namespace System.Runtime
         {
             for (*view->MarkStackBottom = 0; *view->MarkStackBottom != *view->MarkStackTop; (*view->MarkStackBottom)++)
             {
-                byte* entry = PinnedPlugEntry(view, *view->MarkStackBottom);
-                nuint size = *(nuint*)(entry + (nint)view->OffsetMarkLength);
+                PinnedPlug* entry = PinnedPlugEntry(view, *view->MarkStackBottom);
+                nuint size = entry->Length;
                 if (size == 0)
                 {
                     continue;
                 }
 
-                byte* gap = *(byte**)(entry + (nint)view->OffsetMarkFirst) - (nint)size;
+                byte* gap = entry->First - (nint)size;
                 int generation = view->Enter->RegionToGeneration[(nuint)gap >> view->Enter->SegmentShift] >> PlanGenerationShift;
                 Debug.Assert(generation <= view->MaxGeneration);
                 nuint startBrick = PlanBrickOf(view, gap);

@@ -3053,9 +3053,6 @@ struct new_dynamic_data_view
     generation_accounting_view* accounting;
     gc_heap* heap;
     size_t* end_uoh_size;
-    size_t offset_free_list_allocated;
-    size_t offset_end_seg_allocated;
-    size_t offset_condemned_allocated;
     size_t finalization_promoted_bytes;
     size_t low_latency_alloc;
     size_t alignment_constant_large;
@@ -3066,8 +3063,8 @@ struct new_dynamic_data_view
     int32_t low_latency_p;
 };
 
-static_assert(offsetof(new_dynamic_data_view, condemned_gen_number) == sizeof(size_t) * 9);
-static_assert(offsetof(new_dynamic_data_view, low_latency_p) == sizeof(size_t) * 9 + sizeof(int32_t) * 4);
+static_assert(offsetof(new_dynamic_data_view, condemned_gen_number) == sizeof(size_t) * 6);
+static_assert(offsetof(new_dynamic_data_view, low_latency_p) == sizeof(size_t) * 6 + sizeof(int32_t) * 4);
 
 extern "C" void F_CALL_CONV RhpGCHeapComputeNewDynamicData(new_dynamic_data_view* view, int32_t gen_number);
 
@@ -3123,9 +3120,6 @@ void gc_heap::compute_new_dynamic_data (int gen_number)
 #ifdef BACKGROUND_GC
     view.end_uoh_size = end_uoh_size;
 #endif //BACKGROUND_GC
-    view.offset_free_list_allocated = offsetof(generation, free_list_allocated);
-    view.offset_end_seg_allocated = offsetof(generation, end_seg_allocated);
-    view.offset_condemned_allocated = offsetof(generation, condemned_allocated);
     view.finalization_promoted_bytes = finalization_promoted_bytes;
     view.low_latency_alloc = low_latency_alloc;
     view.alignment_constant_large = get_alignment_constant (FALSE);

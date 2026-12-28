@@ -64,10 +64,7 @@ namespace System.Runtime
         [StructLayout(LayoutKind.Sequential)]
         internal unsafe struct CondemnDecisionsView
         {
-            internal byte** Heaps;
-            internal nuint OffsetCondemnedGeneration;
-            internal nuint OffsetElevationRequested;
-            internal nuint OffsetBlockingCollection;
+            internal HeapState** Heaps;
             internal int HeapCount;
             internal int CondemnedGeneration;
             internal int EvaluateElevation;
@@ -79,8 +76,7 @@ namespace System.Runtime
         {
             internal GcMechanisms* Settings;
             // Null if LastGCBeforeOom is already set.
-            internal byte** Heaps;
-            internal nuint OffsetLastGCBeforeOom;
+            internal HeapState** Heaps;
             internal nuint TotalCommitted;
             internal nuint HeapHardLimit;
             internal int HeapCount;
@@ -120,13 +116,9 @@ namespace System.Runtime
         {
             internal GcMechanisms* Settings;
             // Null if the generations and the dynamic data aren't in the heaps.
-            internal byte** Heaps;
-            internal byte* Generations;
+            internal HeapState** Heaps;
+            internal Generation* Generations;
             internal DynamicData* DynamicData;
-            internal nuint OffsetGenerations;
-            internal nuint OffsetDynamicData;
-            internal nuint GenerationSize;
-            internal nuint OffsetStartRegion;
             internal nuint TotalHeapSize;
             internal nuint FullCompactingGCCount;
             internal nuint TriggeredGCCount;
@@ -148,8 +140,8 @@ namespace System.Runtime
             {
                 GenerationRecord* record = view->Records + i;
                 record->SizeBefore = RegionsSize(view, i);
-                record->FreeListSpaceBefore = *GenerationField(view, i, view->OffsetFreeListSpace);
-                record->FreeObjectSpaceBefore = *GenerationField(view, i, view->OffsetFreeObjectSpace);
+                record->FreeListSpaceBefore = view->Generations[i].FreeListSpace;
+                record->FreeObjectSpaceBefore = view->Generations[i].FreeObjectSpace;
             }
         }
 
@@ -162,15 +154,15 @@ namespace System.Runtime
             bool blockingCollection = false;
             for (int i = 0; i < view->HeapCount; i++)
             {
-                byte* heap = view->Heaps[i];
-                int heapGeneration = *(int*)(heap + (nint)view->OffsetCondemnedGeneration);
+                HeapState* heap = view->Heaps[i];
+                int heapGeneration = heap->CondemnedGeneration;
                 if (condemnedGeneration < heapGeneration)
                 {
                     condemnedGeneration = heapGeneration;
                 }
 
-                evaluateElevation &= *(int*)(heap + (nint)view->OffsetElevationRequested) != 0;
-                blockingCollection |= *(int*)(heap + (nint)view->OffsetBlockingCollection) != 0;
+                evaluateElevation &= heap->ElevationRequested != 0;
+                blockingCollection |= heap->BlockingCollection != 0;
             }
 
             view->CondemnedGeneration = condemnedGeneration;
@@ -190,7 +182,7 @@ namespace System.Runtime
             {
                 for (int i = 0; i < view->HeapCount && !lastGCBeforeOom; i++)
                 {
-                    lastGCBeforeOom = *(int*)(view->Heaps[i] + (nint)view->OffsetLastGCBeforeOom) != 0;
+                    lastGCBeforeOom = view->Heaps[i]->LastGCBeforeOutOfMemory != 0;
                 }
             }
 
@@ -520,24 +512,16 @@ namespace System.Runtime
             nuint size = 0;
             for (int i = 0; i < view->HeapCount; i++)
             {
-                byte* generations = view->Generations;
+                Generation* generations = view->Generations;
                 DynamicData* dynamicData = view->DynamicData;
                 if (view->Heaps is not null)
                 {
-                    generations = view->Heaps[i] + (nint)view->OffsetGenerations;
-                    dynamicData = (DynamicData*)(view->Heaps[i] + (nint)view->OffsetDynamicData);
+                    generations = (Generation*)&view->Heaps[i]->Generations;
+                    dynamicData = (DynamicData*)&view->Heaps[i]->DynamicData;
                 }
 
                 fragmentation += dynamicData[MaxGeneration].Fragmentation;
-                size += GenerationSize(
-                    MaxGeneration,
-                    generations,
-                    view->GenerationSize,
-                    ephemeralHeapSegmentLocation: null,
-                    alignedMinObjectSize: 0,
-                    useRegions: 1,
-                    view->OffsetStartRegion,
-                    generationAllocationStartOffset: 0);
+                size += RegionsSize(generations + MaxGeneration);
             }
 
             double sizeRatio = (double)size / (double)view->TotalHeapSize;
