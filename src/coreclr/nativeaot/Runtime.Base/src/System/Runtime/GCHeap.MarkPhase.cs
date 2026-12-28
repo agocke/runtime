@@ -102,6 +102,10 @@ namespace System.Runtime
         [RuntimeExport("RhpGCHeapDrainMarkQueue")]
         internal static unsafe void RhpGCHeapDrainMarkQueue(MarkPhaseView* view)
         {
+#if TARGET_64BIT
+            Debug.Assert(sizeof(HeapState) == HeapStateSize);
+#endif
+
             DrainMarkQueue(view, &view->Heaps[view->CurrentHeapNumber]);
         }
 

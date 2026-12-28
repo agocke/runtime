@@ -27,27 +27,17 @@ namespace System.Runtime
         internal unsafe struct BackgroundMarkView
         {
             internal byte* Heap;
-            // Growing the card table replaces the mark array, which can happen during a foreground GC.
-            internal uint** MarkArray;
-            internal byte*** MarkStackArray;
-            internal nuint* MarkStackArrayLength;
-            internal byte*** MarkStackTop;
-            internal byte*** MarkList;
-            internal nuint* MarkListIndex;
+            // Growing the card table replaces the mark array and the brick table, which can happen during a
+            // foreground GC, so they have to be read again after one.
+            internal HeapState* State;
             internal nuint* PromotedBytes;
-            internal nuint* OverflowCount;
-            internal int* Overflow;
             internal int* SuspensionPending;
-            internal byte* SavedLowestAddress;
-            internal byte* SavedHighestAddress;
             internal byte* LowestAddress;
             internal byte* HighestAddress;
             internal byte* FirstHeap;
             internal byte* SegmentMappingTable;
             internal nuint SegmentMappingEntrySize;
             internal nuint OffsetRegionHeap;
-            internal nuint OffsetHeapSavedLowestAddress;
-            internal nuint OffsetHeapSavedHighestAddress;
             internal nuint FreeObjectMethodTable;
             internal nuint UnusedArrayBaseSize;
             internal int SegmentShift;
@@ -78,11 +68,11 @@ namespace System.Runtime
         [RuntimeExport("RhpGCHeapBackgroundDrainMarkList")]
         internal static unsafe void RhpGCHeapBackgroundDrainMarkList(BackgroundMarkView* view)
         {
-            while (*view->MarkListIndex != 0)
+            while (view->State->ConcurrentMarkListIndex != 0)
             {
-                nuint currentIndex = *view->MarkListIndex - 1;
-                BackgroundMarkObject(view, (*view->MarkList)[currentIndex]);
-                (*view->MarkListIndex)--;
+                nuint currentIndex = view->State->ConcurrentMarkListIndex - 1;
+                BackgroundMarkObject(view, view->State->ConcurrentMarkList[currentIndex]);
+                view->State->ConcurrentMarkListIndex--;
             }
         }
 
@@ -159,7 +149,8 @@ namespace System.Runtime
 
         private static unsafe void BackgroundMarkObject(BackgroundMarkView* view, byte* objectAddress)
         {
-            if (objectAddress >= view->SavedLowestAddress && objectAddress < view->SavedHighestAddress)
+            if (objectAddress >= view->State->BackgroundSavedLowestAddress &&
+                objectAddress < view->State->BackgroundSavedHighestAddress)
             {
                 RhpGCHeapBackgroundMarkSimple(view, objectAddress);
             }
@@ -167,8 +158,8 @@ namespace System.Runtime
 
         private static unsafe void BackgroundMarkSimple1(BackgroundMarkView* view, byte* currentObject)
         {
-            byte** markStack = *view->MarkStackArray;
-            byte** markStackLimit = markStack + (nint)(*view->MarkStackArrayLength);
+            byte** markStack = view->State->BackgroundMarkStackArray;
+            byte** markStackLimit = markStack + (nint)view->State->BackgroundMarkStackArrayLength;
 
             // A foreground GC reads the top from the heap, and it has to be current when that happens. No
             // foreground GC happens until the end of an iteration.
@@ -278,7 +269,7 @@ namespace System.Runtime
                     }
                 }
 
-                *view->MarkStackTop = markStackTop;
+                view->State->BackgroundMarkStackTop = markStackTop;
                 AllowForegroundGC(view);
 
                 if (markStackTop == markStack)
@@ -289,24 +280,25 @@ namespace System.Runtime
                 currentObject = *--markStackTop;
             }
 
-            Debug.Assert(*view->MarkStackTop == markStack);
+            Debug.Assert(view->State->BackgroundMarkStackTop == markStack);
         }
 
         private static unsafe void RecordBackgroundOverflow(BackgroundMarkView* view, byte* objectAddress)
         {
-            (*view->OverflowCount)++;
+            view->State->BackgroundGCOverflowCount++;
 
             HeapSegmentPrefix* region = GetRegionInfoForAddress(
                 view->SegmentMappingTable, view->SegmentMappingEntrySize, view->SegmentShift, objectAddress);
             region->Flags |= HeapSegmentFlagsOverflow;
-            *view->Overflow = 1;
+            view->State->BackgroundOverflow = 1;
         }
 
         // background_mark
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe bool BackgroundMark(BackgroundMarkView* view, byte* objectAddress)
         {
-            if (objectAddress >= view->SavedLowestAddress && objectAddress < view->SavedHighestAddress)
+            if (objectAddress >= view->State->BackgroundSavedLowestAddress &&
+                objectAddress < view->State->BackgroundSavedHighestAddress)
             {
                 return BackgroundMark1(view, objectAddress);
             }
@@ -334,15 +326,16 @@ namespace System.Runtime
                 heap = view->FirstHeap;
             }
 
-            return objectAddress >= *(byte**)(heap + (nint)view->OffsetHeapSavedLowestAddress) &&
-                objectAddress < *(byte**)(heap + (nint)view->OffsetHeapSavedHighestAddress);
+            HeapState* state = (HeapState*)heap;
+            return objectAddress >= state->BackgroundSavedLowestAddress &&
+                objectAddress < state->BackgroundSavedHighestAddress;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static unsafe bool BackgroundMark1(BackgroundMarkView* view, byte* objectAddress)
         {
             nuint bit = PlanMarkBitOf(objectAddress);
-            uint* word = *view->MarkArray + (nint)(bit / 32);
+            uint* word = view->State->MarkArray + (nint)(bit / 32);
             uint mask = 1u << (int)(bit % 32);
             if ((*word & mask) != 0)
             {
@@ -378,13 +371,14 @@ namespace System.Runtime
         // GC is considered live.
         private static unsafe bool BackgroundObjectMarked(BackgroundMarkView* view, byte* objectAddress)
         {
-            if (objectAddress < view->SavedLowestAddress || objectAddress >= view->SavedHighestAddress)
+            if (objectAddress < view->State->BackgroundSavedLowestAddress ||
+                objectAddress >= view->State->BackgroundSavedHighestAddress)
             {
                 return true;
             }
 
             nuint bit = PlanMarkBitOf(objectAddress);
-            return ((*view->MarkArray)[bit / 32] & (1u << (int)(bit % 32))) != 0;
+            return (view->State->MarkArray[bit / 32] & (1u << (int)(bit % 32))) != 0;
         }
 
         private static unsafe bool IsFreeObject(BackgroundMarkView* view, byte* objectAddress) =>

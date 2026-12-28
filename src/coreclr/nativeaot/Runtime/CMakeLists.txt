@@ -130,6 +130,7 @@ if (WIN32)
     ${GC_DIR}/gcinterface.ee.h
     ${GC_DIR}/gcinterface.h
     ${GC_DIR}/gcpriv.h
+    ${GC_DIR}/gcstate.h
     ${GC_DIR}/gcrecord.h
     ${GC_DIR}/gcscan.h
     ${GC_DIR}/handletable.h

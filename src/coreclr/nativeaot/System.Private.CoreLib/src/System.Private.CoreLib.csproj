@@ -620,6 +620,9 @@
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.RelocateCompact.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.RelocateCompact.cs</Link>
     </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.State.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.State.cs</Link>
+    </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.Sweep.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.Sweep.cs</Link>
     </Compile>

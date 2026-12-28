@@ -20,13 +20,8 @@ namespace System.Runtime
         {
             internal BackgroundMarkView* Mark;
             internal ExclusiveSyncView* AllocLock;
-            // Growing the card table replaces the brick table, which can happen during a foreground GC.
-            internal short** BrickTable;
-            internal byte** LowestAddress;
             internal byte** WrittenAddresses;
             internal nuint MaxWrittenAddresses;
-            internal HeapSegmentPrefix* EphemeralRegion;
-            internal byte** AllocAllocated;
             internal nuint WriteWatchUnitSize;
             internal nuint PageSize;
             internal nuint DirtiedPages;
@@ -51,15 +46,16 @@ namespace System.Runtime
             for (; region is not null; region = HeapSegmentNextReadWrite(region))
             {
                 if (resetOnly &&
-                    (region->Mem >= mark->SavedLowestAddress || region->Reserved <= mark->SavedHighestAddress))
+                    (region->Mem >= mark->State->BackgroundSavedLowestAddress ||
+                        region->Reserved <= mark->State->BackgroundSavedHighestAddress))
                 {
                     continue;
                 }
 
                 byte* baseAddress = region->Mem;
-                if (resetOnly && baseAddress < mark->SavedLowestAddress)
+                if (resetOnly && baseAddress < mark->State->BackgroundSavedLowestAddress)
                 {
-                    baseAddress = mark->SavedLowestAddress;
+                    baseAddress = mark->State->BackgroundSavedLowestAddress;
                 }
 
                 nuint count = view->MaxWrittenAddresses;
@@ -70,12 +66,12 @@ namespace System.Runtime
                     byte* highAddress = region->Allocated;
                     if (resetOnly)
                     {
-                        if (region == view->EphemeralRegion)
+                        if (region == mark->State->EphemeralHeapSegment)
                         {
-                            highAddress = *view->AllocAllocated;
+                            highAddress = mark->State->AllocAllocated;
                         }
 
-                        highAddress = Min(highAddress, mark->SavedHighestAddress);
+                        highAddress = Min(highAddress, mark->State->BackgroundSavedHighestAddress);
                     }
 
                     if (baseAddress >= highAddress || count < view->MaxWrittenAddresses)
@@ -132,8 +128,8 @@ namespace System.Runtime
             else
             {
                 RelocateSurvivorsView bricks = default;
-                bricks.BrickTable = *view->BrickTable;
-                bricks.LowestAddress = *view->LowestAddress;
+                bricks.BrickTable = mark->State->BrickTable;
+                bricks.LowestAddress = mark->State->LowestAddress;
                 objectAddress = FindFirstObject(&bricks, page, lastObject);
                 // The same object can be visited again, but for a different page.
                 Debug.Assert(objectAddress >= lastObject);

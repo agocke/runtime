@@ -68,6 +68,7 @@ if (CLR_CMAKE_TARGET_WIN32)
     gcinterface.ee.h
     gcinterface.h
     gcpriv.h
+    gcstate.h
     gcrecord.h
     gcscan.h
     handletable.h

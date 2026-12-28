@@ -235,26 +235,15 @@ void gc_heap::concurrent_print_time_delta (const char* msg)
 struct background_mark_view
 {
     void* heap;
-    uint32_t** mark_array;
-    uint8_t*** mark_stack_array;
-    size_t* mark_stack_array_length;
-    uint8_t*** mark_stack_tos;
-    uint8_t*** mark_list;
-    size_t* mark_list_index;
+    gc_heap_state* state;
     size_t* promoted_bytes;
-    size_t* overflow_count;
-    BOOL* overflow_p;
     int32_t* suspension_pending;
-    uint8_t* saved_lowest_address;
-    uint8_t* saved_highest_address;
     uint8_t* lowest_address;
     uint8_t* highest_address;
     void* first_heap;
     seg_mapping* seg_mapping_table;
     size_t seg_mapping_entry_size;
     size_t offset_region_heap;
-    size_t offset_heap_saved_lowest_address;
-    size_t offset_heap_saved_highest_address;
     size_t free_object_method_table;
     size_t unused_array_base_size;
     int32_t segment_shift;
@@ -263,8 +252,8 @@ struct background_mark_view
     int32_t multiple_heaps;
 };
 
-static_assert(offsetof(background_mark_view, segment_shift) == sizeof(void*) * 23);
-static_assert(sizeof(background_mark_view) == sizeof(void*) * 23 + sizeof(int32_t) * 4);
+static_assert(offsetof(background_mark_view, segment_shift) == sizeof(void*) * 12);
+static_assert(sizeof(background_mark_view) == sizeof(void*) * 12 + sizeof(int32_t) * 4);
 static_assert(sizeof(BOOL) == sizeof(int32_t));
 static_assert(heap_segment_flags_overflow == 1024);
 
@@ -282,12 +271,8 @@ struct background_revisit_view
 {
     background_mark_view* mark;
     exclusive_sync_view* alloc_lock;
-    short** brick_table;
-    uint8_t** lowest_address;
     uint8_t** written_addresses;
     size_t max_written_addresses;
-    heap_segment* ephemeral_region;
-    uint8_t** alloc_allocated;
     size_t write_watch_unit_size;
     size_t page_size;
     size_t dirtied_pages;
@@ -298,8 +283,8 @@ struct background_revisit_view
     int32_t uoh_p;
 };
 
-static_assert(offsetof(background_revisit_view, align_const) == sizeof(void*) * 12);
-static_assert(sizeof(background_revisit_view) == sizeof(void*) * 12 + sizeof(int32_t) * 4);
+static_assert(offsetof(background_revisit_view, align_const) == sizeof(void*) * 8);
+static_assert(sizeof(background_revisit_view) == sizeof(void*) * 8 + sizeof(int32_t) * 4);
 
 extern "C" void F_CALL_CONV RhpGCHeapBackgroundRevisitWrittenPages(
     background_revisit_view* view,
@@ -311,22 +296,11 @@ void gc_heap::init_background_mark_view (background_mark_view* view)
     view->heap = this;
     view->first_heap = g_heaps[0];
     view->offset_region_heap = offsetof(heap_segment, heap);
-    view->offset_heap_saved_lowest_address = offsetof(gc_heap, background_saved_lowest_address);
-    view->offset_heap_saved_highest_address = offsetof(gc_heap, background_saved_highest_address);
     view->multiple_heaps = 1;
 #endif //MULTIPLE_HEAPS
-    view->mark_array = &mark_array;
-    view->mark_stack_array = &background_mark_stack_array;
-    view->mark_stack_array_length = &background_mark_stack_array_length;
-    view->mark_stack_tos = &background_mark_stack_tos;
-    view->mark_list = &c_mark_list;
-    view->mark_list_index = &c_mark_list_index;
+    view->state = get_heap_state();
     view->promoted_bytes = &bpromoted_bytes (heap_number);
-    view->overflow_count = &bgc_overflow_count;
-    view->overflow_p = &background_overflow_p;
     view->suspension_pending = (int32_t*)&g_fSuspensionPending;
-    view->saved_lowest_address = background_saved_lowest_address;
-    view->saved_highest_address = background_saved_highest_address;
     view->lowest_address = g_gc_lowest_address;
     view->highest_address = g_gc_highest_address;
     view->seg_mapping_table = seg_mapping_table;
@@ -2694,12 +2668,8 @@ void gc_heap::revisit_written_pages (BOOL concurrent_p, BOOL reset_only_p)
     background_revisit_view view{};
     view.mark = &mark_view;
     view.alloc_lock = &alloc_lock_view;
-    view.brick_table = &brick_table;
-    view.lowest_address = &lowest_address;
     view.written_addresses = background_written_addresses;
     view.max_written_addresses = array_size;
-    view.ephemeral_region = ephemeral_heap_segment;
-    view.alloc_allocated = &alloc_allocated;
     view.write_watch_unit_size = WRITE_WATCH_UNIT_SIZE;
     view.page_size = OS_PAGE_SIZE;
     view.concurrent_p = concurrent_p;
@@ -3592,11 +3562,6 @@ struct background_sweep_view
 {
     background_mark_view* mark;
     thread_gap_view* free_lists;
-    short** brick_table;
-    uint8_t** lowest_address;
-    heap_segment** current_sweep_seg;
-    uint8_t** current_sweep_pos;
-    uint8_t** next_sweep_obj;
     size_t* survived_size;
     size_t offset_region_background_allocated;
     int32_t gen_number;
@@ -3608,8 +3573,8 @@ struct background_sweep_view
     int32_t current_num_objs;
 };
 
-static_assert(offsetof(background_sweep_view, gen_number) == sizeof(void*) * 9);
-static_assert(offsetof(background_sweep_view, current_num_objs) == sizeof(void*) * 9 + sizeof(int32_t) * 6);
+static_assert(offsetof(background_sweep_view, gen_number) == sizeof(void*) * 4);
+static_assert(offsetof(background_sweep_view, current_num_objs) == sizeof(void*) * 4 + sizeof(int32_t) * 6);
 
 // What became of a region that was swept, has to match GCHeap.BackgroundSweep.cs.
 enum background_region_action
@@ -3630,11 +3595,6 @@ extern "C" void F_CALL_CONV RhpGCHeapBackgroundSweepGeneration(
 // The caller sets mark and free_lists.
 void gc_heap::init_background_sweep_view (background_sweep_view* view, generation* gen)
 {
-    view->brick_table = &brick_table;
-    view->lowest_address = &lowest_address;
-    view->current_sweep_seg = &current_sweep_seg;
-    view->current_sweep_pos = &current_sweep_pos;
-    view->next_sweep_obj = &next_sweep_obj;
     view->survived_size = &dd_survived_size (dynamic_data_of (max_generation));
     view->offset_region_background_allocated = offsetof(heap_segment, background_allocated);
     view->gen_number = gen->gen_num;

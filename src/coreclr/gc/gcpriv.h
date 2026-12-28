@@ -771,6 +771,8 @@ class recursive_gc_sync;
 #if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
     defined(USE_REGIONS) && !defined(FEATURE_STRUCTALIGN) && defined(SHORT_PLUGS)
 #define RELOCATE_COMPACT_IN_CSHARP
+// The fields in gcstate.h are shared with the C# code.
+#define SHARED_HEAP_STATE
 #if defined(DYNAMIC_HEAP_COUNT) && !defined(STRESS_DYNAMIC_HEAP_COUNT)
 #define HEAP_COUNT_TUNING_IN_CSHARP
 #endif // DYNAMIC_HEAP_COUNT && !STRESS_DYNAMIC_HEAP_COUNT
@@ -1960,7 +1962,14 @@ float median_of_3 (float a, float b, float c);
 #endif // !HEAP_COUNT_TUNING_IN_CSHARP
 
 //class definition of the internal class
+#ifdef SHARED_HEAP_STATE
+#include "gcstate.h"
+#endif // SHARED_HEAP_STATE
+
 class gc_heap
+#if defined(SHARED_HEAP_STATE) && defined(MULTIPLE_HEAPS)
+    : public gc_heap_state
+#endif // SHARED_HEAP_STATE && MULTIPLE_HEAPS
 {
     friend class GCHeap;
 #ifdef FEATURE_PREMORTEM_FINALIZATION
@@ -3998,15 +4007,33 @@ private:
 
     // Used by a GC to wait up allocating threads waiting for GC to be done.
     PER_HEAP_FIELD_SINGLE_GC GCEvent gc_done_event;
+#if defined(SHARED_HEAP_STATE) && !defined(MULTIPLE_HEAPS)
+    static gc_heap_state heap_state;
+    static gc_heap_state* get_heap_state() { return &heap_state; }
+
+#define REFERENCE_FIELD(type, name) static constexpr type& name = heap_state.name;
+#define REFERENCE_INITIALIZED_FIELD(type, name, value) REFERENCE_FIELD(type, name)
+#define IGNORE_FIELD(type, name)
+    GC_HEAP_STATE_FIELDS(REFERENCE_FIELD, REFERENCE_INITIALIZED_FIELD, IGNORE_FIELD, REFERENCE_FIELD, REFERENCE_INITIALIZED_FIELD)
+#undef REFERENCE_FIELD
+#undef REFERENCE_INITIALIZED_FIELD
+#undef IGNORE_FIELD
+#elif defined(SHARED_HEAP_STATE)
+    gc_heap_state* get_heap_state() { return this; }
+#endif // SHARED_HEAP_STATE
+
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_SINGLE_GC VOLATILE(int32_t) gc_done_event_lock;
     PER_HEAP_FIELD_SINGLE_GC VOLATILE(bool) gc_done_event_set;
 
     PER_HEAP_FIELD_SINGLE_GC int condemned_generation_num;
     PER_HEAP_FIELD_SINGLE_GC BOOL blocking_collection;
     PER_HEAP_FIELD_SINGLE_GC BOOL elevation_requested;
+#endif // !SHARED_HEAP_STATE
 
     PER_HEAP_FIELD_SINGLE_GC mark_queue_t mark_queue;
 
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_SINGLE_GC int gc_policy;  //sweep, compact, expand
 
     PER_HEAP_FIELD_SINGLE_GC size_t total_promoted_bytes;
@@ -4042,6 +4069,7 @@ private:
 
     PER_HEAP_FIELD_SINGLE_GC bool no_gc_oom_p;
     PER_HEAP_FIELD_SINGLE_GC heap_segment* saved_loh_segment_no_gc;
+#endif // !SHARED_HEAP_STATE
 
 #ifndef USE_REGIONS
     PER_HEAP_FIELD_SINGLE_GC heap_segment* new_heap_segment;
@@ -4049,16 +4077,21 @@ private:
 
 #ifdef MULTIPLE_HEAPS
 #ifdef USE_REGIONS
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_SINGLE_GC min_fl_list_info* min_fl_list;
     PER_HEAP_FIELD_SINGLE_GC size_t num_fl_items_rethreaded_stage2;
     PER_HEAP_FIELD_SINGLE_GC size_t* free_list_space_per_heap;
+#endif // !SHARED_HEAP_STATE
 #endif //USE_REGIONS
 #else //MULTIPLE_HEAPS
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_SINGLE_GC uint8_t* shigh; //keeps track of the highest marked object
     PER_HEAP_FIELD_SINGLE_GC uint8_t* slow; //keeps track of the lowest marked object
+#endif // !SHARED_HEAP_STATE
 #endif //MULTIPLE_HEAPS
 
 #ifdef BACKGROUND_GC
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_SINGLE_GC VOLATILE(bgc_state) current_bgc_state;
 
     // We can't process the ephemeral range concurrently so we
@@ -4071,6 +4104,7 @@ private:
 
     PER_HEAP_FIELD_SINGLE_GC uint8_t* next_sweep_obj;
     PER_HEAP_FIELD_SINGLE_GC uint8_t* current_sweep_pos;
+#endif // !SHARED_HEAP_STATE
 
     PER_HEAP_FIELD_SINGLE_GC size_t bgc_begin_uoh_size[uoh_generation_count];
     PER_HEAP_FIELD_SINGLE_GC size_t end_uoh_size[uoh_generation_count];
@@ -4080,11 +4114,15 @@ private:
     PER_HEAP_FIELD_SINGLE_GC size_t uoh_a_bgc_planning[uoh_generation_count];
 
 #ifdef DOUBLY_LINKED_FL
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_SINGLE_GC heap_segment* current_sweep_seg;
+#endif // !SHARED_HEAP_STATE
 #endif //DOUBLY_LINKED_FL
 
 #ifdef USE_REGIONS
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_SINGLE_GC BOOL      background_overflow_p;
+#endif // !SHARED_HEAP_STATE
 #else
     PER_HEAP_FIELD_SINGLE_GC uint8_t* background_min_overflow_address;
     PER_HEAP_FIELD_SINGLE_GC uint8_t* background_max_overflow_address;
@@ -4104,14 +4142,18 @@ private:
 #endif //SNOOP_STATS
 
 #ifdef BGC_SERVO_TUNING
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_SINGLE_GC size_t     bgc_maxgen_end_fl_size;
+#endif // !SHARED_HEAP_STATE
 #endif //BGC_SERVO_TUNING
 #endif //BACKGROUND_GC
 
 #ifdef USE_REGIONS
     // This is the number of regions we would free up if we sweep.
     // It's used in the decision for compaction so we calculate it in plan.
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_SINGLE_GC int num_regions_freed_in_sweep;
+#endif // !SHARED_HEAP_STATE
 
     PER_HEAP_FIELD_SINGLE_GC int sip_maxgen_regions_per_gen[max_generation + 1];
     PER_HEAP_FIELD_SINGLE_GC heap_segment* reserved_free_regions_sip[max_generation];
@@ -4130,6 +4172,7 @@ private:
     // but if we end up sweeping, we recalculate it at the end of
     // sweep.
     // And used by the allocator in short_on_end_of_seg
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_SINGLE_GC_ALLOC size_t end_gen0_region_space;
 
     PER_HEAP_FIELD_SINGLE_GC_ALLOC size_t end_gen0_region_committed_space;
@@ -4166,6 +4209,7 @@ private:
     PER_HEAP_FIELD_SINGLE_GC size_t* old_card_survived_per_region;
 
     PER_HEAP_FIELD_SINGLE_GC bool special_sweep_p;
+#endif // !SHARED_HEAP_STATE
 
 #else //USE_REGIONS
     PER_HEAP_FIELD_SINGLE_GC BOOL ro_segments_in_range;
@@ -4214,6 +4258,7 @@ private:
 #endif //USE_REGIONS
 
 #ifdef FEATURE_CARD_MARKING_STEALING
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_SINGLE_GC VOLATILE(uint32_t)    card_mark_chunk_index_soh;
     PER_HEAP_FIELD_SINGLE_GC VOLATILE(bool)        card_mark_done_soh;
     PER_HEAP_FIELD_SINGLE_GC VOLATILE(uint32_t)    card_mark_chunk_index_loh;
@@ -4224,6 +4269,7 @@ private:
     PER_HEAP_FIELD_SINGLE_GC VOLATILE(size_t) n_gen_soh;
     PER_HEAP_FIELD_SINGLE_GC VOLATILE(size_t) n_eph_loh;
     PER_HEAP_FIELD_SINGLE_GC VOLATILE(size_t) n_gen_loh;
+#endif // !SHARED_HEAP_STATE
 #endif //FEATURE_CARD_MARKING_STEALING
 
 #ifdef DOUBLY_LINKED_FL
@@ -4233,14 +4279,19 @@ private:
     // need to deduct the size from free_list_space.
     // Note that we should really move this and the free_list_space
     // accounting into the alloc_list class.
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_SINGLE_GC size_t gen2_removed_no_undo;
+#endif // !SHARED_HEAP_STATE
 
 #define INVALID_SAVED_PINNED_PLUG_INDEX ((size_t)~0)
 
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_SINGLE_GC size_t saved_pinned_plug_index;
+#endif // !SHARED_HEAP_STATE
 #endif //DOUBLY_LINKED_FL
 
 #ifdef FEATURE_LOH_COMPACTION
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_SINGLE_GC size_t loh_pinned_queue_tos;
     PER_HEAP_FIELD_SINGLE_GC size_t loh_pinned_queue_bos;
 
@@ -4249,6 +4300,7 @@ private:
     // this heap's LOH is compacted or not. So even if
     // settings.loh_compaction is TRUE this may not be TRUE.
     PER_HEAP_FIELD_SINGLE_GC BOOL loh_compacted_p;
+#endif // !SHARED_HEAP_STATE
 #endif //FEATURE_LOH_COMPACTION
 
 #ifdef FEATURE_JAVAMARSHAL
@@ -4261,7 +4313,9 @@ private:
     /*****************************************/
 
     // calculated at the end of a GC and used in allocator
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_SINGLE_GC_ALLOC size_t allocation_quantum;
+#endif // !SHARED_HEAP_STATE
 
     // TODO: actually a couple of entries in these elements are carried over from GC to GC -
     // collect_count and previous_time_clock. It'd be nice to isolate these out.
@@ -4270,29 +4324,35 @@ private:
 
     // the # of bytes allocates since the last full compacting GC, maintained by the allocator and
     // reset during the next full compacting GC
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_SINGLE_GC_ALLOC uint64_t loh_alloc_since_cg;
 
     // if this is TRUE, we should always guarantee that we do a
     // full compacting GC before we OOM.
     // set by the allocator/GC and cleared during a full blocking GC
     PER_HEAP_FIELD_SINGLE_GC_ALLOC BOOL last_gc_before_oom;
+#endif // !SHARED_HEAP_STATE
 
 #ifdef MULTIPLE_HEAPS
     // approximate alloc_context_count. This is updated by multiple threads without locking; the
     // increments/decrements are non-interlocked so the value is only approximate.
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_SINGLE_GC_ALLOC VOLATILE(int) alloc_context_count;
 
     // Init-ed during a GC and updated by allocator after that GC
     PER_HEAP_FIELD_SINGLE_GC_ALLOC bool gen0_allocated_after_gc_p;
+#endif // !SHARED_HEAP_STATE
 #endif //MULTIPLE_HEAPS
 
 #ifdef BACKGROUND_GC
     // Updated by the allocator and reinit-ed in each BGC
     PER_HEAP_FIELD_SINGLE_GC_ALLOC size_t bgc_uoh_current_size[uoh_generation_count];
 
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_SINGLE_GC_ALLOC size_t background_soh_alloc_count;
 
     PER_HEAP_FIELD_SINGLE_GC_ALLOC VOLATILE(int32_t) uoh_alloc_thread_count;
+#endif // !SHARED_HEAP_STATE
 #endif //BACKGROUND_GC
 
 #ifdef STRESS_DYNAMIC_HEAP_COUNT
@@ -4310,6 +4370,7 @@ private:
     // These are loosely maintained, ie, could be reinitialized at any GC if needed. All that's
     // maintained is just the # of elements in mark_stack_array.
     // The content of mark_stack_array is only maintained during a single GC.
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_MAINTAINED size_t mark_stack_array_length;
     PER_HEAP_FIELD_MAINTAINED mark* mark_stack_array;
 
@@ -4326,6 +4387,7 @@ private:
     // these regions to this list. A blocking GC can also add to this list. Regions on this list will be
     // freed later during that GC.
     PER_HEAP_FIELD_MAINTAINED heap_segment* freeable_uoh_segment;
+#endif // !SHARED_HEAP_STATE
 
     // These *alloc_list fields are init-ed once and used throughput process lifetime, they contained fields
     // that are maintained via these generations' free_list_allocator. LOH/POH's alloc_lists are also used
@@ -4344,6 +4406,7 @@ private:
     // Loosely maintained. Can change if the BGC thread times out and re-created.
     PER_HEAP_FIELD_MAINTAINED EEThreadId bgc_thread_id;
     // Maintained and remains TRUE as long as the BGC thread doesn't timeout
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_MAINTAINED BOOL bgc_thread_running; // gc thread is its main loop
     // Maintained and remains the same as long as the BGC thread doesn't timeout
     PER_HEAP_FIELD_MAINTAINED Thread* bgc_thread;
@@ -4365,6 +4428,7 @@ private:
     // This is maintained in the way that BGC will add to it and it will be changed
     // during the first blocking GC happens after this BGC is finished.
     PER_HEAP_FIELD_MAINTAINED heap_segment* freeable_soh_segment;
+#endif // !SHARED_HEAP_STATE
 #endif //BACKGROUND_GC
 
 #ifdef FEATURE_LOH_COMPACTION
@@ -4372,9 +4436,11 @@ private:
     // maintained is the # of elements in loh_pinned_queue, and when we should delete loh_pinned_queue
     // if LOH compaction hasn't happened for a while
     // The content is only maintained during a single GC.
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_MAINTAINED size_t loh_pinned_queue_length;
     PER_HEAP_FIELD_MAINTAINED int    loh_pinned_queue_decay;
     PER_HEAP_FIELD_MAINTAINED mark*  loh_pinned_queue;
+#endif // !SHARED_HEAP_STATE
 #endif //FEATURE_LOH_COMPACTION
 
 #ifdef DYNAMIC_HEAP_COUNT
@@ -4388,7 +4454,9 @@ private:
     // PER_HEAP_FIELD_MAINTAINED_ALLOC fields //
     /******************************************/
 
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_MAINTAINED_ALLOC BOOL gen0_bricks_cleared;
+#endif // !SHARED_HEAP_STATE
 
     // These *alloc_list fields are init-ed once and used throughput process lifetime, they contained fields
     // that are maintained via these generations' free_list_allocator. UOH's alloc_lists are also used
@@ -4408,6 +4476,7 @@ private:
     // Keeps track of the highest address allocated by Alloc
     // Used in allocator code path. Blocking GCs do use it at the beginning (to update heap_segment_allocated) and
     // at the end they get initialized for the allocator.
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_MAINTAINED_ALLOC uint8_t* alloc_allocated;
 
     // For regions this is the region we currently allocate in. Set by a blocking GC at the end.
@@ -4416,6 +4485,7 @@ private:
     // Used by both the allocator (which adds entries to the queue) and the GC (moves entries on the queue)
     // The finalizer thread also removes entry from it.
     PER_HEAP_FIELD_MAINTAINED_ALLOC CFinalize* finalize_queue;
+#endif // !SHARED_HEAP_STATE
 
 #ifdef USE_REGIONS
     // This is updated during each GC and used by the allocator path to get more regions during allocation.
@@ -4431,14 +4501,18 @@ private:
 
     PER_HEAP_FIELD_ALLOC GCSpinLock more_space_lock_uoh;
 
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_ALLOC size_t soh_allocation_no_gc;
     PER_HEAP_FIELD_ALLOC size_t loh_allocation_no_gc;
+#endif // !SHARED_HEAP_STATE
 
 #ifdef MULTIPLE_HEAPS
 #else //MULTIPLE_HEAPS
     // Used in the allocator code paths to decide if we should trigger GCs
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_ALLOC int64_t allocation_running_time;
     PER_HEAP_FIELD_ALLOC size_t allocation_running_amount;
+#endif // !SHARED_HEAP_STATE
 #endif //MULTIPLE_HEAPS
 
     /***********************************/
@@ -4447,6 +4521,7 @@ private:
 
     // TODO: for regions we should be able to just get rid of these - they don't change and
     // we can just use g_gc_lowest_address/g_gc_highest_address instead
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_INIT_ONLY uint8_t* lowest_address;
     PER_HEAP_FIELD_INIT_ONLY uint8_t* highest_address;
 
@@ -4456,18 +4531,25 @@ private:
     PER_HEAP_FIELD_INIT_ONLY uint32_t* card_table;
     // The content is updated during GCs, by the allocator code paths and byfind_object.
     PER_HEAP_FIELD_INIT_ONLY short* brick_table;
+#endif // !SHARED_HEAP_STATE
 #ifdef CARD_BUNDLE
     // The content is updated during GCs and by WB
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_INIT_ONLY uint32_t* card_bundle_table;
+#endif // !SHARED_HEAP_STATE
 #endif //CARD_BUNDLE
 #ifdef BACKGROUND_GC
     // The content is updated during GCs and by the UOH allocator code paths
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_INIT_ONLY uint32_t* mark_array;
+#endif // !SHARED_HEAP_STATE
 #endif //BACKGROUND_GC
 
 #ifdef MULTIPLE_HEAPS
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_INIT_ONLY GCHeap* vm_heap;
     PER_HEAP_FIELD_INIT_ONLY int heap_number;
+#endif // !SHARED_HEAP_STATE
 #else //MULTIPLE_HEAPS
 #define vm_heap ((GCHeap*) g_theGCHeap)
 #define heap_number (0)
@@ -4479,6 +4561,7 @@ private:
 
     // For regions these are the same as g_gc_lowest_address/g_gc_highest_address
     // and never change.
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_INIT_ONLY uint8_t* background_saved_lowest_address;
     PER_HEAP_FIELD_INIT_ONLY uint8_t* background_saved_highest_address;
 
@@ -4486,6 +4569,7 @@ private:
     // for this heap and the user threads allocating on this
     // heap.
     PER_HEAP_FIELD_INIT_ONLY exclusive_sync* bgc_alloc_lock;
+#endif // !SHARED_HEAP_STATE
 #endif //BACKGROUND_GC
 
     /***********************************/
@@ -4493,12 +4577,16 @@ private:
     /***********************************/
 
     // Only used for dprintf
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_DIAG_ONLY uint64_t time_bgc_last;
+#endif // !SHARED_HEAP_STATE
 
     PER_HEAP_FIELD_DIAG_ONLY gc_history_per_heap gc_data_per_heap;
 
     // TODO! This is not updated for regions and should be!
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_DIAG_ONLY size_t maxgen_pinned_compact_before_advance;
+#endif // !SHARED_HEAP_STATE
 
     // For dprintf in do_pre_gc
     PER_HEAP_FIELD_DIAG_ONLY size_t allocated_since_last_gc[total_oh_count];
@@ -4527,7 +4615,9 @@ private:
     };
 
 #define max_history_count 64
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_DIAG_ONLY int gchist_index_per_heap;
+#endif // !SHARED_HEAP_STATE
     PER_HEAP_FIELD_DIAG_ONLY gc_history gchist_per_heap[max_history_count];
 
 #if defined(MULTIPLE_HEAPS) && defined(_DEBUG)
@@ -4538,19 +4628,23 @@ private:
 #ifdef BACKGROUND_GC
     PER_HEAP_FIELD_DIAG_ONLY gc_history_per_heap bgc_data_per_heap;
 
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_DIAG_ONLY size_t     bgc_overflow_count;
 
     // Used in ApproxTotalBytesInUse
     PER_HEAP_FIELD_DIAG_ONLY size_t     background_soh_size_end_mark;
+#endif // !SHARED_HEAP_STATE
 #endif //BACKGROUND_GC
 
 #ifdef USE_REGIONS
     // Used to keep track of the new regions we get in process_last_np_surv_region (plns)
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_DIAG_ONLY int new_gen0_regions_in_plns;
     // Used to keep track of the new regions we get in process_remaining_regions (prr)
     PER_HEAP_FIELD_DIAG_ONLY int new_regions_in_prr;
     // Used to keep track of the new regions we get in thread_final_regions
     PER_HEAP_FIELD_DIAG_ONLY int new_regions_in_threading;
+#endif // !SHARED_HEAP_STATE
 
 #ifdef STRESS_REGIONS
     // TODO: could consider dynamically grow this.
@@ -4570,11 +4664,15 @@ private:
 
 #ifdef DYNAMIC_HEAP_COUNT
 #define max_hc_history_count 16
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_DIAG_ONLY int hchist_index_per_heap;
+#endif // !SHARED_HEAP_STATE
     PER_HEAP_FIELD_DIAG_ONLY hc_history hchist_per_heap[max_hc_history_count];
 
 #ifdef BACKGROUND_GC
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_DIAG_ONLY int bgc_hchist_index_per_heap;
+#endif // !SHARED_HEAP_STATE
     PER_HEAP_FIELD_DIAG_ONLY hc_history bgc_hchist_per_heap[max_hc_history_count];
 #endif //BACKGROUND_GC
 #endif //DYNAMIC_HEAP_COUNT
@@ -4622,7 +4720,9 @@ private:
     PER_HEAP_FIELD_DIAG_ONLY oom_history oom_info;
 
 #define max_oom_history_count 4
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_DIAG_ONLY int oomhist_index_per_heap;
+#endif // !SHARED_HEAP_STATE
     PER_HEAP_FIELD_DIAG_ONLY oom_history oomhist_per_heap[max_oom_history_count];
 
     PER_HEAP_FIELD_DIAG_ONLY size_t interesting_data_per_gc[max_idp_count];
@@ -4634,9 +4734,11 @@ private:
 
     // The following 3 fields are used in a single GC when we detect that the DAC notification has been
     // enabled to find roots for the !sos.FindRoots command.
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_DIAG_ONLY uint8_t** internal_root_array;
     PER_HEAP_FIELD_DIAG_ONLY size_t internal_root_array_index;
     PER_HEAP_FIELD_DIAG_ONLY BOOL heap_analyze_success;
+#endif // !SHARED_HEAP_STATE
 
 #ifdef HEAP_ANALYZE
     PER_HEAP_FIELD_DIAG_ONLY size_t internal_root_array_length;
@@ -4649,15 +4751,19 @@ private:
 
     PER_HEAP_FIELD_DIAG_ONLY gen_to_condemn_tuning gen_to_condemn_reasons;
     PER_HEAP_FIELD_DIAG_ONLY size_t etw_allocation_running_amount[total_oh_count];
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_DIAG_ONLY uint64_t total_alloc_bytes_soh;
     PER_HEAP_FIELD_DIAG_ONLY uint64_t total_alloc_bytes_uoh;
 
     // Used in a single GC.
     PER_HEAP_FIELD_DIAG_ONLY size_t num_pinned_objects;
+#endif // !SHARED_HEAP_STATE
 
 #if defined(_DEBUG) && defined(VERIFY_HEAP)
     // Used in a single GC.
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD_DIAG_ONLY BOOL verify_pinned_queue_p;
+#endif // !SHARED_HEAP_STATE
 #endif //_DEBUG && VERIFY_HEAP
 
 #ifdef SYNCHRONIZATION_STATS
@@ -6147,8 +6253,10 @@ private:
     PER_HEAP_ISOLATED_FIELD BOOL reset_mm_p;
 
     // Full GC Notification percentages. It's set by the RegisterForFullGCNotification API
+#ifndef SHARED_HEAP_STATE
     PER_HEAP_FIELD uint32_t fgn_maxgen_percent;
     PER_HEAP_FIELD size_t fgn_last_alloc;
+#endif // !SHARED_HEAP_STATE
     PER_HEAP_ISOLATED_FIELD uint32_t fgn_loh_percent;
     PER_HEAP_ISOLATED_FIELD VOLATILE(bool) full_gc_approach_event_set;
 #ifdef BACKGROUND_GC

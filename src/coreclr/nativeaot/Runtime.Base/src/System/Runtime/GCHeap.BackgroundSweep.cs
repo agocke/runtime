@@ -24,12 +24,6 @@ namespace System.Runtime
         {
             internal BackgroundMarkView* Mark;
             internal ThreadGapView* FreeLists;
-            // Growing the card table replaces the brick table, which can happen during a foreground GC.
-            internal short** BrickTable;
-            internal byte** LowestAddress;
-            internal HeapSegmentPrefix** CurrentSweepRegion;
-            internal byte** CurrentSweepPosition;
-            internal byte** NextSweepObject;
             internal nuint* SurvivedSize;
             internal nuint OffsetRegionBackgroundAllocated;
             internal int Generation;
@@ -124,9 +118,9 @@ namespace System.Runtime
             while (region is not null &&
                 (*RegionBackgroundAllocated(view, region) is not null || view->Generation == view->LargeObjectGeneration))
             {
-                *view->CurrentSweepPosition = region->Mem;
-                *view->NextSweepObject = region->Mem;
-                *view->CurrentSweepRegion = region;
+                view->Mark->State->CurrentSweepPosition = region->Mem;
+                view->Mark->State->NextSweepObject = region->Mem;
+                view->Mark->State->CurrentSweepSegment = region;
 
                 AllowForegroundGC(mark);
                 byte* end = isUoh ? region->Allocated : *RegionBackgroundAllocated(view, region);
@@ -148,7 +142,7 @@ namespace System.Runtime
                 {
                     previousRegion = region;
                     region->Flags |= HeapSegmentFlagsSwept;
-                    *view->CurrentSweepPosition = end;
+                    view->Mark->State->CurrentSweepPosition = end;
                 }
 
                 while (nextRegion is not null && *RegionBackgroundAllocated(view, nextRegion) is null)
@@ -190,10 +184,10 @@ namespace System.Runtime
                     do
                     {
                         byte* nextObject = NextSweptObject(view, objectAddress);
-                        *view->NextSweepObject = nextObject;
+                        view->Mark->State->NextSweepObject = nextObject;
                         if (++view->ObjectCount >= view->MaxObjectCount)
                         {
-                            *view->CurrentSweepPosition = nextObject;
+                            view->Mark->State->CurrentSweepPosition = nextObject;
                             AllowForegroundGC(mark);
                             view->ObjectCount = 0;
                         }
@@ -212,7 +206,7 @@ namespace System.Runtime
                 while (objectAddress < end && !BackgroundObjectMarked(mark, objectAddress))
                 {
                     byte* nextObject = NextSweptObject(view, objectAddress);
-                    *view->NextSweepObject = nextObject;
+                    view->Mark->State->NextSweepObject = nextObject;
                     if (isMaxGeneration && view->RebuildFreeList == 0 && IsFreeObject(mark, objectAddress))
                     {
                         nuint size = (nuint)(nextObject - objectAddress);
@@ -226,7 +220,7 @@ namespace System.Runtime
 
                     if (++view->ObjectCount >= view->MaxObjectCount)
                     {
-                        *view->CurrentSweepPosition = plugEnd;
+                        view->Mark->State->CurrentSweepPosition = plugEnd;
                         AllowForegroundGC(mark);
                         view->ObjectCount = 0;
                     }
@@ -328,10 +322,11 @@ namespace System.Runtime
                 return false;
             }
 
-            if (objectAddress >= view->SavedLowestAddress && objectAddress < view->SavedHighestAddress)
+            if (objectAddress >= view->State->BackgroundSavedLowestAddress &&
+                objectAddress < view->State->BackgroundSavedHighestAddress)
             {
                 nuint bit = PlanMarkBitOf(objectAddress);
-                (*view->MarkArray)[bit / 32] &= ~(1u << (int)(bit % 32));
+                view->State->MarkArray[bit / 32] &= ~(1u << (int)(bit % 32));
             }
 
             return true;
@@ -346,8 +341,8 @@ namespace System.Runtime
         // fix_brick_to_highest. Points the brick of the object at it, and the ones up to the next object back at that.
         private static unsafe void FixBricksToHighest(BackgroundSweepView* view, byte* objectAddress, byte* nextObject)
         {
-            short* brickTable = *view->BrickTable;
-            byte* lowestAddress = *view->LowestAddress;
+            short* brickTable = view->Mark->State->BrickTable;
+            byte* lowestAddress = view->Mark->State->LowestAddress;
             nuint objectBrick = WalkBrickOf(lowestAddress, objectAddress);
             SetBrick(brickTable, objectBrick, (nint)(objectAddress - (lowestAddress + (nint)(objectBrick * WalkBrickSize))));
             nuint endBrick = WalkBrickOf(lowestAddress, nextObject);
