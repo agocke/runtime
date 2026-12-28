@@ -116,6 +116,15 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern void RhpGCHeapFireMark(int heap, int rootKind, nuint promotedBytes);
 
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapPlanStep")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe nuint RhpGCHeapPlanStep(
+            RuntimeExports.HeapState* heap,
+            int step,
+            int condemnedGeneration,
+            void* pointer,
+            nuint value);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapMarkStep")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern unsafe nuint RhpGCHeapMarkStep(

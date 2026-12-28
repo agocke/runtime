@@ -10,27 +10,17 @@ namespace System.Runtime
 {
     internal static partial class RuntimeExports
     {
-        // What a GC thread needs for the mark phase, besides the state of the heaps.
         [StructLayout(LayoutKind.Sequential)]
         internal unsafe struct MarkDriverView
         {
-            // The heap of this thread, and all of the heaps.
-            internal HeapState* Heap;
-            internal HeapState** Heaps;
-            internal GlobalState* State;
-            // Null for Workstation GC.
-            internal JoinState* Join;
+            internal GCThreadView Thread;
             internal MarkPhaseView* MarkView;
             internal void* ScanContext;
             // Counts what this heap promoted. Null if that isn't checked.
             internal nuint* CheckedPromotedBytes;
             internal byte* LowestAddress;
-            internal int HeapCount;
-            internal int HeapNumber;
-            internal int IsServer;
             internal int CondemnedGeneration;
             internal int SegmentShift;
-            internal uint SpinCountUnit;
         }
 
         // The parts of the mark phase that are still native. Corresponds to mark_step in gcpriv.h.
@@ -120,10 +110,10 @@ namespace System.Runtime
         [RuntimeExport("RhpGCHeapRunMarkPhase")]
         internal static unsafe void RhpGCHeapRunMarkPhase(MarkDriverView* view)
         {
-            HeapState* heap = view->Heap;
-            GlobalState* state = view->State;
+            HeapState* heap = view->Thread.Heap;
+            GlobalState* state = view->Thread.State;
             int condemnedGeneration = view->CondemnedGeneration;
-            bool isServer = view->IsServer != 0;
+            bool isServer = view->Thread.IsServer != 0;
             bool isFullGC = condemnedGeneration == MaxGeneration;
             Debug.Assert(state->Settings.Concurrent == 0);
 
@@ -165,7 +155,7 @@ namespace System.Runtime
                         ((byte**)heap->MarkStackArray)[i] = null;
                     }
 
-                    state->MarkStackBusy[(view->HeapNumber + 2) * JoinCacheLineSize / sizeof(int)] = 1;
+                    state->MarkStackBusy[(view->Thread.HeapNumber + 2) * JoinCacheLineSize / sizeof(int)] = 1;
                 }
 
                 ResetCardMarkingEnumerators(heap);
@@ -173,7 +163,7 @@ namespace System.Runtime
 
             heap->SpecialSweep = 0;
 
-            if (JoinMarkThreads(view, JoinBeginMarkPhase))
+            if (JoinGCThreads(&view->Thread, JoinBeginMarkPhase))
             {
                 state->MaxgenSizeIncreased = 0;
 
@@ -185,7 +175,7 @@ namespace System.Runtime
                 }
 
                 MarkPhaseShared.s_steal = isServer && isFullGC && GetTotalHeapSize(view) > 100 * 1024 * 1024;
-                RestartMarkThreads(view);
+                RestartGCThreads(&view->Thread);
             }
 
             SetUpMarkList(view);
@@ -239,10 +229,10 @@ namespace System.Runtime
             FireMarkEvent(view, GCRootDependentHandles, ref lastPromotedBytes);
 
 #if FEATURE_JAVAMARSHAL
-            if (JoinMarkThreads(view, JoinBridgeProcessing))
+            if (JoinGCThreads(&view->Thread, JoinBridgeProcessing))
             {
                 RunMarkStep(view, MarkStep.ProcessBridgeObjects);
-                RestartMarkThreads(view);
+                RestartGCThreads(&view->Thread);
             }
 
             MarkBridgeObjects(view);
@@ -251,7 +241,7 @@ namespace System.Runtime
             FireMarkEvent(view, GCRootDependentHandles, ref lastPromotedBytes);
 #endif
 
-            if (JoinMarkThreads(view, JoinNullDeadShortWeak))
+            if (JoinGCThreads(&view->Thread, JoinNullDeadShortWeak))
             {
                 RecordMarkTime(state, TimeMarkRoots);
                 RunMarkStep(view, MarkStep.AfterScanRoots);
@@ -259,10 +249,10 @@ namespace System.Runtime
                 if (isServer && !isFullGC)
                 {
                     // MarkThroughOlderGenerations used a reverse join.
-                    RhpGCHeapReverseJoinReset(view->Join);
+                    RhpGCHeapReverseJoinReset(view->Thread.Join);
                 }
 
-                RestartMarkThreads(view);
+                RestartGCThreads(&view->Thread);
             }
 
             if (isServer)
@@ -285,10 +275,10 @@ namespace System.Runtime
             // Null out the target of short weak references that were not promoted.
             RunMarkStep(view, MarkStep.ScanShortWeakPointers);
 
-            if (JoinMarkThreads(view, JoinScanFinalization))
+            if (JoinGCThreads(&view->Thread, JoinScanFinalization))
             {
                 RecordMarkTime(state, TimeMarkShortWeak);
-                RestartMarkThreads(view);
+                RestartGCThreads(&view->Thread);
             }
 
             nuint promotedBytesLive = GetPromotedBytes(view, heap);
@@ -305,13 +295,13 @@ namespace System.Runtime
 
             heap->TotalPromotedBytes = GetPromotedBytes(view, heap);
 
-            if (JoinMarkThreads(view, JoinNullDeadLongWeak))
+            if (JoinGCThreads(&view->Thread, JoinNullDeadLongWeak))
             {
                 RecordMarkTime(state, TimeMarkScanFinalization);
                 SyncPromotedBytes(view, lastGeneration);
                 RunMarkStep(view, MarkStep.EqualizePromotedBytes);
                 Volatile.Write(ref MarkPhaseShared.s_syncBlockScanned, 0);
-                RestartMarkThreads(view);
+                RestartGCThreads(&view->Thread);
             }
 
             // Null out the target of long weak references that were not promoted.
@@ -332,7 +322,7 @@ namespace System.Runtime
                 RunMarkStep(view, MarkStep.ScanWeakPointersBySingleThread);
             }
 
-            if (JoinMarkThreads(view, JoinNullDeadSyncblk))
+            if (JoinGCThreads(&view->Thread, JoinNullDeadSyncblk))
             {
                 RecordMarkTime(state, TimeMarkLongWeak);
                 if (state->GCTimeInfo is not null)
@@ -345,49 +335,21 @@ namespace System.Runtime
                     state->Settings.Promotion = DecideOnPromotion(view) ? 1 : 0;
                 }
 
-                RestartMarkThreads(view);
+                RestartGCThreads(&view->Thread);
             }
 
             heap->FinalizationPromotedBytes = heap->TotalPromotedBytes - promotedBytesLive;
             VerifyMarkQueueEmpty(view);
         }
 
-        private static unsafe Generation* GenerationOf(HeapState* heap, int generation) =>
-            (Generation*)&heap->Generations + generation;
-
-        private static unsafe DynamicData* DynamicDataOf(HeapState* heap, int generation) =>
-            (DynamicData*)&heap->DynamicData + generation;
-
         private static unsafe nuint RunMarkStep(MarkDriverView* view, MarkStep step, HeapState* otherHeap = null)
         {
             return InternalCalls.RhpGCHeapMarkStep(
-                view->Heap,
+                view->Thread.Heap,
                 (int)step,
                 view->CondemnedGeneration,
                 view->ScanContext,
                 otherHeap);
-        }
-
-        // Returns true on the thread that has to do the work which the other threads wait for, and then to call
-        // RestartMarkThreads.
-        private static unsafe bool JoinMarkThreads(MarkDriverView* view, int joinId)
-        {
-            JoinState* join = view->Join;
-            if (join is null)
-            {
-                return true;
-            }
-
-            RhpGCHeapJoin(join, view->HeapNumber, joinId, view->SpinCountUnit);
-            return Volatile.Read(ref join->Wait.Joined) != 0;
-        }
-
-        private static unsafe void RestartMarkThreads(MarkDriverView* view)
-        {
-            if (view->Join is not null)
-            {
-                RhpGCHeapJoinRestart(view->Join);
-            }
         }
 
         private static unsafe void DrainMarkQueue(MarkDriverView* view) => RhpGCHeapDrainMarkQueue(view->MarkView);
@@ -435,11 +397,11 @@ namespace System.Runtime
         private static unsafe nuint GetTotalHeapSize(MarkDriverView* view)
         {
             nuint size = 0;
-            for (int i = 0; i < view->HeapCount; i++)
+            for (int i = 0; i < view->Thread.HeapCount; i++)
             {
                 for (int generation = 0; generation < TotalGenerationCount; generation++)
                 {
-                    size += SizeOfRegions(HeapSegmentInRange(GenerationOf(view->Heaps[i], generation)->StartSegment));
+                    size += SizeOfRegions(HeapSegmentInRange(GenerationOf(view->Thread.Heaps[i], generation)->StartSegment));
                 }
             }
 
@@ -449,18 +411,18 @@ namespace System.Runtime
         // Takes the part of this heap from the mark lists and the arrays per region.
         private static unsafe void SetUpMarkList(MarkDriverView* view)
         {
-            HeapState* heap = view->Heap;
-            GlobalState* state = view->State;
-            bool isServer = view->IsServer != 0;
+            HeapState* heap = view->Thread.Heap;
+            GlobalState* state = view->Thread.State;
+            bool isServer = view->Thread.IsServer != 0;
             Debug.Assert(state->MarkList is not null);
 
             byte** markList = state->MarkList;
             if (isServer)
             {
                 // All of the threads write the same value.
-                nuint markListSize = state->MarkListTotalSize / (nuint)view->HeapCount;
+                nuint markListSize = state->MarkListTotalSize / (nuint)view->Thread.HeapCount;
                 state->MarkListSize = markListSize;
-                markList += (nint)((nuint)view->HeapNumber * markListSize);
+                markList += (nint)((nuint)view->Thread.HeapNumber * markListSize);
             }
 
             heap->MarkList = markList;
@@ -475,7 +437,7 @@ namespace System.Runtime
             {
                 // Each heap has two arrays with an element per region.
                 nuint pieceSize = state->MarkListPieceSize;
-                byte*** pieces = state->MarkListPiece + (nint)((nuint)view->HeapNumber * 2 * pieceSize);
+                byte*** pieces = state->MarkListPiece + (nint)((nuint)view->Thread.HeapNumber * 2 * pieceSize);
                 if (isServer)
                 {
                     heap->MarkListPieceStart = pieces;
@@ -512,12 +474,12 @@ namespace System.Runtime
         // Marks the objects that the older generations refer to, which the cards tell.
         private static unsafe void MarkThroughOlderGenerations(MarkDriverView* view)
         {
-            HeapState* heap = view->Heap;
+            HeapState* heap = view->Thread.Heap;
 
             // Remember what has survived before the cards are marked through.
             nuint* survived = heap->SurvivedPerRegion;
             nuint* oldCardSurvived = heap->OldCardSurvivedPerRegion;
-            nuint regionCount = view->State->RegionCount;
+            nuint regionCount = view->Thread.State->RegionCount;
             if (survived is not null)
             {
                 for (nuint i = 0; i < regionCount; i++)
@@ -526,24 +488,24 @@ namespace System.Runtime
                 }
             }
 
-            if (view->IsServer != 0)
+            if (view->Thread.IsServer != 0)
             {
                 Volatile.Write(ref heap->EphemeralPointersSoh, 0);
                 Volatile.Write(ref heap->GenerationPointersSoh, 0);
                 Volatile.Write(ref heap->EphemeralPointersLoh, 0);
                 Volatile.Write(ref heap->GenerationPointersLoh, 0);
 
-                if (RhpGCHeapReverseJoin(view->Join, view->HeapNumber, JoinUpdateCardBundle, view->SpinCountUnit) != 0)
+                if (RhpGCHeapReverseJoin(view->Thread.Join, view->Thread.HeapNumber, JoinUpdateCardBundle, view->Thread.SpinCountUnit) != 0)
                 {
                     RunMarkStep(view, MarkStep.UpdateCardBundles);
-                    RhpGCHeapReverseJoinRestart(view->Join);
+                    RhpGCHeapReverseJoinRestart(view->Thread.Join);
                 }
 
                 // Mark through the cards of this heap, and then help the other heaps that aren't done.
                 MarkThroughCardsUnlessDone(view, heap);
-                for (int i = 0; i < view->HeapCount; i++)
+                for (int i = 0; i < view->Thread.HeapCount; i++)
                 {
-                    MarkThroughCardsUnlessDone(view, view->Heaps[(i + view->HeapNumber) % view->HeapCount]);
+                    MarkThroughCardsUnlessDone(view, view->Thread.Heaps[(i + view->Thread.HeapNumber) % view->Thread.HeapCount]);
                 }
             }
             else
@@ -580,11 +542,11 @@ namespace System.Runtime
         // Each thread marks an equal part of the bridge objects, and the last one also marks the remainder.
         private static unsafe void MarkBridgeObjects(MarkDriverView* view)
         {
-            GlobalState* state = view->State;
+            GlobalState* state = view->Thread.State;
             nuint count = state->GlobalBridgeObjectCount;
-            nuint countPerHeap = count / (nuint)view->HeapCount;
-            nuint start = (nuint)view->HeapNumber * countPerHeap;
-            nuint end = view->HeapNumber == view->HeapCount - 1 ? count : start + countPerHeap;
+            nuint countPerHeap = count / (nuint)view->Thread.HeapCount;
+            nuint start = (nuint)view->Thread.HeapNumber * countPerHeap;
+            nuint end = view->Thread.HeapNumber == view->Thread.HeapCount - 1 ? count : start + countPerHeap;
             for (nuint i = start; i < end; i++)
             {
                 RhpGCHeapMarkRoot(view->MarkView, state->GlobalBridgeList[i]);
@@ -598,7 +560,7 @@ namespace System.Runtime
         // multiple times. This also processes any mark stack overflow.
         private static unsafe void ScanDependentHandles(MarkDriverView* view, bool isInitialScan)
         {
-            if (view->IsServer != 0)
+            if (view->Thread.IsServer != 0)
             {
                 ScanDependentHandlesServer(view, isInitialScan);
                 return;
@@ -648,7 +610,7 @@ namespace System.Runtime
 
                 DrainMarkQueue(view);
 
-                if (JoinMarkThreads(view, JoinScanDependentHandles))
+                if (JoinGCThreads(&view->Thread, JoinScanDependentHandles))
                 {
                     bool scanRequired = Volatile.Read(ref MarkPhaseShared.s_unscannedPromotions) &&
                         Volatile.Read(ref MarkPhaseShared.s_unpromotedHandles);
@@ -662,20 +624,20 @@ namespace System.Runtime
                         // have an abnormally large workload.
                         byte* maxOverflow = null;
                         byte* minOverflow = (byte*)~(nuint)0;
-                        for (int i = 0; i < view->HeapCount; i++)
+                        for (int i = 0; i < view->Thread.HeapCount; i++)
                         {
-                            maxOverflow = Max(maxOverflow, view->Heaps[i]->MaxOverflowAddress);
-                            minOverflow = Min(minOverflow, view->Heaps[i]->MinOverflowAddress);
+                            maxOverflow = Max(maxOverflow, view->Thread.Heaps[i]->MaxOverflowAddress);
+                            minOverflow = Min(minOverflow, view->Thread.Heaps[i]->MinOverflowAddress);
                         }
 
-                        for (int i = 0; i < view->HeapCount; i++)
+                        for (int i = 0; i < view->Thread.HeapCount; i++)
                         {
-                            view->Heaps[i]->MaxOverflowAddress = maxOverflow;
-                            view->Heaps[i]->MinOverflowAddress = minOverflow;
+                            view->Thread.Heaps[i]->MaxOverflowAddress = maxOverflow;
+                            view->Thread.Heaps[i]->MinOverflowAddress = minOverflow;
                         }
                     }
 
-                    RestartMarkThreads(view);
+                    RestartGCThreads(&view->Thread);
                 }
 
                 // Scanning dependent handles relies on all previous object promotions being visible. It's fine to set the flag
@@ -692,9 +654,9 @@ namespace System.Runtime
 
                 // All mark stack overflows have to be processed before any thread scans its handles, because that could miss
                 // the promotion of some primary objects otherwise.
-                if (JoinMarkThreads(view, JoinRescanDependentHandles))
+                if (JoinGCThreads(&view->Thread, JoinRescanDependentHandles))
                 {
-                    RestartMarkThreads(view);
+                    RestartGCThreads(&view->Thread);
                 }
 
                 if (RunMarkStep(view, MarkStep.UnpromotedDependentHandlesExist) != 0 &&
@@ -708,7 +670,7 @@ namespace System.Runtime
         // Marks through the objects that didn't fit in the mark stack. Returns true if there was an overflow.
         private static unsafe bool ProcessMarkOverflow(MarkDriverView* view)
         {
-            HeapState* heap = view->Heap;
+            HeapState* heap = view->Thread.Heap;
             nuint lastPromotedBytes = GetPromotedBytes(view, heap);
             bool overflow = false;
             while (true)
@@ -730,9 +692,9 @@ namespace System.Runtime
                     TotalGenerationCount :
                     view->CondemnedGeneration + 1;
                 nuint objectCount = 0;
-                for (int i = 0; i < view->HeapCount; i++)
+                for (int i = 0; i < view->Thread.HeapCount; i++)
                 {
-                    HeapState* otherHeap = view->Heaps[(view->HeapNumber + i) % view->HeapCount];
+                    HeapState* otherHeap = view->Thread.Heaps[(view->Thread.HeapNumber + i) % view->Thread.HeapCount];
                     for (int generation = 0; generation < generationLimit; generation++)
                     {
                         HeapSegment* region = HeapSegmentInRange(GenerationOf(otherHeap, generation)->StartSegment);
@@ -741,7 +703,7 @@ namespace System.Runtime
                     }
                 }
 
-                Debug.Assert(view->IsServer != 0 || objectCount > 0);
+                Debug.Assert(view->Thread.IsServer != 0 || objectCount > 0);
             }
 
             if (GetPromotedBytes(view, heap) != lastPromotedBytes)
@@ -762,7 +724,7 @@ namespace System.Runtime
             }
 
             nuint promoted = 0;
-            nuint regionCount = view->State->RegionCount;
+            nuint regionCount = view->Thread.State->RegionCount;
             for (nuint i = 0; i < regionCount; i++)
             {
                 promoted += survived[i];
@@ -775,10 +737,10 @@ namespace System.Runtime
         // Fires an event with what this heap has promoted since the last one.
         private static unsafe void FireMarkEvent(MarkDriverView* view, int rootKind, ref nuint lastPromotedBytes)
         {
-            if (view->State->InformationalEventEnabled != 0)
+            if (view->Thread.State->InformationalEventEnabled != 0)
             {
-                nuint promotedBytes = GetPromotedBytes(view, view->Heap);
-                InternalCalls.RhpGCHeapFireMark(view->HeapNumber, rootKind, promotedBytes - lastPromotedBytes);
+                nuint promotedBytes = GetPromotedBytes(view, view->Thread.Heap);
+                InternalCalls.RhpGCHeapFireMark(view->Thread.HeapNumber, rootKind, promotedBytes - lastPromotedBytes);
                 lastPromotedBytes = promotedBytes;
             }
         }
@@ -800,20 +762,20 @@ namespace System.Runtime
         private static unsafe void SyncPromotedBytes(MarkDriverView* view, int lastGeneration)
         {
             nuint lowestRegion = (nuint)view->LowestAddress >> view->SegmentShift;
-            for (int i = 0; i < view->HeapCount; i++)
+            for (int i = 0; i < view->Thread.HeapCount; i++)
             {
                 for (int generation = lastGeneration; generation >= 0; generation--)
                 {
-                    HeapSegment* region = HeapSegmentReadWrite(GenerationOf(view->Heaps[i], generation)->StartSegment);
+                    HeapSegment* region = HeapSegmentReadWrite(GenerationOf(view->Thread.Heaps[i], generation)->StartSegment);
                     for (; region is not null; region = region->Next)
                     {
                         nuint regionIndex = ((nuint)region->Mem >> view->SegmentShift) - lowestRegion;
                         nuint survived = 0;
                         nuint oldCardSurvived = 0;
-                        for (int j = 0; j < view->HeapCount; j++)
+                        for (int j = 0; j < view->Thread.HeapCount; j++)
                         {
-                            survived += view->Heaps[j]->SurvivedPerRegion[regionIndex];
-                            oldCardSurvived += view->Heaps[j]->OldCardSurvivedPerRegion[regionIndex];
+                            survived += view->Thread.Heaps[j]->SurvivedPerRegion[regionIndex];
+                            oldCardSurvived += view->Thread.Heaps[j]->OldCardSurvivedPerRegion[regionIndex];
                         }
 
                         region->Survived = survived;
@@ -826,26 +788,26 @@ namespace System.Runtime
         // Corresponds to decide_on_promotion_surv.
         private static unsafe bool DecideOnPromotion(MarkDriverView* view)
         {
-            double factor = view->IsServer != 0 ? 0.1 : 0.06;
+            double factor = view->Thread.IsServer != 0 ? 0.1 : 0.06;
             nuint threshold = 0;
             for (int generation = 0; generation <= view->CondemnedGeneration; generation++)
             {
-                nuint minSize = DynamicDataOf(view->Heap, generation)->MinSize;
+                nuint minSize = DynamicDataOf(view->Thread.Heap, generation)->MinSize;
                 threshold += (nuint)((double)(minSize * (nuint)(generation + 1)) * factor);
             }
 
-            int olderGeneration = view->State->Settings.CondemnedGeneration + 1;
+            int olderGeneration = view->Thread.State->Settings.CondemnedGeneration + 1;
             if (olderGeneration > MaxGeneration)
             {
                 olderGeneration = MaxGeneration;
             }
 
-            for (int i = 0; i < view->HeapCount; i++)
+            for (int i = 0; i < view->Thread.HeapCount; i++)
             {
-                DynamicData* data = DynamicDataOf(view->Heaps[i], olderGeneration);
+                DynamicData* data = DynamicDataOf(view->Thread.Heaps[i], olderGeneration);
                 nuint olderGenerationSize = unchecked(
                     data->CurrentSize + (data->DesiredAllocation - (nuint)data->NewAllocation));
-                if (threshold > olderGenerationSize || view->Heaps[i]->TotalPromotedBytes > threshold)
+                if (threshold > olderGenerationSize || view->Thread.Heaps[i]->TotalPromotedBytes > threshold)
                 {
                     return true;
                 }

@@ -106,35 +106,32 @@ namespace System.Runtime
 
         // The heaps have to do the same, so all of them compact if one wants to. They all sweep if one ran out of
         // regions.
-        [RuntimeExport("RhpGCHeapMergeCompactionPolicies")]
-        internal static unsafe void RhpGCHeapMergeCompactionPolicies(
-            byte** heaps, int heapCount, nuint offsetPolicy, nuint offsetSpecialSweep)
+        private static unsafe void MergeCompactionPolicies(GCThreadView* thread)
         {
             bool shouldCompact = false;
             bool specialSweep = false;
-            for (int i = 0; i < heapCount; i++)
+            for (int i = 0; i < thread->HeapCount; i++)
             {
-                shouldCompact |= *(int*)(heaps[i] + (nint)offsetPolicy) > SweepPolicy;
-                specialSweep |= *(heaps[i] + (nint)offsetSpecialSweep) != 0;
+                shouldCompact |= thread->Heaps[i]->GCPolicy > SweepPolicy;
+                specialSweep |= thread->Heaps[i]->SpecialSweep != 0;
             }
 
-            for (int i = 0; i < heapCount; i++)
+            for (int i = 0; i < thread->HeapCount; i++)
             {
-                *(heaps[i] + (nint)offsetSpecialSweep) = specialSweep ? (byte)1 : (byte)0;
-                int* policy = (int*)(heaps[i] + (nint)offsetPolicy);
+                HeapState* heap = thread->Heaps[i];
+                heap->SpecialSweep = specialSweep ? (byte)1 : (byte)0;
                 if (specialSweep)
                 {
-                    *policy = SweepPolicy;
+                    heap->GCPolicy = SweepPolicy;
                 }
-                else if (shouldCompact && *policy < CompactPolicy)
+                else if (shouldCompact && heap->GCPolicy < CompactPolicy)
                 {
-                    *policy = CompactPolicy;
+                    heap->GCPolicy = CompactPolicy;
                 }
             }
         }
 
-        [RuntimeExport("RhpGCHeapCommitPlan")]
-        internal static unsafe void RhpGCHeapCommitPlan(PlanPlugsView* view)
+        private static unsafe void CommitPlan(PlanPlugsView* view)
         {
             PlanUndoView* undo = view->Undo;
             if (undo->BackgroundSizeAtEndOfMark is not null)
@@ -154,8 +151,7 @@ namespace System.Runtime
             FixOlderAllocationArea(view);
         }
 
-        [RuntimeExport("RhpGCHeapUndoPlan")]
-        internal static unsafe void RhpGCHeapUndoPlan(PlanPlugsView* view)
+        private static unsafe void UndoPlan(PlanPlugsView* view)
         {
             if (view->OlderGeneration is null)
             {
@@ -371,8 +367,7 @@ namespace System.Runtime
         }
 
         // The space in front of each pinned plug is free after compaction.
-        [RuntimeExport("RhpGCHeapThreadGapsBeforePins")]
-        internal static unsafe void RhpGCHeapThreadGapsBeforePins(PlanPlugsView* view)
+        private static unsafe void ThreadGapsBeforePins(PlanPlugsView* view)
         {
             for (*view->MarkStackBottom = 0; *view->MarkStackBottom != *view->MarkStackTop; (*view->MarkStackBottom)++)
             {

@@ -103,8 +103,7 @@ namespace System.Runtime
             internal bool MergeWithLastPin;
         }
 
-        [RuntimeExport("RhpGCHeapPlanPlugs")]
-        internal static unsafe void RhpGCHeapPlanPlugs(PlanPlugsView* view)
+        private static unsafe void PlanPlugs(PlanPlugsView* view)
         {
             StartPlan(view);
 

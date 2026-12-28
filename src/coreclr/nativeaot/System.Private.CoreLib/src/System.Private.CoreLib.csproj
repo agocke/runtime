@@ -572,6 +572,9 @@
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.GCDesc.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.GCDesc.cs</Link>
     </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.GCThread.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.GCThread.cs</Link>
+    </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.GcEE.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.GcEE.cs</Link>
     </Compile>
@@ -598,6 +601,9 @@
     </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.PlanAllocate.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.PlanAllocate.cs</Link>
+    </Compile>
+    <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.PlanDriver.cs">
+      <Link>Runtime.Base\src\System\Runtime\GCHeap.PlanDriver.cs</Link>
     </Compile>
     <Compile Include="$(RuntimeBasePath)System\Runtime\GCHeap.PlanEnter.cs">
       <Link>Runtime.Base\src\System\Runtime\GCHeap.PlanEnter.cs</Link>

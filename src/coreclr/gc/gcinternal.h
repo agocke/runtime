@@ -719,6 +719,40 @@ extern t_join bgc_t_join;
 #endif //BACKGROUND_GC
 #endif //MULTIPLE_HEAPS
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+// What each phase of a GC needs on a GC thread. This is GCThreadView in GCHeap.GCThread.cs.
+struct gc_thread_view
+{
+    gc_heap_state* heap;
+    gc_heap_state** heaps;
+    gc_heap::gc_global_state* state;
+    // This is a join_structure, which only Server GC has.
+    void* join;
+    int heap_count;
+    int heap_index;
+    int is_server;
+    uint32_t spin_count_unit;
+};
+
+inline
+void gc_heap::init_thread_view (gc_thread_view* view)
+{
+    view->heap = get_heap_state();
+    view->state = &global_state;
+#ifdef MULTIPLE_HEAPS
+    view->heaps = reinterpret_cast<gc_heap_state**>(g_heaps);
+    view->join = gc_t_join.get_state();
+    view->heap_count = n_heaps;
+    view->is_server = 1;
+#else // MULTIPLE_HEAPS
+    view->heaps = &view->heap;
+    view->heap_count = 1;
+#endif // MULTIPLE_HEAPS
+    view->heap_index = heap_number;
+    view->spin_count_unit = yp_spin_count_unit;
+}
+#endif // RELOCATE_COMPACT_IN_CSHARP
+
 inline
 void c_write (uint32_t& place, uint32_t value)
 {

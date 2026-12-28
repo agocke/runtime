@@ -759,7 +759,8 @@ class recursive_gc_sync;
 #endif //MULTIPLE_HEAPS
 
 #if defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS) && \
-    defined(USE_REGIONS) && !defined(FEATURE_STRUCTALIGN) && defined(SHORT_PLUGS)
+    defined(USE_REGIONS) && !defined(FEATURE_STRUCTALIGN) && defined(SHORT_PLUGS) && \
+    !defined(STRESS_REGIONS) && !defined(GC_CONFIG_DRIVEN) && !defined(JOIN_STATS)
 #define RELOCATE_COMPACT_IN_CSHARP
 // The fields in gcstate.h are shared with the C# code.
 #define SHARED_HEAP_STATE
@@ -769,13 +770,10 @@ class recursive_gc_sync;
 #ifndef HEAP_BALANCE_INSTRUMENTATION
 #define BALANCE_HEAPS_IN_CSHARP
 #endif // !HEAP_BALANCE_INSTRUMENTATION
-#if !defined(JOIN_STATS) && !defined(STRESS_REGIONS)
-#define MARK_PHASE_IN_CSHARP
-#endif // !JOIN_STATS && !STRESS_REGIONS
 #if !defined(STRESS_HEAP) && !defined(STRESS_DYNAMIC_HEAP_COUNT)
 #define JOINED_CONDEMN_IN_CSHARP
 #endif // !STRESS_HEAP && !STRESS_DYNAMIC_HEAP_COUNT
-#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS && USE_REGIONS && !FEATURE_STRUCTALIGN && SHORT_PLUGS
+#endif // FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS && USE_REGIONS && ...
 
 #ifdef FEATURE_CARD_MARKING_STEALING
 class card_marking_enumerator;
@@ -1954,6 +1952,35 @@ enum mark_step
     mark_step_weak_ptr_scan = 19,
     mark_step_sort_mark_list = 20,
     mark_step_weak_ptr_scan_by_single_thread = 21
+};
+
+// The parts of the plan phase that C# calls. Corresponds to PlanStep in GCHeap.PlanDriver.cs.
+enum plan_step
+{
+    plan_step_sort_mark_list = 0,
+    plan_step_is_only_condemned_for_cards = 1,
+    plan_step_init_views = 2,
+    plan_step_record_mark_list_used = 3,
+    plan_step_record_compact_reason = 4,
+    plan_step_decide_on_compacting = 5,
+    plan_step_walk_uoh_survivors = 6,
+    plan_step_sweep_uoh_objects = 7,
+    plan_step_free_loh_pinned_queue = 8,
+    plan_step_plan_loh = 9,
+    plan_step_fire_bucket_info = 10,
+    plan_step_walk_survivors = 11,
+    plan_step_relocate = 12,
+    plan_step_compact = 13,
+    plan_step_fix_generation_bounds = 14,
+    plan_step_verify_committed_bytes = 15,
+    plan_step_update_finalizer_generations = 16,
+    plan_step_grant_promotions = 17,
+    plan_step_demote = 18,
+    plan_step_clear_gen1_cards = 19,
+    plan_step_make_free_lists = 20,
+    plan_step_recover_saved_pinned_info = 21,
+    plan_step_verify_region_generations = 22,
+    plan_step_log_generations = 23
 };
 #endif // FEATURE_NATIVEAOT
 
@@ -3353,6 +3380,7 @@ private:
 
 public:
     PER_HEAP_METHOD size_t run_mark_step (mark_step step, int condemned_gen_number, ScanContext* sc, gc_heap* hp);
+    PER_HEAP_METHOD size_t run_plan_step (plan_step step, int condemned_gen_number, void* pointer, size_t value);
 private:
 #endif // FEATURE_NATIVEAOT
 
@@ -3941,6 +3969,7 @@ private:
                            uint64_t& last_mark_time);
 
     PER_HEAP_METHOD void init_bucket_info();
+    PER_HEAP_METHOD void fire_bucket_info (generation* older_gen, size_t recorded_fl_info_size);
 
     PER_HEAP_METHOD void add_plug_in_condemned_info (generation* gen, size_t plug_size);
 
@@ -6424,6 +6453,8 @@ public:
     PER_HEAP_METHOD void init_plan_enter_view (struct plan_enter_view* view);
     PER_HEAP_METHOD void init_plan_start_view (struct plan_start_view* view);
     PER_HEAP_METHOD void init_plan_undo_view (struct plan_undo_view* view);
+    PER_HEAP_METHOD void init_thread_view (struct gc_thread_view* view);
+    PER_HEAP_METHOD void init_plan_views (struct plan_views* views, int condemned_gen_number, BOOL use_mark_list);
 #ifdef BACKGROUND_GC
     PER_HEAP_METHOD void init_background_mark_view (struct background_mark_view* view);
     PER_HEAP_METHOD void background_allow_fgc();

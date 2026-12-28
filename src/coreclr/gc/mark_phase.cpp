@@ -1397,7 +1397,7 @@ void gc_heap::bgc_clear_batch_mark_array_bits (uint8_t* start, uint8_t* end)
 #endif //BACKGROUND_GC
 
 #ifdef USE_REGIONS
-#ifndef MARK_PHASE_IN_CSHARP
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::sync_promoted_bytes()
 {
     int condemned_gen_number = settings.condemned_generation;
@@ -1456,7 +1456,7 @@ void gc_heap::sync_promoted_bytes()
         }
     }
 }
-#endif // !MARK_PHASE_IN_CSHARP
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 #if defined(RELOCATE_COMPACT_IN_CSHARP) && defined(MULTIPLE_HEAPS)
 struct equalize_regions_view
@@ -3017,7 +3017,7 @@ void gc_heap::grow_mark_stack_for_overflow()
     }
 }
 
-#ifndef MARK_PHASE_IN_CSHARP
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 //returns TRUE is an overflow happened.
 BOOL gc_heap::process_mark_overflow(int condemned_gen_number)
 {
@@ -3049,13 +3049,9 @@ recheck:
 void gc_heap::process_mark_overflow_internal (int condemned_gen_number,
                                               uint8_t* min_add, uint8_t* max_add)
 {
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-    mark_phase_heap_view heap_view{};
-    mark_phase_view view{};
-    init_mark_view (&view, &heap_view);
-#elif defined(MULTIPLE_HEAPS)
+#ifdef MULTIPLE_HEAPS
     int thread = heap_number;
-#endif // RELOCATE_COMPACT_IN_CSHARP
+#endif // MULTIPLE_HEAPS
     BOOL  full_p = (condemned_gen_number == max_generation);
 
     dprintf(3,("Processing Mark overflow [%zx %zx]", (size_t)min_add, (size_t)max_add));
@@ -3079,9 +3075,6 @@ void gc_heap::process_mark_overflow_internal (int condemned_gen_number,
             heap_segment* seg = heap_segment_in_range (generation_start_segment (gen));
             _ASSERTE(seg != NULL);
 
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-            obj_count += RhpGCHeapMarkThroughOverflow (&view, seg, min_add, max_add);
-#else // RELOCATE_COMPACT_IN_CSHARP
             int align_const = get_alignment_constant (i < uoh_start_generation);
 
             while (seg)
@@ -3104,7 +3097,6 @@ void gc_heap::process_mark_overflow_internal (int condemned_gen_number,
 
                 seg = heap_segment_next_in_range (seg);
             }
-#endif // RELOCATE_COMPACT_IN_CSHARP
         }
 #ifndef MULTIPLE_HEAPS
         // we should have found at least one object
@@ -3337,7 +3329,7 @@ void gc_heap::fire_mark_event (int root_type, size_t& current_promoted_bytes, si
 #endif // FEATURE_EVENT_TRACE
 }
 
-#endif // !MARK_PHASE_IN_CSHARP
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 #if defined(MULTIPLE_HEAPS) && defined(FEATURE_NATIVEAOT) && !defined(COLLECTIBLE_CLASS) && !defined(SNOOP_STATS)
 void gc_heap::init_mark_phase_heaps()
@@ -3449,28 +3441,20 @@ void gc_heap::mark_steal_nativeaot()
 #endif // MH_SC_MARK
 #endif // MULTIPLE_HEAPS && FEATURE_NATIVEAOT && !COLLECTIBLE_CLASS && !SNOOP_STATS
 
-#ifdef MARK_PHASE_IN_CSHARP
+#ifdef RELOCATE_COMPACT_IN_CSHARP
 #ifdef FEATURE_SIZED_REF_HANDLES
 #error The C# mark phase does not support sized ref handles.
 #endif // FEATURE_SIZED_REF_HANDLES
 
 struct mark_driver_view
 {
-    gc_heap_state* heap;
-    gc_heap_state** heaps;
-    gc_heap::gc_global_state* state;
-    // This is a join_structure, which only Server GC has.
-    void* join;
+    gc_thread_view thread;
     mark_phase_view* mark_view;
     ScanContext* sc;
     size_t* checked_promoted_bytes;
     uint8_t* lowest_address;
-    int heap_count;
-    int heap_index;
-    int is_server;
     int condemned_generation;
     int segment_shift;
-    uint32_t spin_count_unit;
 };
 
 static_assert(sizeof(mark_driver_view) == sizeof(void*) * 8 + sizeof(int) * 6);
@@ -3643,36 +3627,24 @@ void gc_heap::mark_phase (int condemned_gen_number)
     int view_index = heap_number;
 #else // MULTIPLE_HEAPS
     int view_index = 0;
-    gc_heap_state* heaps[] = { get_heap_state() };
 #endif // MULTIPLE_HEAPS
     init_mark_view (&mark_root_views[view_index], &mark_root_heap_views[view_index]);
 
     mark_driver_view view{};
-    view.heap = get_heap_state();
-    view.state = &global_state;
-#ifdef MULTIPLE_HEAPS
-    view.heaps = reinterpret_cast<gc_heap_state**>(g_heaps);
-    view.join = gc_t_join.get_state();
-    view.is_server = 1;
-#else // MULTIPLE_HEAPS
-    view.heaps = heaps;
-#endif // MULTIPLE_HEAPS
+    init_thread_view (&view.thread);
     view.mark_view = &mark_root_views[view_index];
     view.sc = &sc;
 #ifdef _DEBUG
     view.checked_promoted_bytes = &promoted_bytes (heap_number);
 #endif // _DEBUG
     view.lowest_address = g_gc_lowest_address;
-    view.heap_count = n_heaps;
-    view.heap_index = heap_number;
     view.condemned_generation = condemned_gen_number;
     view.segment_shift = min_segment_size_shr;
-    view.spin_count_unit = yp_spin_count_unit;
     RhpGCHeapRunMarkPhase (&view);
 
     dprintf(2,("---- End of mark phase ----"));
 }
-#else // MARK_PHASE_IN_CSHARP
+#else // RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::mark_phase (int condemned_gen_number)
 {
     assert (settings.concurrent == FALSE);
@@ -3742,15 +3714,6 @@ void gc_heap::mark_phase (int condemned_gen_number)
         mark_stack_busy() = 1;
     }
 #endif //MH_SC_MARK
-
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-#ifdef MULTIPLE_HEAPS
-    int view_index = heap_number;
-#else // MULTIPLE_HEAPS
-    int view_index = 0;
-#endif // MULTIPLE_HEAPS
-    init_mark_view (&mark_root_views[view_index], &mark_root_heap_views[view_index]);
-#endif // RELOCATE_COMPACT_IN_CSHARP
 
     static uint32_t num_sizedrefs = 0;
 
@@ -4397,7 +4360,7 @@ void gc_heap::mark_phase (int condemned_gen_number)
 
     dprintf(2,("---- End of mark phase ----"));
 }
-#endif // MARK_PHASE_IN_CSHARP
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 size_t gc_heap::get_total_pinned_objects()
 {
@@ -4426,14 +4389,14 @@ void gc_heap::reinit_pinned_objects()
 #endif //MULTIPLE_HEAPS
 }
 
-#ifndef MARK_PHASE_IN_CSHARP
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::reset_mark_stack ()
 {
     reset_pinned_queue();
     max_overflow_address = 0;
     min_overflow_address = MAX_PTR;
 }
-#endif // !MARK_PHASE_IN_CSHARP
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 inline
 void gc_heap::seg_set_mark_bits (heap_segment* seg)

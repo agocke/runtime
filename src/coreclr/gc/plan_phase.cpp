@@ -278,15 +278,17 @@ struct plan_plugs_view
 static_assert(offsetof(plan_plugs_view, condemned_generation) == sizeof(void*) * 36);
 static_assert(offsetof(plan_plugs_view, decide_promote_gen1_pins) == sizeof(void*) * 36 + sizeof(int32_t) * 8);
 
-extern "C" void F_CALL_CONV RhpGCHeapPlanPlugs(plan_plugs_view* view);
-extern "C" void F_CALL_CONV RhpGCHeapCommitPlan(plan_plugs_view* view);
-extern "C" void F_CALL_CONV RhpGCHeapUndoPlan(plan_plugs_view* view);
-extern "C" void F_CALL_CONV RhpGCHeapThreadGapsBeforePins(plan_plugs_view* view);
-extern "C" void F_CALL_CONV RhpGCHeapMergeCompactionPolicies(
-    void* heaps,
-    int32_t heap_count,
-    size_t offset_gc_policy,
-    size_t offset_special_sweep);
+struct plan_driver_view
+{
+    gc_thread_view thread;
+    plan_plugs_view* plugs;
+    size_t* full_compacting_gc_count;
+    int condemned_generation;
+};
+
+static_assert(sizeof(plan_driver_view) == sizeof(void*) * 6 + sizeof(int) * 4 + sizeof(void*));
+
+extern "C" void F_CALL_CONV RhpGCHeapRunPlanPhase(plan_driver_view* view);
 
 // Returns 0 if the pinned queue could not grow, 1 on success and 2 if the heap is corrupted.
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanLoh(plan_loh_view* view);
@@ -4467,7 +4469,7 @@ void gc_heap::process_remaining_regions (int current_plan_gen_num, generation* c
 #endif //_DEBUG
 }
 
-#ifndef MARK_PHASE_IN_CSHARP
+#ifndef RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::save_current_survived()
 {
     if (!survived_per_region) return;
@@ -4503,7 +4505,7 @@ void gc_heap::update_old_card_survived()
         }
     }
 }
-#endif // !MARK_PHASE_IN_CSHARP
+#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 void gc_heap::update_planned_gen0_free_space (size_t free_size, uint8_t* plug)
 {
@@ -4654,6 +4656,63 @@ uint8_t* gc_heap::find_next_marked (uint8_t* x, uint8_t* end,
 void gc_heap::init_bucket_info()
 {
     memset (bucket_info, 0, sizeof (bucket_info));
+}
+
+void gc_heap::fire_bucket_info (generation* older_gen, size_t recorded_fl_info_size)
+{
+    // For plugs allocated in condemned we kept track of each one but only fire the
+    // event for buckets with non zero items.
+    uint16_t non_zero_buckets = 0;
+    for (uint16_t bucket_index = 0; bucket_index < NUM_GEN2_ALIST; bucket_index++)
+    {
+        if (bucket_info[bucket_index].count != 0)
+        {
+            if (bucket_index != non_zero_buckets)
+            {
+                bucket_info[non_zero_buckets].set (bucket_index,
+                                                bucket_info[bucket_index].count,
+                                                bucket_info[bucket_index].size);
+            }
+            else
+            {
+                bucket_info[bucket_index].index = bucket_index;
+            }
+            non_zero_buckets++;
+        }
+    }
+
+    if (non_zero_buckets)
+    {
+        FIRE_EVENT(GCFitBucketInfo,
+                (uint16_t)etw_bucket_kind::plugs_in_condemned,
+                recorded_fl_info_size,
+                non_zero_buckets,
+                (uint32_t)(sizeof (etw_bucket_info)),
+                (void *)bucket_info);
+        init_bucket_info();
+    }
+
+    // We want to get an idea of the sizes of free items in the top 25% of the free list
+    // for gen2 (to be accurate - we stop as soon as the size we count exceeds 25%. This
+    // is just so that if we have a really big free item we will still count that one).
+    // The idea is we want to see if they all in a few big ones or many smaller ones?
+    // To limit the amount of time we spend counting, we stop till we have counted the
+    // top percentage, or exceeded max_etw_item_count items.
+    size_t max_size_to_count = generation_free_list_space (older_gen) / 4;
+    non_zero_buckets =
+        generation_allocator (older_gen)->count_largest_items (bucket_info,
+                                                            max_size_to_count,
+                                                            max_etw_item_count,
+                                                            &recorded_fl_info_size);
+    if (non_zero_buckets)
+    {
+        FIRE_EVENT(GCFitBucketInfo,
+                (uint16_t)etw_bucket_kind::largest_fl_items,
+                recorded_fl_info_size,
+                non_zero_buckets,
+                (uint32_t)(sizeof (etw_bucket_info)),
+                (void *)bucket_info);
+    }
 }
 
 void gc_heap::add_plug_in_condemned_info (generation* gen, size_t plug_size)
@@ -4836,6 +4895,203 @@ void gc_heap::plan_grow_mark_stack()
 }
 #endif // RELOCATE_COMPACT_IN_CSHARP
 
+#ifdef RELOCATE_COMPACT_IN_CSHARP
+// The views that planning needs. They refer to each other.
+struct plan_views
+{
+    plan_plugs_view plugs;
+    plan_older_view older;
+    plan_enter_view enter;
+    plan_start_view start;
+    plan_undo_view undo;
+    thread_gap_view generations[max_generation + 1];
+    alloc_list saved_buckets[MAX_SOH_BUCKET_COUNT];
+};
+
+static_assert(offsetof(plan_views, plugs) == 0);
+
+void gc_heap::init_plan_views (plan_views* views, int condemned_gen_number, BOOL use_mark_list)
+{
+    generation* older_gen = (condemned_gen_number < max_generation) ? generation_of (condemned_gen_number + 1) : nullptr;
+    plan_plugs_view* plugs = &views->plugs;
+    init_plan_plugs_view (plugs, generation_of (condemned_gen_number), older_gen);
+    if (older_gen)
+    {
+        init_plan_older_view (&views->older, older_gen);
+        plugs->older = &views->older;
+    }
+    init_plan_enter_view (&views->enter);
+    plugs->enter = &views->enter;
+    views->start.generations = views->generations;
+    init_plan_start_view (&views->start);
+    plugs->start = &views->start;
+    views->undo.saved_buckets = views->saved_buckets;
+    init_plan_undo_view (&views->undo);
+    plugs->undo = &views->undo;
+    plugs->use_mark_list = use_mark_list;
+#ifdef FEATURE_EVENT_TRACE
+    // When verbose level is enabled we want to record some info about gen2 FL usage during gen1 GCs.
+    // We record the bucket info for the largest FL items and plugs that we have to allocate in condemned.
+    plugs->record_free_list_info = (EVENT_ENABLED (GCFitBucketInfo) && (condemned_gen_number == (max_generation - 1)));
+    if (plugs->record_free_list_info)
+        init_bucket_info();
+    plugs->fire_pinned_plug_events = EVENT_ENABLED(PinPlugAtGCTime);
+#endif // FEATURE_EVENT_TRACE
+}
+
+// The parts of the plan phase that are still native. GCHeap.PlanDriver.cs has the rest.
+size_t gc_heap::run_plan_step (plan_step step, int condemned_gen_number, void* pointer, size_t value)
+{
+    switch (step)
+    {
+    case plan_step_sort_mark_list:
+#ifndef MULTIPLE_HEAPS
+#ifdef USE_VXSORT
+        do_vxsort (mark_list, mark_list_index - mark_list, slow, shigh);
+#else // USE_VXSORT
+        _sort (&mark_list[0], mark_list_index - 1, 0);
+#endif // USE_VXSORT
+#endif // !MULTIPLE_HEAPS
+        break;
+
+    case plan_step_is_only_condemned_for_cards:
+        return gen_to_condemn_reasons.is_only_condition(gen_low_card_p) ? 1 : 0;
+
+    case plan_step_init_views:
+        init_plan_views (static_cast<plan_views*>(pointer), condemned_gen_number, (BOOL)value);
+        break;
+
+    case plan_step_record_mark_list_used:
+        get_gc_data_per_heap()->set_mechanism_bit(gc_mark_list_bit);
+        break;
+
+    case plan_step_record_compact_reason:
+        get_gc_data_per_heap()->set_mechanism (gc_heap_compact, (uint32_t)value);
+        break;
+
+    case plan_step_decide_on_compacting:
+    {
+        BOOL should_expand = FALSE;
+        BOOL should_compact = decide_on_compacting (condemned_gen_number, value, should_expand);
+        return (should_compact ? 1 : 0) | (should_expand ? 2 : 0);
+    }
+
+    case plan_step_walk_uoh_survivors:
+        GCToEEInterface::DiagWalkUOHSurvivors(__this, (int)value);
+        break;
+
+    case plan_step_sweep_uoh_objects:
+        sweep_uoh_objects ((int)value);
+        break;
+
+    case plan_step_free_loh_pinned_queue:
+        delete[] loh_pinned_queue;
+        loh_pinned_queue = 0;
+        break;
+
+    case plan_step_plan_loh:
+        return plan_loh() ? 1 : 0;
+
+    case plan_step_fire_bucket_info:
+#ifdef FEATURE_EVENT_TRACE
+    {
+        plan_plugs_view* plugs = static_cast<plan_plugs_view*>(pointer);
+        if (plugs->record_free_list_info)
+        {
+            fire_bucket_info (plugs->older_generation, plugs->recorded_free_list_info_size);
+        }
+    }
+#endif // FEATURE_EVENT_TRACE
+        break;
+
+    case plan_step_walk_survivors:
+        GCToEEInterface::DiagWalkSurvivors(__this, value != 0);
+        break;
+
+    case plan_step_relocate:
+        relocate_phase (condemned_gen_number, static_cast<uint8_t*>(pointer));
+        break;
+
+    case plan_step_compact:
+        compact_phase (condemned_gen_number, static_cast<uint8_t*>(pointer), (BOOL)value);
+        break;
+
+    case plan_step_fix_generation_bounds:
+        fix_generation_bounds (condemned_gen_number, generation_of (condemned_gen_number));
+        break;
+
+    case plan_step_verify_committed_bytes:
+#ifdef _DEBUG
+        verify_committed_bytes ();
+#endif // _DEBUG
+        break;
+
+    case plan_step_update_finalizer_generations:
+        finalize_queue->UpdatePromotedGenerations (condemned_gen_number, (BOOL)value);
+        break;
+
+    case plan_step_grant_promotions:
+    case plan_step_demote:
+    {
+        ScanContext sc;
+        sc.thread_number = heap_number;
+        sc.thread_count = n_heaps;
+        sc.promotion = FALSE;
+        sc.concurrent = FALSE;
+        if (step == plan_step_grant_promotions)
+        {
+            GCScan::GcPromotionsGranted(condemned_gen_number, max_generation, &sc);
+        }
+        else
+        {
+            GCScan::GcDemote (condemned_gen_number, max_generation, &sc);
+        }
+        break;
+    }
+
+    case plan_step_clear_gen1_cards:
+        clear_gen1_cards();
+        break;
+
+    case plan_step_make_free_lists:
+        make_free_lists (condemned_gen_number);
+        break;
+
+    case plan_step_recover_saved_pinned_info:
+        return recover_saved_pinned_info();
+
+    case plan_step_verify_region_generations:
+        verify_region_to_generation_map ();
+        break;
+
+    case plan_step_log_generations:
+        descr_generations ("AP");
+        break;
+
+    default:
+        FATAL_GC_ERROR();
+    }
+
+    return 0;
+}
+
+void gc_heap::plan_phase (int condemned_gen_number)
+{
+    dprintf (2,(ThreadStressLog::gcStartPlanMsg(), heap_number,
+                condemned_gen_number, settings.promotion ? 1 : 0));
+
+    // We may update write barrier code.  We assume here EE has been suspended if we are on a GC thread.
+    assert(IsGCInProgress());
+
+    plan_views views{};
+    plan_driver_view view{};
+    init_thread_view (&view.thread);
+    view.plugs = &views.plugs;
+    view.full_compacting_gc_count = &full_gc_counts[gc_type_compacting];
+    view.condemned_generation = condemned_gen_number;
+    RhpGCHeapRunPlanPhase (&view);
+}
+#else // RELOCATE_COMPACT_IN_CSHARP
 void gc_heap::plan_phase (int condemned_gen_number)
 {
     size_t old_gen2_allocated = 0;
@@ -4894,7 +5150,7 @@ void gc_heap::plan_phase (int condemned_gen_number)
 
     sweep_ro_segments();
 
-#if !defined(MULTIPLE_HEAPS) && !defined(RELOCATE_COMPACT_IN_CSHARP)
+#if !defined(MULTIPLE_HEAPS)
     int condemned_gen_index = get_stop_generation_index (condemned_gen_number);
     for (; condemned_gen_index <= condemned_gen_number; condemned_gen_index++)
     {
@@ -5016,7 +5272,7 @@ void gc_heap::plan_phase (int condemned_gen_number)
             } while (seg);
         }
     }
-#endif // !MULTIPLE_HEAPS && !RELOCATE_COMPACT_IN_CSHARP
+#endif // !MULTIPLE_HEAPS
 
     heap_segment*  seg1 = heap_segment_rw (generation_start_segment (condemned_gen1));
 
@@ -5027,7 +5283,6 @@ void gc_heap::plan_phase (int condemned_gen_number)
     uint8_t*  x = first_condemned_address;
 
 #ifdef USE_REGIONS
-#ifndef RELOCATE_COMPACT_IN_CSHARP
     memset (regions_per_gen, 0, sizeof (regions_per_gen));
     memset (planned_regions_per_gen, 0, sizeof (planned_regions_per_gen));
     memset (sip_maxgen_regions_per_gen, 0, sizeof (sip_maxgen_regions_per_gen));
@@ -5037,7 +5292,6 @@ void gc_heap::plan_phase (int condemned_gen_number)
     uint8_t** mark_list_next = nullptr;
     if (use_mark_list)
         mark_list_next = get_region_mark_list (use_mark_list, x, end, &mark_list_index);
-#endif // !RELOCATE_COMPACT_IN_CSHARP
 #else // USE_REGIONS
     assert (!marked (x));
     uint8_t** mark_list_next = &mark_list[0];
@@ -5055,7 +5309,6 @@ void gc_heap::plan_phase (int condemned_gen_number)
 
     generation*  older_gen = 0;
     generation* consing_gen = condemned_gen1;
-#ifndef RELOCATE_COMPACT_IN_CSHARP
     alloc_list  r_free_list [MAX_SOH_BUCKET_COUNT];
 
     size_t r_free_list_space = 0;
@@ -5070,12 +5323,10 @@ void gc_heap::plan_phase (int condemned_gen_number)
 #ifdef FREE_USAGE_STATS
     size_t r_older_gen_free_space[NUM_GEN_POWER2];
 #endif //FREE_USAGE_STATS
-#endif // !RELOCATE_COMPACT_IN_CSHARP
 
     if ((condemned_gen_number < max_generation))
     {
         older_gen = generation_of (min ((int)max_generation, 1 + condemned_gen_number));
-#ifndef RELOCATE_COMPACT_IN_CSHARP
         generation_allocator (older_gen)->copy_to_alloc_list (r_free_list);
 
         r_free_list_space = generation_free_list_space (older_gen);
@@ -5139,10 +5390,8 @@ void gc_heap::plan_phase (int condemned_gen_number)
                 start_seg = heap_segment_next_rw (start_seg);
             }
         }
-#endif // !RELOCATE_COMPACT_IN_CSHARP
     }
 
-#ifndef RELOCATE_COMPACT_IN_CSHARP
     //reset all of the segment's plan_allocated
     {
         int condemned_gen_index1 = get_stop_generation_index (condemned_gen_number);
@@ -5221,7 +5470,6 @@ void gc_heap::plan_phase (int condemned_gen_number)
 
         condemned_gn--;
     }
-#endif // !RELOCATE_COMPACT_IN_CSHARP
 
     BOOL allocate_first_generation_start = FALSE;
 
@@ -5239,13 +5487,11 @@ void gc_heap::plan_phase (int condemned_gen_number)
         gen_to_condemn_reasons.is_only_condition(gen_low_card_p));
 
 #ifdef USE_REGIONS
-#ifndef RELOCATE_COMPACT_IN_CSHARP
     if (should_sweep_in_plan (seg1))
     {
         sweep_region_in_plan (seg1, use_mark_list, mark_list_next, mark_list_index);
         x = end;
     }
-#endif // !RELOCATE_COMPACT_IN_CSHARP
 #else
     demotion_low = MAX_PTR;
     demotion_high = heap_segment_allocated (ephemeral_heap_segment);
@@ -5284,38 +5530,6 @@ void gc_heap::plan_phase (int condemned_gen_number)
     saved_pinned_plug_index = INVALID_SAVED_PINNED_PLUG_INDEX;
 #endif //DOUBLY_LINKED_FL
 
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-    plan_plugs_view plugs_view{};
-    init_plan_plugs_view (&plugs_view, consing_gen, older_gen);
-    plan_older_view older_view{};
-    if (older_gen)
-    {
-        init_plan_older_view (&older_view, older_gen);
-        plugs_view.older = &older_view;
-    }
-    plan_enter_view enter_view{};
-    init_plan_enter_view (&enter_view);
-    plugs_view.enter = &enter_view;
-    thread_gap_view generation_views[max_generation + 1] = {};
-    plan_start_view start_view{};
-    start_view.generations = generation_views;
-    init_plan_start_view (&start_view);
-    plugs_view.start = &start_view;
-    alloc_list saved_buckets [MAX_SOH_BUCKET_COUNT];
-    plan_undo_view undo_view{};
-    undo_view.saved_buckets = saved_buckets;
-    init_plan_undo_view (&undo_view);
-    plugs_view.undo = &undo_view;
-    plugs_view.use_mark_list = use_mark_list;
-#ifdef FEATURE_EVENT_TRACE
-    plugs_view.record_free_list_info = record_fl_info_p;
-    plugs_view.fire_pinned_plug_events = fire_pinned_plug_events_p;
-#endif //FEATURE_EVENT_TRACE
-    RhpGCHeapPlanPlugs (&plugs_view);
-#ifdef FEATURE_EVENT_TRACE
-    recorded_fl_info_size = plugs_view.recorded_free_list_info_size;
-#endif //FEATURE_EVENT_TRACE
-#else // RELOCATE_COMPACT_IN_CSHARP
     while (1)
     {
         if (x >= end)
@@ -5840,7 +6054,6 @@ void gc_heap::plan_phase (int condemned_gen_number)
 
         x = find_next_marked (x, end, use_mark_list, mark_list_next, mark_list_index);
     }
-#endif // RELOCATE_COMPACT_IN_CSHARP
 
 #ifndef USE_REGIONS
     while (!pinned_plug_que_empty_p())
@@ -5980,7 +6193,6 @@ void gc_heap::plan_phase (int condemned_gen_number)
 #endif //SIMPLE_DPRINTF
     }
 
-#ifndef RELOCATE_COMPACT_IN_CSHARP
     if (settings.condemned_generation == (max_generation - 1 ))
     {
         generation* older_gen = generation_of (settings.condemned_generation + 1);
@@ -6044,7 +6256,6 @@ void gc_heap::plan_phase (int condemned_gen_number)
         }
 #endif //FREE_USAGE_STATS
     }
-#endif // !RELOCATE_COMPACT_IN_CSHARP
 
     size_t fragmentation =
         generation_fragmentation (generation_of (condemned_gen_number),
@@ -6158,11 +6369,6 @@ void gc_heap::plan_phase (int condemned_gen_number)
         }
         else
         {
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-            RhpGCHeapMergeCompactionPolicies (
-                g_heaps, n_heaps, offsetof(gc_heap, gc_policy), offsetof(gc_heap, special_sweep_p));
-            int i;
-#else // RELOCATE_COMPACT_IN_CSHARP
 #ifdef USE_REGIONS
             bool joined_special_sweep_p = false;
 #else
@@ -6246,7 +6452,6 @@ void gc_heap::plan_phase (int condemned_gen_number)
                 }
 #endif //!USE_REGIONS
             }
-#endif // RELOCATE_COMPACT_IN_CSHARP
 
             BOOL is_full_compacting_gc = FALSE;
 
@@ -6420,9 +6625,6 @@ void gc_heap::plan_phase (int condemned_gen_number)
     {
         dprintf (2,( "**** Doing Compacting GC ****"));
 
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-        RhpGCHeapCommitPlan (&plugs_view);
-#else // RELOCATE_COMPACT_IN_CSHARP
 #if defined(USE_REGIONS) && defined(BACKGROUND_GC)
         if (should_update_end_mark_size())
         {
@@ -6457,72 +6659,17 @@ void gc_heap::plan_phase (int condemned_gen_number)
 
         generation_allocation_limit (condemned_gen1) =
             generation_allocation_pointer (condemned_gen1);
-#endif // RELOCATE_COMPACT_IN_CSHARP
         if ((condemned_gen_number < max_generation))
         {
-#ifndef RELOCATE_COMPACT_IN_CSHARP
             generation_allocator (older_gen)->commit_alloc_list_changes();
 
             // Fix the allocation area of the older generation
             fix_older_allocation_area (older_gen);
-#endif // !RELOCATE_COMPACT_IN_CSHARP
 
 #ifdef FEATURE_EVENT_TRACE
             if (record_fl_info_p)
             {
-                // For plugs allocated in condemned we kept track of each one but only fire the
-                // event for buckets with non zero items.
-                uint16_t non_zero_buckets = 0;
-                for (uint16_t bucket_index = 0; bucket_index < NUM_GEN2_ALIST; bucket_index++)
-                {
-                    if (bucket_info[bucket_index].count != 0)
-                    {
-                        if (bucket_index != non_zero_buckets)
-                        {
-                            bucket_info[non_zero_buckets].set (bucket_index,
-                                                            bucket_info[bucket_index].count,
-                                                            bucket_info[bucket_index].size);
-                        }
-                        else
-                        {
-                            bucket_info[bucket_index].index = bucket_index;
-                        }
-                        non_zero_buckets++;
-                    }
-                }
-
-                if (non_zero_buckets)
-                {
-                    FIRE_EVENT(GCFitBucketInfo,
-                            (uint16_t)etw_bucket_kind::plugs_in_condemned,
-                            recorded_fl_info_size,
-                            non_zero_buckets,
-                            (uint32_t)(sizeof (etw_bucket_info)),
-                            (void *)bucket_info);
-                    init_bucket_info();
-                }
-
-                // We want to get an idea of the sizes of free items in the top 25% of the free list
-                // for gen2 (to be accurate - we stop as soon as the size we count exceeds 25%. This
-                // is just so that if we have a really big free item we will still count that one).
-                // The idea is we want to see if they all in a few big ones or many smaller ones?
-                // To limit the amount of time we spend counting, we stop till we have counted the
-                // top percentage, or exceeded max_etw_item_count items.
-                size_t max_size_to_count = generation_free_list_space (older_gen) / 4;
-                non_zero_buckets =
-                    generation_allocator (older_gen)->count_largest_items (bucket_info,
-                                                                        max_size_to_count,
-                                                                        max_etw_item_count,
-                                                                        &recorded_fl_info_size);
-                if (non_zero_buckets)
-                {
-                    FIRE_EVENT(GCFitBucketInfo,
-                            (uint16_t)etw_bucket_kind::largest_fl_items,
-                            recorded_fl_info_size,
-                            non_zero_buckets,
-                            (uint32_t)(sizeof (etw_bucket_info)),
-                            (void *)bucket_info);
-                }
+                fire_bucket_info (older_gen, recorded_fl_info_size);
             }
 #endif //FEATURE_EVENT_TRACE
         }
@@ -6632,9 +6779,6 @@ void gc_heap::plan_phase (int condemned_gen_number)
         }
 
         {
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-            RhpGCHeapThreadGapsBeforePins (&plugs_view);
-#else // RELOCATE_COMPACT_IN_CSHARP
             reset_pinned_queue_bos();
 #ifndef USE_REGIONS
             unsigned int  gen_number = (unsigned int)min ((int)max_generation, 1 + condemned_gen_number);
@@ -6712,7 +6856,6 @@ void gc_heap::plan_phase (int condemned_gen_number)
                     add_gen_free (gen_number, len);
                 }
             }
-#endif // RELOCATE_COMPACT_IN_CSHARP
         }
 
         clear_gen1_cards();
@@ -6737,9 +6880,6 @@ void gc_heap::plan_phase (int condemned_gen_number)
 
         dprintf (2, ("**** Doing Mark and Sweep GC****"));
 
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-        RhpGCHeapUndoPlan (&plugs_view);
-#else // RELOCATE_COMPACT_IN_CSHARP
         if ((condemned_gen_number < max_generation))
         {
 #ifdef FREE_USAGE_STATS
@@ -6785,7 +6925,6 @@ void gc_heap::plan_phase (int condemned_gen_number)
             // Fix the allocation area of the older generation
             fix_older_allocation_area (older_gen);
         }
-#endif // RELOCATE_COMPACT_IN_CSHARP
 
         GCToEEInterface::DiagWalkSurvivors(__this, false);
 
@@ -6870,6 +7009,7 @@ void gc_heap::plan_phase (int condemned_gen_number)
 
     //verify_partial();
 }
+#endif // RELOCATE_COMPACT_IN_CSHARP
 
 void gc_heap::fix_generation_bounds (int condemned_gen_number,
                                      generation* consing_gen)
@@ -10561,6 +10701,11 @@ extern "C" uint32_t F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanGrowLohPinnedQueu
 }
 
 #ifdef RELOCATE_COMPACT_IN_CSHARP
+extern "C" size_t F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanStep)(void* heap, int32_t step, int32_t condemned_gen_number, void* pointer, size_t value)
+{
+    return RH_GC_PLAN_HEAP(heap)run_plan_step ((plan_step)step, condemned_gen_number, pointer, value);
+}
+
 extern "C" void* F_CALL_CONV RH_GC_PLAN_EXPORT(RhpGCHeapPlanGetNewRegion)(void* heap, int32_t gen_number)
 {
     return RH_GC_PLAN_HEAP(heap)plan_get_new_region (gen_number);
