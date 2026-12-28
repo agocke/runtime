@@ -313,6 +313,8 @@ class t_join
     join_structure join_struct;
 
 public:
+    join_structure* get_state() { return &join_struct; }
+
     BOOL init (int n_th, gc_join_flavor f)
     {
         managed_call_scope call_scope;

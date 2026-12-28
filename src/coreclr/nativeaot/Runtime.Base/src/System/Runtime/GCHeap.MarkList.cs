@@ -28,17 +28,6 @@ namespace System.Runtime
             internal int SegmentShift;
         }
 
-        [StructLayout(LayoutKind.Sequential)]
-        internal unsafe struct SurvivedBytesView
-        {
-            // Per heap, the bytes its GC thread promoted in each region.
-            internal nuint** SurvivedPerRegion;
-            internal nuint** OldCardSurvivedPerRegion;
-            internal byte* LowestAddress;
-            internal int HeapCount;
-            internal int SegmentShift;
-        }
-
         // Every heap gets the average, and the last one also gets the remainder.
         private static nuint TargetMarkCountForHeap(nuint totalMarkCount, int heapCount, int heapNumber)
         {
@@ -187,31 +176,9 @@ namespace System.Runtime
                 : (HeapSegment*)(segmentMappingTable + (regionIndex + firstField) * (nint)entrySize);
         }
 
-        // Adds up what all the GC threads promoted in each region of the list.
-        [RuntimeExport("RhpGCHeapSyncPromotedBytes")]
-        internal static unsafe void RhpGCHeapSyncPromotedBytes(SurvivedBytesView* view, HeapSegment* firstRegion)
-        {
-            nuint lowestRegion = (nuint)view->LowestAddress >> view->SegmentShift;
-            for (HeapSegment* region = firstRegion; region is not null; region = region->Next)
-            {
-                nuint regionIndex = ((nuint)region->Mem >> view->SegmentShift) - lowestRegion;
-                nuint survived = 0;
-                nuint oldCardSurvived = 0;
-                for (int heap = 0; heap < view->HeapCount; heap++)
-                {
-                    survived += view->SurvivedPerRegion[heap][regionIndex];
-                    oldCardSurvived += view->OldCardSurvivedPerRegion[heap][regionIndex];
-                }
-
-                region->Survived = survived;
-                region->OldCardSurvived = unchecked((int)oldCardSurvived);
-            }
-        }
-
         // Turns the bytes that had survived before the cards were marked through into those marking through
         // the cards promoted.
-        [RuntimeExport("RhpGCHeapUpdateOldCardSurvived")]
-        internal static unsafe void RhpGCHeapUpdateOldCardSurvived(
+        private static unsafe void UpdateOldCardSurvived(
             nuint* survivedPerRegion,
             nuint* oldCardSurvivedPerRegion,
             nuint regionCount)

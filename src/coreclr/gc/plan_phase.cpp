@@ -290,10 +290,6 @@ extern "C" void F_CALL_CONV RhpGCHeapMergeCompactionPolicies(
 
 // Returns 0 if the pinned queue could not grow, 1 on success and 2 if the heap is corrupted.
 extern "C" uint32_t F_CALL_CONV RhpGCHeapPlanLoh(plan_loh_view* view);
-extern "C" void F_CALL_CONV RhpGCHeapUpdateOldCardSurvived(
-    size_t* survived_per_region,
-    size_t* old_card_survived_per_region,
-    size_t region_count);
 #endif // RELOCATE_COMPACT_IN_CSHARP
 
 extern "C" void F_CALL_CONV RhpGCHeapGenerationToCondemn(
@@ -4471,6 +4467,7 @@ void gc_heap::process_remaining_regions (int current_plan_gen_num, generation* c
 #endif //_DEBUG
 }
 
+#ifndef MARK_PHASE_IN_CSHARP
 void gc_heap::save_current_survived()
 {
     if (!survived_per_region) return;
@@ -4495,9 +4492,6 @@ void gc_heap::update_old_card_survived()
 {
     if (!survived_per_region) return;
 
-#ifdef RELOCATE_COMPACT_IN_CSHARP
-    RhpGCHeapUpdateOldCardSurvived (survived_per_region, old_card_survived_per_region, region_count);
-#else // RELOCATE_COMPACT_IN_CSHARP
     for (size_t region_index = 0; region_index < region_count; region_index++)
     {
         old_card_survived_per_region[region_index] = survived_per_region[region_index] -
@@ -4508,8 +4502,8 @@ void gc_heap::update_old_card_survived()
                 region_index, survived_per_region[region_index], old_card_survived_per_region[region_index]));
         }
     }
-#endif // RELOCATE_COMPACT_IN_CSHARP
 }
+#endif // !MARK_PHASE_IN_CSHARP
 
 void gc_heap::update_planned_gen0_free_space (size_t free_size, uint8_t* plug)
 {

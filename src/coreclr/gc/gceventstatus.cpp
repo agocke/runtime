@@ -12,4 +12,9 @@ extern "C" void F_CALL_CONV RhpGCHeapFireJoin(int32_t heap, int32_t time, int32_
 {
     FIRE_EVENT(GCJoin_V2, heap, time, type, join_id);
 }
+
+extern "C" void F_CALL_CONV RhpGCHeapFireMark(int32_t heap, int32_t root_kind, size_t promoted_bytes)
+{
+    FIRE_EVENT(GCMarkWithType, heap, root_kind, promoted_bytes);
+}
 #endif // FEATURE_NATIVEAOT

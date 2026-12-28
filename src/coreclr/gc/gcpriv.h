@@ -769,6 +769,9 @@ class recursive_gc_sync;
 #ifndef HEAP_BALANCE_INSTRUMENTATION
 #define BALANCE_HEAPS_IN_CSHARP
 #endif // !HEAP_BALANCE_INSTRUMENTATION
+#if !defined(JOIN_STATS) && !defined(STRESS_REGIONS)
+#define MARK_PHASE_IN_CSHARP
+#endif // !JOIN_STATS && !STRESS_REGIONS
 #if !defined(STRESS_HEAP) && !defined(STRESS_DYNAMIC_HEAP_COUNT)
 #define JOINED_CONDEMN_IN_CSHARP
 #endif // !STRESS_HEAP && !STRESS_DYNAMIC_HEAP_COUNT
@@ -1924,6 +1927,35 @@ public:
 #ifndef HEAP_COUNT_TUNING_IN_CSHARP
 float median_of_3 (float a, float b, float c);
 #endif // !HEAP_COUNT_TUNING_IN_CSHARP
+
+#ifdef FEATURE_NATIVEAOT
+// The parts of the mark phase that C# calls. Corresponds to MarkStep in GCHeap.MarkDriver.cs.
+enum mark_step
+{
+    mark_step_begin = 0,
+    mark_step_scan_roots = 1,
+    mark_step_scan_background_roots = 2,
+    mark_step_scan_finalize_queue_roots = 3,
+    mark_step_scan_handles = 4,
+    mark_step_update_card_bundles = 5,
+    mark_step_mark_cards_soh = 6,
+    mark_step_mark_cards_uoh = 7,
+    mark_step_steal = 8,
+    mark_step_dh_initial_scan = 9,
+    mark_step_dh_unpromoted_handles_exist = 10,
+    mark_step_dh_rescan = 11,
+    mark_step_grow_mark_stack = 12,
+    mark_step_process_bridge_objects = 13,
+    mark_step_after_scan_roots = 14,
+    mark_step_short_weak_ptr_scan = 15,
+    mark_step_scan_for_finalization = 16,
+    mark_step_walk_freachable_objects = 17,
+    mark_step_equalize_promoted_bytes = 18,
+    mark_step_weak_ptr_scan = 19,
+    mark_step_sort_mark_list = 20,
+    mark_step_weak_ptr_scan_by_single_thread = 21
+};
+#endif // FEATURE_NATIVEAOT
 
 //class definition of the internal class
 #ifdef SHARED_HEAP_STATE
@@ -3311,7 +3343,18 @@ private:
 
     PER_HEAP_METHOD BOOL decide_on_promotion_surv (size_t threshold);
 
+    PER_HEAP_METHOD void grow_mark_stack_for_overflow();
+
     PER_HEAP_METHOD void mark_phase (int condemned_gen_number);
+
+#ifdef FEATURE_NATIVEAOT
+    PER_HEAP_ISOLATED_METHOD void init_mark_phase_heaps();
+    PER_HEAP_METHOD void mark_steal_nativeaot();
+
+public:
+    PER_HEAP_METHOD size_t run_mark_step (mark_step step, int condemned_gen_number, ScanContext* sc, gc_heap* hp);
+private:
+#endif // FEATURE_NATIVEAOT
 
     PER_HEAP_METHOD void pin_object (uint8_t* o, uint8_t** ppObject);
 

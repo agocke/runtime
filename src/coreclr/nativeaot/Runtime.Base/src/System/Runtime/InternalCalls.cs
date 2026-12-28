@@ -111,6 +111,20 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern void RhpGCHeapFireJoin(int heap, int time, int type, int joinId);
 
+        // Fires the GCMarkWithType event if it is enabled.
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapFireMark")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern void RhpGCHeapFireMark(int heap, int rootKind, nuint promotedBytes);
+
+        [RuntimeImport(RuntimeLibrary, "RhpGCHeapMarkStep")]
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern unsafe nuint RhpGCHeapMarkStep(
+            RuntimeExports.HeapState* heap,
+            int step,
+            int condemnedGeneration,
+            void* scanContext,
+            RuntimeExports.HeapState* otherHeap);
+
         [RuntimeImport(RuntimeLibrary, "RhpGCHeapYieldThread")]
         [MethodImpl(MethodImplOptions.InternalCall)]
         internal static extern void RhpGCHeapYieldThread();
